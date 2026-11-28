@@ -20,6 +20,7 @@ while IFS= read -r path; do
 		internal/backends/engine/objects/secrets/create_tests/environment.rs | \
 		internal/backends/engine/objects/secrets/create_tests/mod.rs | \
 		internal/backends/engine/objects/secrets/create_tests/mode.rs | \
+		internal/backends/engine/objects/secrets/create_tests/previous.rs | \
 		internal/backends/engine/objects/secrets/create_tests/replace.rs | \
 		internal/backends/engine/objects/secrets/create_tests/sizes.rs | \
 		internal/backends/engine/host_files/copy/pack/transport_tests/closing.rs | \
