@@ -35,11 +35,13 @@ Quadlet export reports `pre_start is not exported; each init step requires its o
 
 A `build.labels` key is free text, so `app.kubernetes.io/name` or a key with spaces builds as written. podup refuses a key that is empty, holds `=` or `$`, or holds a character that does not print (a line break, a tab, a no-break or zero-width space). Podman's build endpoint would cut such a key at the `=`, expand the `$`, store the escape text of the character, or drop an empty key. A key with combining marks (an accent written as a separate code point, an emoji variation selector) is refused too, although Podman would keep it, so write accented letters in their precomposed form. This was measured on Podman 6.2.1. `build.args` keys are limited to `[A-Za-z0-9_.-]`.
 
+podup builds one platform at a time. A `build.platforms` list (or a service `platform`) that names more than one platform fails the build before anything is sent, with an error that names the field: libpod's build endpoint gives every platform of a request the same image name, so the name ends up on whichever platform finishes last, and the host may not be able to run that one. List one platform, or build each one under its own tag. The Quadlet export is separate: a `.build` unit carries the first platform of the list.
+
 The following Compose fields are translated onto Podman's libpod API. Fields outside this list still parse (an unknown key never errors, per the Compose spec's forward-compatibility rule) and podup reports any it cannot honor during `up`; see the accepted-but-has-no-effect section.
 
 | Category | Keys |
 |---|---|
-| Images / build | `image`, `build` (context, dockerfile, args, target, cache_from, cache_to, secrets, labels, network), `pull_policy` (time policies map to `newer`), `pull_refresh_after` (strict syntax only) |
+| Images / build | `image`, `build` (context, dockerfile, args, target, cache_from, cache_to, secrets, labels, network, platforms), `pull_policy` (time policies map to `newer`), `pull_refresh_after` (strict syntax only) |
 | Execution | `command`, `entrypoint`, `working_dir`, `user`, `umask`, `platform`, `tty`, `stdin_open`, `init`, `runtime`, `stop_signal` |
 | Environment | `environment`, `env_file` (dotenv format, or `format: raw`; see the note below the table), variable substitution (`${VAR:-default}`) |
 | Networking | `ports`, `expose`, `networks`, `network_mode`, `hostname`, `dns`, `dns_opt`, `dns_search`, `extra_hosts` |
