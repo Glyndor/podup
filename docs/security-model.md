@@ -40,7 +40,7 @@ A `podup audit` subcommand reads the project the same way `config` does and repo
 
 ## Secret and config handling
 
-- `secrets:`/`configs:` sourced from inline `content:` or `environment:`, and from a `file:` path, are created as Podman-native secrets over the libpod API (under a project-scoped name) and injected into the container; podup writes no secret material to a host directory. They persist until replaced on a later `up`, and are best-effort removed on `podup down`.
+- `secrets:`/`configs:` sourced from inline `content:` or `environment:`, and from a `file:` path, are created as Podman-native secrets over the libpod API (under a project-scoped name) and injected into the container; podup writes no secret material to a host directory. They persist until replaced on a later `up`, and are best-effort removed on `podup down`. A later `up` leaves a secret that already holds the same content in place. To replace one it reads the content it has (the inspect asks for it with `showsecret`), removes it, creates the new one and, if that fails, puts the previous content back; content the API cannot return byte for byte (it carries it as text, so bytes that are not UTF-8 are lost on the way, and so is a content that holds U+FFFD itself), and a secret in that case, or one whose Podman cannot be reached after the removal, has to be created by running `up` again.
 - `external: true` secrets/configs are injected as Podman-native secrets (pre-flighted for existence), pointing at a pre-existing `podman secret`.
 - A `file:` source is read at `up` time and its bytes become the secret. With no `mode:` given the secret is mounted with the host file's own permission bits.
 - File bytes are copied at `up`. Editing the source does not update a running container; recreate it after rotation.
@@ -90,7 +90,7 @@ podup validates selected fields before calling libpod; other fields rely on libp
 
 - Names: Podman object-name pattern; project names have stricter lowercase/length checks.
 - URL segments: encoded before requests.
-- Quadlet values: escaped, arguments quoted and output filenames checked.
+- Quadlet values: escaped, arguments quoted and output filenames checked. `environment:` values go to a private env file that the unit names, so they are not on the `podman run` command line; a value the file cannot carry stays in the unit and is reported.
 - Signals: resolved to numeric libpod values.
 - Pull policy: unknown values rejected.
 - Shutdown timeout: nonnegative i32 seconds, otherwise rejected.

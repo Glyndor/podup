@@ -1,3 +1,27 @@
+podup (7.0.0) unstable; urgency=medium
+
+  * Incompatible change: a build that names more than one platform now fails
+    and names the field, in `build` and in `up`. 6.2.0 built the first one only.
+    List one platform, or build each one under its own tag. A Quadlet export
+    still uses the first platform of the list.
+  * `build.isolation` is sent to Podman, and a name Podman does not take fails
+    the build.
+  * `generate quadlet` and quadlet autostart no longer write the values of
+    `environment:` into the `.container` units. They go to a
+    `<project>-<service>.podup.env` file next to the units, readable by its
+    owner only, which has to be kept with them. A value with a line break or
+    another control character, a name that starts with `#` or a blank, and a
+    very long line stay in the unit, and the export warns about them. Install the
+    autostart again to rewrite the units an earlier release wrote.
+  * `up` keeps the previous content of a secret when its replacement cannot be
+    created, and leaves a secret with the same content alone.
+  * `up` reads the env files before it creates anything, so a missing or broken
+    file no longer leaves networks, volumes or a pod behind. A missing file of a
+    service with dependencies in the same run is still reported on its turn.
+  * `build.labels` accepts keys such as `app.kubernetes.io/name`.
+
+ -- Glyndor <packages@glyndor.net>  Sat, 28 Nov 2026 15:29:31 +0000
+
 podup (6.2.0) unstable; urgency=medium
 
   * A quadlet-mode autostart install now replaces and removes only the containers of its
