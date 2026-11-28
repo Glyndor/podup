@@ -10,7 +10,8 @@
 //! compose-side field. Podup owns the compose-side translation, so it also
 //! owns the field-aware error surface: this module runs the same allow-lists
 //! libpod uses, produces a structured `PodmanError::Field` before contacting
-//! the daemon, and lets every other field fall through to the runtime.
+//! the daemon, and lets every other field fall through to the runtime. The
+//! build-arg and label keys are the exception: their allow-list is podup's own.
 //!
 //! `#1357` reframed the original "per-field allow-list for compose fields
 //! forwarded to libpod" proposal into this: pre-validate what libpod
@@ -420,7 +421,7 @@ pub(crate) fn pre_validate_spec(
 /// any map type (`HashMap`, `BTreeMap`, ...) the caller wants; the
 /// build path uses a `BTreeMap` to keep label order deterministic
 /// across builds so a second `podup build` of the same Containerfile
-/// hits the buildkit layer cache.
+/// hits the layer cache.
 pub(crate) fn pre_validate_build(
 	build_args: &std::collections::HashMap<String, String>,
 	labels: &impl LabelKeys,
