@@ -61,9 +61,9 @@ commits="$(git rev-list "$base..$head")" || { echo "::error::could not list $bas
 while IFS= read -r sha; do
 	[ -n "$sha" ] || continue
 	author="$(git show -s --format='%ae' "$sha")"
-	printf '%s\n' "$author" | grep -qE "$allowed" || flag "$sha" "the author address"
+	grep -qE "$allowed" <<<"$author" || flag "$sha" "the author address"
 	committer="$(git show -s --format='%ce' "$sha")"
-	printf '%s\n' "$committer" | grep -qE "$allowed" || flag "$sha" "the committer address"
+	grep -qE "$allowed" <<<"$committer" || flag "$sha" "the committer address"
 
 	for key in Signed-off-by Co-authored-by; do
 		# Two readings, both checked: git's own (unfolded) and the lines of the message.
@@ -81,7 +81,7 @@ while IFS= read -r sha; do
 			addrs="$(printf '%s\n' "$value" | grep -oE '[^<>[:space:]]+@[^<>[:space:]]+' || true)"
 			if [ -z "$addrs" ]; then flag "$sha" "a $key with no address"; continue; fi
 			while IFS= read -r addr; do
-				printf '%s\n' "$addr" | grep -qE "$allowed" || flag "$sha" "a $key address"
+				grep -qE "$allowed" <<<"$addr" || flag "$sha" "a $key address"
 			done <<< "$addrs"
 		done <<< "$values"
 	done

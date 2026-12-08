@@ -36,7 +36,7 @@ while IFS=$'\t' read -r id name; do
 	fi
 	while IFS= read -r line; do
 		[ -n "$line" ] || continue
-		if printf '%s\n' "$line" | grep -qiE "$PATTERN"; then
+		if grep -qiE "$PATTERN" <<<"$line"; then
 			echo "::error::'$name' carries a deprecation warning: $line"
 			found=1
 		fi

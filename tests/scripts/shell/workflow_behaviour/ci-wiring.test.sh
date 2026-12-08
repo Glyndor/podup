@@ -43,7 +43,7 @@ check() { # <description> <expected> <actual>
 fresh() {
 	rm -rf "$WORK/tree"
 	mkdir -p "$WORK/tree/.github"
-	cp -r "$HERE/.github/workflows" "$WORK/tree/.github/workflows"
+	cp -R "$HERE/.github/workflows" "$WORK/tree/.github/workflows"
 }
 verdict() { WIRING_ROOT="$WORK/tree" python3 "$shape" --check >"$WORK/out.log" 2>&1; echo $?; }
 mentions() { grep -c -- "$1" "$WORK/out.log"; }

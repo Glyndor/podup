@@ -18,11 +18,11 @@ on:
       shellcheck-version:
         description: Exact shellcheck release tag to install from koalaman/shellcheck; bumped by editing this file
         type: string
-        default: "v0.11.0"
+        default: "v0.12.0"
       shellcheck-sha256:
         description: sha256 of that release's linux.x86_64 tarball; travels with shellcheck-version, so overriding one without the other fails the install
         type: string
-        default: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+        default: "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
       test-command:
         description: Command running the repository's shell test suite (skipped when empty)
         type: string
@@ -73,7 +73,7 @@ jobs:
           # running it against them anyway produces false reds rather than
           # real findings.
           while IFS= read -r -d '' f; do
-            if head -n1 "$f" | grep -qE '^#!.*(/| )(sh|bash|dash)([[:space:]]|$)'; then
+            if grep -qE '^#!.*(/| )(sh|bash|dash)([[:space:]]|$)' < <(head -n1 "$f"); then
               printf '%s\0' "$f" >> "$list"
             fi
           done < <(find . -type f ! -name '*.*' -not -path './.git/*' -print0)

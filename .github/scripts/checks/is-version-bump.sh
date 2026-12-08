@@ -87,13 +87,13 @@ same_but_version() { # <mode> <path>
 	git show "$head:$2" >"$work/head" 2>/dev/null || no "$2 is missing in $head"
 	normalise "$1" "$work/base" >"$work/base.n" || no "$2 in $base has no usable version line"
 	normalise "$1" "$work/head" >"$work/head.n" || no "$2 in $head has no usable version line"
-	head -n 1 "$work/base.n" | grep -Eq "$semver" || no "$2 version in $base is not plain X.Y.Z"
-	head -n 1 "$work/head.n" | grep -Eq "$semver" || no "$2 version in $head is not plain X.Y.Z"
+	grep -Eq "$semver" < <(head -n 1 "$work/base.n") || no "$2 version in $base is not plain X.Y.Z"
+	grep -Eq "$semver" < <(head -n 1 "$work/head.n") || no "$2 version in $head is not plain X.Y.Z"
 	cmp -s <(tail -n +2 "$work/base.n") <(tail -n +2 "$work/head.n") \
 		|| no "$2 changes more than the version"
 }
 
-has() { printf '%s\n' "$changed" | grep -Fxq "$1"; }
+has() { grep -Fxq "$1" <<<"$changed"; }
 
 # b.
 if has Cargo.toml; then same_but_version toml Cargo.toml; fi

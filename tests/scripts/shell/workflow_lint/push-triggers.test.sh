@@ -32,7 +32,7 @@ check() { # <description> <expected> <actual>
 fresh() {
 	rm -rf "$WORK/t"
 	mkdir -p "$WORK/t/.github"
-	cp -r "$HERE/.github/workflows" "$WORK/t/.github/workflows"
+	cp -R "$HERE/.github/workflows" "$WORK/t/.github/workflows"
 }
 verdict() { python3 "$GATE" "$WORK/t" >"$WORK/out" 2>&1; echo $?; }
 says() { grep -c -- "$1" "$WORK/out"; }

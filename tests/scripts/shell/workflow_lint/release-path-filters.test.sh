@@ -61,7 +61,7 @@ check "release.yml calls the verification, the builds and the rehearsal" "called
 check "no filter that names release.yml leaves out a reusable it calls" "" "$(gaps "$HERE" 2>/dev/null)"
 check "several workflows filter by release.yml, so the check looks at something" 1 "$([ "$(grep -l 'workflows/release.yml' "$HERE"/.github/workflows/*.yml | wc -l)" -ge 5 ] && echo 1 || echo 0)"
 
-fresh() { rm -rf "$WORK/t"; mkdir -p "$WORK/t/.github"; cp -r "$HERE/.github/workflows" "$WORK/t/.github/workflows"; }
+fresh() { rm -rf "$WORK/t"; mkdir -p "$WORK/t/.github"; cp -R "$HERE/.github/workflows" "$WORK/t/.github/workflows"; }
 for w in debian-build linux-hardening windows-arm64 asset-contract lint-shell; do
 	for r in reusable-release-build reusable-release-rehearsal reusable-release-verify; do
 		fresh

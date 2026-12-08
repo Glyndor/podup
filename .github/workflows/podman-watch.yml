@@ -72,7 +72,7 @@ jobs:
             echo "::warning::repology.org did not answer after 3 attempts (curl exit $REPOLOGY_RC); cannot tell whether Podman $LATEST is packaged anywhere yet."
             TITLE="Cannot reach repology.org to check whether Podman $LATEST is packaged"
             # Idempotent: skip if an issue for this version is already open.
-            if gh issue list --state open --search "in:title $TITLE" --json title --jq '.[].title' | grep -qxF "$TITLE"; then
+            if grep -qxF "$TITLE" < <(gh issue list --state open --search "in:title $TITLE" --json title --jq '.[].title'); then
               echo "Issue already open; nothing to do."; exit 0
             fi
             # Label on creation. An unlabelled issue is a process bug, and one filed
@@ -111,7 +111,7 @@ jobs:
           fi
           TITLE="Validate podup on Podman $LATEST (now packaged)"
           # Idempotent: skip if an issue for this version is already open.
-          if gh issue list --state open --search "in:title $TITLE" --json title --jq '.[].title' | grep -qxF "$TITLE"; then
+          if grep -qxF "$TITLE" < <(gh issue list --state open --search "in:title $TITLE" --json title --jq '.[].title'); then
             echo "Issue already open; nothing to do."; exit 0
           fi
           # Label on creation. An unlabelled issue is a process bug, and one filed

@@ -242,7 +242,7 @@ jobs:
           case "$RUST_TARGET" in
             *musl*)
               depends="$(dpkg-deb -f "$deb" Depends || true)"
-              if printf '%s' "$depends" | grep -qE '(^|[[:space:],])lib[a-z0-9]'; then
+              if grep -qE '(^|[[:space:],])lib[a-z0-9]' <<<"$depends"; then
                 echo "::error::built for $RUST_TARGET but the package declares a shared-library dependency: $depends"
                 exit 1
               fi
