@@ -508,6 +508,10 @@
       "name": "Run the Quadlet tests against the generator of this Podman"
      },
      {
+      "if": "${{ failure() && steps.install.outcome == 'success' }}",
+      "name": "Collect the user manager's journal and version"
+     },
+     {
       "if": "always()",
       "name": "Show what AppArmor refused"
      },
