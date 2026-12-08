@@ -271,8 +271,10 @@ fn pinned_uid() -> Option<u32> {
 	Path::new(&dir).file_name()?.to_str()?.parse().ok()
 }
 
-/// One line of metadata for a path: device, inode, owner and file type.
-fn entry_line(path: &Path) -> String {
+/// One line of metadata for a socket, under the fixed name `name`: device,
+/// inode, whether its owner is the runtime user, and file type. The path and
+/// the owner number are not written.
+fn entry_line(name: &str, path: &Path, runtime_uid: Option<u32>) -> String {
 	match std::fs::symlink_metadata(path) {
 		Ok(m) => {
 			let ft = m.file_type();
@@ -285,15 +287,14 @@ fn entry_line(path: &Path) -> String {
 			} else {
 				"other"
 			};
+			let owner_is_runtime_user = runtime_uid == Some(m.uid());
 			format!(
-				"{}: dev={} ino={} owner={} type={kind}",
-				path.display(),
+				"{name}: dev={} ino={} owner_is_runtime_user={owner_is_runtime_user} type={kind}",
 				m.dev(),
 				m.ino(),
-				m.uid()
 			)
 		}
-		Err(e) => format!("{}: {e}", path.display()),
+		Err(e) => format!("{name}: {e}"),
 	}
 }
 
@@ -336,7 +337,7 @@ fn diagnose(phase: &str) {
 		Some(uid) => {
 			let unit = format!("user@{uid}.service");
 			report(
-				&format!("systemctl show {unit}"),
+				"systemctl show user@<uid>.service",
 				bounded_cmd(
 					"systemctl",
 					&[
@@ -365,11 +366,14 @@ fn diagnose(phase: &str) {
 		bounded_cmd("busctl", &["--user", "status", "org.freedesktop.systemd1"]),
 	);
 	if let Some(uid) = uid {
-		for path in [
-			format!("/run/user/{uid}/bus"),
-			format!("/run/user/{uid}/systemd/private"),
+		for (name, path) in [
+			("bus", format!("/run/user/{uid}/bus")),
+			(
+				"systemd/private",
+				format!("/run/user/{uid}/systemd/private"),
+			),
 		] {
-			eprintln!("DIAG {}", entry_line(Path::new(&path)));
+			eprintln!("DIAG {}", entry_line(name, Path::new(&path), Some(uid)));
 		}
 	}
 }
@@ -499,9 +503,13 @@ fn a_live_manager_keeps_the_container_down_until_the_file_exists() {
 		.unwrap();
 	assert!(generated.join(&web).exists());
 
-	for path in [generated.join(&web), inputs.join(&secrets)] {
+	for (index, path) in [generated.join(&web), inputs.join(&secrets)]
+		.into_iter()
+		.enumerate()
+	{
 		let unit = path.file_name().unwrap().to_string_lossy().into_owned();
-		diagnose(&format!("before-link {unit}"));
+		let phase = if index == 0 { "web" } else { "second" };
+		diagnose(&format!("before-link {phase}"));
 		// Each link runs once, with systemd's own debug log on stderr.
 		let mut link = command("systemctl");
 		link.args(["--user", "link", path.to_str().unwrap()])
@@ -512,7 +520,7 @@ fn a_live_manager_keeps_the_container_down_until_the_file_exists() {
 		let ok = linked.as_ref().is_ok_and(|out| out.status.success());
 		if !ok {
 			// Taken before the assertion unwinds and `Live::drop` stops things.
-			diagnose(&format!("after-link-failure {unit}"));
+			diagnose(&format!("after-link-failure {phase}"));
 		}
 		let detail = match &linked {
 			Ok(out) => said(out),

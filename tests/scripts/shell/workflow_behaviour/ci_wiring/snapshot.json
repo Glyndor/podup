@@ -508,7 +508,7 @@
       "name": "Run the Quadlet tests against the generator of this Podman"
      },
      {
-      "if": "always()",
+      "if": "${{ failure() && steps.install.outcome == 'success' }}",
       "name": "Collect the user manager's journal and version"
      },
      {

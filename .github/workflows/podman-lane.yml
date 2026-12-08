@@ -508,10 +508,12 @@ jobs:
           echo "quadlet=$((SECONDS - start))" >> "$PHASES"
           [ "$rc" -eq 0 ]
       - name: Collect the user manager's journal and version
-        # Runs whatever the Quadlet tests did, so a failed link keeps the
-        # manager's restarts, bus losses and unit link errors. Each collection
-        # is bounded and warns on failure; none of them decides the result.
-        if: always()
+        # Runs when the job has failed, so a failed link keeps the
+        # manager's restarts, bus losses and unit link errors. It does not run
+        # after a failed install, for the same reason the Quadlet tests do not.
+        # Each collection is bounded and warns on failure; none of them decides
+        # the result.
+        if: ${{ failure() && steps.install.outcome == 'success' }}
         run: |
           uid=$(id -u)
           systemctl --version | head -n 2 || echo "::warning::systemctl --version failed"
