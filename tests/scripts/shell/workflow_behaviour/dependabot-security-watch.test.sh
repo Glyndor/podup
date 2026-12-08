@@ -23,7 +23,7 @@ check() { # <description> <expected> <actual>
 		fail=$((fail + 1))
 	fi
 }
-said() { printf '%s\n' "$out" | grep -Fq -- "$1" && echo 1 || echo 0; }
+said() { grep -Fq -- "$1" <<<"$out" && echo 1 || echo 0; }
 run() {
 	out="$(printf '%s\n' "$1" | python3 -I "$script" --now 2026-09-02T12:00:00Z 2>&1)"
 	rc=$?

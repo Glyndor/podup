@@ -221,7 +221,7 @@ out="$(run_case "6.1.2" "v6.1.2" "$WORK/w1.empty.resp" \
 rc=$?
 check "W1: baseline equals tag exits 0" "0" "$rc"
 check "W1: output says no newer Podman than the validated baseline" "1" \
-	"$(printf '%s' "$out" | grep -q 'No newer Podman than the validated baseline (6.1.2)' && echo 1 || echo 0)"
+	"$(grep -q 'No newer Podman than the validated baseline (6.1.2)' <<<"$out" && echo 1 || echo 0)"
 check "W1: curl was called 0 times" "0" "$(count_calls "$WORK/w1.curl.log")"
 check "W1: gh issue create was never called" "0" \
 	"$(gh_issue_create_calls "$WORK/w1.gh.log")"
@@ -241,7 +241,7 @@ check "W2: sleep was called exactly 2 times" "2" "$(count_calls "$WORK/w2.sleep.
 check "W2: each sleep argument was 20" "20 20" \
 	"$(tr '\0' '\n' < "$WORK/w2.sleep.log" | xargs)"
 check "W2: output names repology as the failed service" "1" \
-	"$(printf '%s' "$out" | grep -q 'repology.org did not answer after 3 attempts (curl exit 7)' && echo 1 || echo 0)"
+	"$(grep -q 'repology.org did not answer after 3 attempts (curl exit 7)' <<<"$out" && echo 1 || echo 0)"
 check "W2: output does not include a Python Traceback" "0" \
 	"$(printf '%s' "$out" | grep -c 'Traceback')"
 check "W2: output does not include a JSONDecodeError" "0" \
@@ -275,7 +275,7 @@ out="$(run_case "6.1.1" "v6.1.2" "$WORK/w4.curl.resp" \
 rc=$?
 check "W4: HTML body exits 1" "1" "$rc"
 check "W4: output names the JSON parse failure" "1" \
-	"$(printf '%s' "$out" | grep -q 'not with the JSON package list' && echo 1 || echo 0)"
+	"$(grep -q 'not with the JSON package list' <<<"$out" && echo 1 || echo 0)"
 check "W4: output does not include a Python Traceback" "0" \
 	"$(printf '%s' "$out" | grep -c 'Traceback')"
 check "W4: gh issue create was never called" "0" \
@@ -288,7 +288,7 @@ out="$(run_case "6.1.1" "v6.1.2" "$WORK/w5.curl.resp" \
 rc=$?
 check "W5: a JSON list with no 6.1.2 exits 0" "0" "$rc"
 check "W5: output says not packaged in any distro yet" "1" \
-	"$(printf '%s' "$out" | grep -q 'not packaged in any distro yet' && echo 1 || echo 0)"
+	"$(grep -q 'not packaged in any distro yet' <<<"$out" && echo 1 || echo 0)"
 check "W5: gh issue create was never called" "0" \
 	"$(gh_issue_create_calls "$WORK/w5.gh.log")"
 
@@ -299,7 +299,7 @@ out="$(run_case "6.1.1" "v6.1.2-rc1" "$WORK/w6.empty.resp" \
 rc=$?
 check "W6: a pre-release tag exits 1" "1" "$rc"
 check "W6: the error names the rejected tag" "1" \
-	"$(printf '%s' "$out" | grep -q 'unexpected Podman release tag' && echo 1 || echo 0)"
+	"$(grep -q 'unexpected Podman release tag' <<<"$out" && echo 1 || echo 0)"
 check "W6: curl was called 0 times (guard fires first)" "0" \
 	"$(count_calls "$WORK/w6.curl.log")"
 
@@ -311,11 +311,11 @@ out="$(run_case "6.1.1" "v6.1.2" "$WORK/w7.curl.resp" \
 rc=$?
 check "W7: an unreachable repology exits 0" "0" "$rc"
 check "W7: output carries a ::warning:: naming repology" "1" \
-	"$(printf '%s' "$out" | grep -q '::warning::.*repology\.org' && echo 1 || echo 0)"
+	"$(grep -q '::warning::.*repology\.org' <<<"$out" && echo 1 || echo 0)"
 check "W7: the warning names curl exit 7" "1" \
-	"$(printf '%s' "$out" | grep -q 'curl exit 7' && echo 1 || echo 0)"
+	"$(grep -q 'curl exit 7' <<<"$out" && echo 1 || echo 0)"
 check "W7: the warning names the version we could not ask about" "1" \
-	"$(printf '%s' "$out" | grep -q 'Podman 6.1.2' && echo 1 || echo 0)"
+	"$(grep -q 'Podman 6.1.2' <<<"$out" && echo 1 || echo 0)"
 check "W7: no ::error:: in the output" "0" \
 	"$(printf '%s' "$out" | grep -c '::error::')"
 check "W7: gh issue create was called exactly once" "1" \
@@ -339,7 +339,7 @@ out="$(run_case "6.1.1" "v6.1.2" "$WORK/w8.curl.resp" \
 rc=$?
 check "W8: an already-open matching issue still exits 0" "0" "$rc"
 check "W8: the output says an issue is already open" "1" \
-	"$(printf '%s' "$out" | grep -q 'Issue already open' && echo 1 || echo 0)"
+	"$(grep -q 'Issue already open' <<<"$out" && echo 1 || echo 0)"
 check "W8: gh issue create was never called" "0" \
 	"$(gh_issue_create_calls "$WORK/w8.gh.log")"
 

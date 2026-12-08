@@ -30,7 +30,7 @@ if [ ! -d "$stage/root" ] || [ ! -f "$stage/files.txt" ]; then
 	exit 1
 fi
 # Fail on a payload that is not the x86_64 one before packing anything.
-if ! head -c 20 "$stage/root/usr/bin/podup" | od -An -tx1 | tr -d ' \n' | grep -q '^7f454c46.\{28\}3e00'; then
+if ! grep -q '^7f454c46.\{28\}3e00' < <(head -c 20 "$stage/root/usr/bin/podup" | od -An -tx1 | tr -d ' \n'); then
 	echo "build-pacman: usr/bin/podup is not an x86_64 ELF" >&2
 	exit 1
 fi

@@ -62,7 +62,7 @@ if [ -n "$odd" ]; then
 	printf '%s\n' "$odd" >&2
 	exit 1
 fi
-if find "$dir" -mindepth 2 -type f -print -quit | grep -q .; then
+if grep -q . < <(find "$dir" -mindepth 2 -type f -print -quit); then
 	echo "::error::the artifacts contain a file below the top level:" >&2
 	find "$dir" -mindepth 2 -type f -print >&2
 	exit 1
