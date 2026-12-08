@@ -334,7 +334,28 @@ impl Engine {
 					// A transient error (container not yet running, 409, 500, …)
 					// just means "not healthy yet", so keep going rather than
 					// failing hard.
-					Err(e) => tracing::debug!("{container_name} healthcheck run failed: {e}"),
+					Err(e) => {
+						tracing::debug!("{container_name} healthcheck run failed: {e}");
+						// A failed run can be the container having exited under it.
+						// Read its state once: a healthy one ends the wait, a non-zero exit fails it now,
+						// anything else keeps polling as before.
+						if let Ok(info) = self
+							.client
+							.get_json::<ContainerInspect>(&inspect_path)
+							.await
+						{
+							let verdict = classify_health(&info);
+							if matches!(verdict, HealthVerdict::Healthy) {
+								return Ok(());
+							}
+							if let HealthVerdict::Failed(code) = verdict {
+								return Err(ComposeError::WaitServiceExited {
+									container: container_name.to_string(),
+									code,
+								});
+							}
+						}
+					}
 				}
 				next_run = tokio::time::Instant::now() + run_interval;
 			} else if let Ok(info) = self

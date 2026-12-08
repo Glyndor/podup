@@ -172,3 +172,171 @@ fn a_deadline_that_does_not_fit_the_clock_is_far_away_not_a_panic() {
 	let near = super::deadline_after(Duration::from_secs(5));
 	assert!(near < now + Duration::from_secs(60));
 }
+
+// --- a failed healthcheck run while waiting (up --wait) ------------------
+//
+// Running the check goes to the runtime; when it fails, the container may have
+// exited under it. Each run is then an error, so the wait must read the state
+// itself, or a crash is ignored until the whole budget runs out.
+
+/// The fake socket is a Unix socket, so these tests run only on unix.
+#[cfg(unix)]
+mod failed_run {
+	use std::sync::atomic::{AtomicUsize, Ordering};
+
+	use crate::engine::fake_podman::{self, FakePodman};
+	use crate::engine::Engine;
+	use crate::error::ComposeError;
+
+	/// Running, with a healthcheck, not healthy yet.
+	const STARTING: &str = r#"{"State":{"Status":"running","Health":{"Status":"starting"}},"Config":{"Healthcheck":{"Test":["CMD","true"]}}}"#;
+	const HEALTHY: &str = r#"{"State":{"Status":"running","Health":{"Status":"healthy"}}}"#;
+	const EXITED_3: &str = r#"{"State":{"Status":"exited","ExitCode":3}}"#;
+	const EXITED_0: &str = r#"{"State":{"Status":"exited","ExitCode":0},"Config":{"Healthcheck":{"Test":["CMD","true"]}}}"#;
+	const EXITED_7_STALE_HEALTHY: &str =
+		r#"{"State":{"Status":"exited","ExitCode":7,"Health":{"Status":"healthy"}}}"#;
+
+	/// A fake where every healthcheck run fails with a 500, and the inspect of
+	/// `proj-web-1` answers `first` for its first `first_reads` reads and `later`
+	/// after that.
+	fn host(first_reads: usize, first: &'static str, later: &'static str) -> FakePodman {
+		let reads = AtomicUsize::new(0);
+		fake_podman::start(move |method, target| {
+			if method == "GET" && target.contains("/containers/proj-web-1/healthcheck") {
+				return (500, r#"{"message":"healthcheck run failed"}"#.to_string());
+			}
+			if method == "GET" && target.contains("/containers/proj-web-1/json") {
+				let read = reads.fetch_add(1, Ordering::SeqCst);
+				let json = if read < first_reads { first } else { later };
+				return (200, json.to_string());
+			}
+			(404, r#"{"message":"not found"}"#.to_string())
+		})
+	}
+
+	/// A fake where every healthcheck run fails with a 500, and the inspect of
+	/// `proj-web-1` answers `first` once and then 404s, as if the container had
+	/// been removed under the wait.
+	fn host_then_gone(first: &'static str) -> FakePodman {
+		let reads = AtomicUsize::new(0);
+		fake_podman::start(move |method, target| {
+			if method == "GET" && target.contains("/containers/proj-web-1/healthcheck") {
+				return (500, r#"{"message":"healthcheck run failed"}"#.to_string());
+			}
+			if method == "GET" && target.contains("/containers/proj-web-1/json") {
+				if reads.fetch_add(1, Ordering::SeqCst) == 0 {
+					return (200, first.to_string());
+				}
+				return (404, r#"{"message":"no such container"}"#.to_string());
+			}
+			(404, r#"{"message":"not found"}"#.to_string())
+		})
+	}
+
+	/// One service with a 100 ms healthcheck, so a wait that gives up ends in
+	/// well under a second for `retries: 3`.
+	fn web_file(retries: u32) -> crate::compose::types::ComposeFile {
+		crate::parse_str(&format!(
+            "services:\n  web:\n    image: x\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      interval: 100ms\n      retries: {retries}\n"
+        ))
+        .expect("the fixture parses")
+	}
+
+	fn engine(fake: &FakePodman) -> Engine {
+		Engine::with_base_dir(fake.client(), "proj".into(), std::env::temp_dir())
+	}
+
+	/// (a) The run fails and the container has exited with code 3: the wait fails
+	/// at once with that code. Without the fix the failed runs are ignored and the
+	/// wait only ends as a timeout.
+	#[tokio::test]
+	async fn a_failed_run_on_an_exited_container_fails_the_wait() {
+		let fake = host(1, STARTING, EXITED_3);
+
+		let error = engine(&fake)
+			.wait_services_healthy(&web_file(3), &[])
+			.await
+			.expect_err("an exited container must fail the wait");
+
+		assert!(
+			matches!(
+				&error,
+				ComposeError::WaitServiceExited { container, code }
+					if container == "proj-web-1" && *code == 3
+			),
+			"the exit code must be reported, got {error:?}"
+		);
+	}
+
+	/// (b) The run fails but the container is still running: the wait keeps
+	/// polling and succeeds once it reports healthy.
+	#[tokio::test]
+	async fn a_failed_run_on_a_running_container_keeps_polling() {
+		let fake = host(3, STARTING, HEALTHY);
+
+		engine(&fake)
+			.wait_services_healthy(&web_file(30), &[])
+			.await
+			.expect("the container becomes healthy and the wait succeeds");
+	}
+
+	/// (c) The run fails and the container exited with code 0: nothing changes,
+	/// so the wait keeps polling and ends as the ordinary timeout.
+	#[tokio::test]
+	async fn a_failed_run_on_a_container_that_exited_zero_is_unchanged() {
+		let fake = host(1, STARTING, EXITED_0);
+
+		let error = engine(&fake)
+			.wait_services_healthy(&web_file(3), &[])
+			.await
+			.expect_err("an exit code of 0 never satisfies a healthcheck wait");
+
+		assert!(
+			matches!(error, ComposeError::HealthCheckTimeout(_)),
+			"exit 0 keeps the old timeout, got {error:?}"
+		);
+	}
+
+	/// (d) The run fails and the state read after it 404s (the container is gone):
+	/// the failed read is ignored, the wait keeps polling and ends as the ordinary
+	/// timeout, never as a Podman error.
+	#[tokio::test]
+	async fn a_failed_run_then_a_vanished_container_times_out() {
+		let fake = host_then_gone(STARTING);
+
+		let error = engine(&fake)
+			.wait_services_healthy(&web_file(3), &[])
+			.await
+			.expect_err("a container that never reports healthy must not pass the wait");
+
+		assert!(
+			matches!(
+				&error,
+				ComposeError::HealthCheckTimeout(name) if name == "proj-web-1"
+			),
+			"a vanished container keeps the old timeout, got {error:?}"
+		);
+	}
+
+	/// (e) The run fails and the state says `exited` with code 7, even though the
+	/// last recorded health is still `healthy`: the stale health must not end the
+	/// wait as satisfied; the exit fails it with code 7.
+	#[tokio::test]
+	async fn a_failed_run_on_a_stale_healthy_exit_fails_with_its_code() {
+		let fake = host(1, STARTING, EXITED_7_STALE_HEALTHY);
+
+		let error = engine(&fake)
+			.wait_services_healthy(&web_file(3), &[])
+			.await
+			.expect_err("an exit with code 7 must fail the wait, not report healthy");
+
+		assert!(
+			matches!(
+				&error,
+				ComposeError::WaitServiceExited { container, code }
+					if container == "proj-web-1" && *code == 7
+			),
+			"the exit code 7 must be reported, got {error:?}"
+		);
+	}
+}
