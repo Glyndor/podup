@@ -508,6 +508,10 @@
       "name": "Run the Quadlet tests against the generator of this Podman"
      },
      {
+      "if": "${{ failure() && steps.install.outcome == 'success' }}",
+      "name": "Collect the user manager's journal and version"
+     },
+     {
       "if": "always()",
       "name": "Show what AppArmor refused"
      },
@@ -951,12 +955,12 @@
       "type": "string"
      },
      "cargo-deny-sha256": {
-      "default": "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d",
+      "default": "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c",
       "description": "sha256 of that release's x86_64-unknown-linux-musl archive; travels with cargo-deny-version",
       "type": "string"
      },
      "cargo-deny-version": {
-      "default": "0.22.1",
+      "default": "0.22.3",
       "description": "Exact version of cargo-deny to download; bumped by editing this file",
       "type": "string"
      },
@@ -1399,7 +1403,7 @@
       "type": "string"
      },
      "llvm-cov-version": {
-      "default": "0.9.2",
+      "default": "0.9.4",
       "description": "Exact version of the tool; bumped by editing this file",
       "type": "string"
      },
@@ -1424,7 +1428,7 @@
       "type": "boolean"
      },
      "semver-checks-version": {
-      "default": "0.51.0",
+      "default": "0.52.0",
       "description": "Exact version of the tool; bumped by editing this file",
       "type": "string"
      },

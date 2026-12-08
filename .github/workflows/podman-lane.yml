@@ -440,6 +440,9 @@ jobs:
       - name: Start the user Podman socket
         run: |
           set -euo pipefail
+          # Recorded before lingering starts the user manager, so the journal
+          # collected after the Quadlet tests begins where this step did.
+          echo "PODUP_MANAGER_DIAG_START=$(date '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_ENV"
           # pasta and netavark work under the runtime directory logind creates
           # for the user (/run/user/<uid>) and nowhere else: pasta's AppArmor
           # profile refuses a network namespace under any other path. Lingering
@@ -496,6 +499,7 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
           PODUP_REQUIRE_QUADLET_GENERATOR: "1"
+          PODUP_REQUIRE_USER_MANAGER: "1"
         run: |
           start=$SECONDS
           rc=0
@@ -503,6 +507,26 @@ jobs:
           cargo test --locked --features test-helpers --test hostile_quadlet_units || rc=$?
           echo "quadlet=$((SECONDS - start))" >> "$PHASES"
           [ "$rc" -eq 0 ]
+      - name: Collect the user manager's journal and version
+        # Runs when the job has failed, so a failed link keeps the
+        # manager's restarts, bus losses and unit link errors. It does not run
+        # after a failed install, for the same reason the Quadlet tests do not.
+        # Each collection is bounded and warns on failure; none of them decides
+        # the result.
+        if: ${{ failure() && steps.install.outcome == 'success' }}
+        run: |
+          uid=$(id -u)
+          systemctl --version | head -n 2 || echo "::warning::systemctl --version failed"
+          timeout 15s sudo journalctl -b --since "$PODUP_MANAGER_DIAG_START" \
+            -u "user@$uid.service" -u "user-runtime-dir@$uid.service" \
+            -u systemd-logind.service --no-pager -o short-monotonic \
+            || echo "::warning::journalctl for the user manager units did not finish"
+          timeout 15s sudo journalctl -b --since "$PODUP_MANAGER_DIAG_START" \
+            "_UID=$uid" _COMM=systemd --no-pager -o short-monotonic \
+            || echo "::warning::journalctl for the systemd messages of uid $uid did not finish"
+          timeout 10s systemctl show "user@$uid.service" \
+            -p MainPID -p InvocationID -p NRestarts -p ActiveState -p SubState \
+            || echo "::warning::systemctl show user@$uid.service did not answer"
       - name: Show what AppArmor refused
         # A stop that fails with `kill network process: permission denied` is a
         # confined pasta refusing a signal, and only the kernel log says which
