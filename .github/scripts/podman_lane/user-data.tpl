@@ -219,7 +219,7 @@ write_files:
           # Say so here rather than letting cargo-llvm-cov fail with its
           # own wording several minutes and one full build later.
           echo "PODUP_COVERAGE=llvm-tools-missing"
-        elif cargo install cargo-llvm-cov --locked --version "=0.9.2"; then
+        elif cargo install cargo-llvm-cov --locked --version "=0.9.4"; then
           phase coverage-tool-installed
           # Same thread cap as the gating run above. cargo-llvm-cov
           # drives its own `cargo test` and does NOT inherit it, which
