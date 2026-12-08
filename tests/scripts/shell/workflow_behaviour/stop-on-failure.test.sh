@@ -385,7 +385,7 @@ sabotage "the run of another commit is counted and cut" 'select(.head_sha == env
 sabotage "the run of another pull request is counted and cut" 'and (env.EV != "pull_request" or any(.pull_requests[]?; (.number | tostring) == env.PR)))' ')'
 sabotage "a failed check is attributed to whoever listed it" '					notmine="$notmine$run "
 					continue' '					notmine="$notmine$run "'
-sabotage "a failed check is believed before it is attributed" 'if ! printf '"'"'%s\n'"'"' "$mine" | grep -qx "$run"; then
+sabotage "a failed check is believed before it is attributed" 'if ! grep -qx "$run" <<<"$mine"; then
 				if listed=' 'if false; then
 				if listed='
 sabotage "a branch is not required" '|| [ -z "$branch" ]; then' '; then'

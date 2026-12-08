@@ -348,7 +348,7 @@ while IFS="$SEP" read -r path n text; do
 	while IFS= read -r rec; do
 		[ -n "$rec" ] || continue
 		next="${rec#*"$SEP"}"; next="${next#*"$SEP"}"
-		if printf '%s\n' "$next" | grep -aqE -- "$body_re"; then
+		if grep -aqE -- "$body_re" <<<"$next"; then
 			spread="${spread:+$spread$'\n'}${path}${SEP}${n}${SEP}spread"
 			break
 		fi

@@ -86,7 +86,7 @@ jobs:
             case "$f" in
               vendor/*|*/vendor/*|*.min.*) continue ;;
             esac
-            if [ -n "$EXCLUDE" ] && echo "$f" | grep -qE "$EXCLUDE"; then
+            if [ -n "$EXCLUDE" ] && grep -qE "$EXCLUDE" <<<"$f"; then
               continue
             fi
             # `#` starts a comment only in hash-comment languages; in Rust it

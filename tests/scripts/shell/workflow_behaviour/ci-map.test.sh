@@ -39,8 +39,8 @@ count="$(python3 "$plants" --count)"
 i=0
 while [ "$i" -lt "$count" ]; do
 	rm -rf "$WORK/checks" "$WORK/workflows"
-	cp -r "$HERE/.github/scripts/checks" "$WORK/checks"
-	cp -r "$HERE/.github/workflows" "$WORK/workflows"
+	cp -R "$HERE/.github/scripts/checks" "$WORK/checks"
+	cp -R "$HERE/.github/workflows" "$WORK/workflows"
 	python3 "$plants" "$i" "$WORK/checks" "$WORK/workflows" || check "plant $i finds its text" planted "not found"
 	check "caught: $(python3 "$plants" --describe "$i")" 1 \
 		"$(MAP_ONLY="$(python3 "$plants" --affects "$i")" MAP_CHECKS="$WORK/checks" MAP_WORKFLOWS="$WORK/workflows" python3 "$map" --check >"$WORK/out.log" 2>&1; echo $?)"

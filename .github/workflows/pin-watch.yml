@@ -399,7 +399,7 @@ jobs:
           TITLE="Pinned tool versions have drifted"
           # Idempotent: the title never changes, so a week that finds the same
           # drift again does not open a second issue.
-          if gh issue list --state open --search "in:title $TITLE" --json title --jq '.[].title' | grep -qxF "$TITLE"; then
+          if grep -qxF "$TITLE" < <(gh issue list --state open --search "in:title $TITLE" --json title --jq '.[].title'); then
             echo "Drift found, but the issue is already open; nothing to do."; exit 0
           fi
           {

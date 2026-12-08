@@ -104,7 +104,7 @@ jobs:
             grep -rhoE 'uses:[[:space:]]*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}[[:space:]]*#[[:space:]]*v[0-9][0-9A-Za-z.+-]*' "${WORKFLOWS_DIR:-.github/workflows}" 2>/dev/null \
               | sed -E 's/uses:[[:space:]]*//; s/@[0-9a-f]{40}[[:space:]]*#[[:space:]]*/ /' | sort -u \
               | while read -r action tag; do
-                  if ! printf '%s' "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+                  if ! grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$tag"; then
                     echo "$action pinned as $tag: not an exact version, cannot tell whether it is behind"
                     continue
                   fi

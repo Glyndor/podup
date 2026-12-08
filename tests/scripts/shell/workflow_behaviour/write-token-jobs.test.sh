@@ -34,8 +34,8 @@ check() { # <description> <expected> <actual>
 fresh() {
 	rm -rf "$WORK/tree"
 	mkdir -p "$WORK/tree/.github/scripts"
-	cp -r "$HERE/.github/workflows" "$WORK/tree/.github/workflows"
-	cp -r "$HERE/.github/scripts/lib" "$WORK/tree/.github/scripts/lib"
+	cp -R "$HERE/.github/workflows" "$WORK/tree/.github/workflows"
+	cp -R "$HERE/.github/scripts/lib" "$WORK/tree/.github/scripts/lib"
 }
 # verdict: the exit status of the rule over the planted tree.
 verdict() {

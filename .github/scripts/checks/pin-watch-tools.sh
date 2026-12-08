@@ -48,7 +48,7 @@ version_of() { # <text>
 # A bare version, with or without the patch. The shape every tool here
 # publishes its version under.
 is_version() { # <value>
-	printf '%s\n' "$1" | grep -qE '^[0-9]+(\.[0-9]+){1,2}$'
+	grep -qE '^[0-9]+(\.[0-9]+){1,2}$' <<<"$1"
 }
 
 # The default of a reusable workflow's own input, read from the block that

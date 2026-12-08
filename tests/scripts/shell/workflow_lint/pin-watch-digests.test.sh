@@ -56,7 +56,7 @@ check "the release build it reads is the file the release calls for its builds" 
 check "no digest is read from release.yml, which no longer holds one" 0 "$(reads "$HERE" | grep -c ' .github/workflows/release.yml')"
 
 # The same reads over copies with one thing taken away.
-fresh() { rm -rf "$WORK/t"; mkdir -p "$WORK/t/.github"; cp -r "$HERE/.github/workflows" "$WORK/t/.github/workflows"; }
+fresh() { rm -rf "$WORK/t"; mkdir -p "$WORK/t/.github"; cp -R "$HERE/.github/workflows" "$WORK/t/.github/workflows"; }
 fresh; rm "$WORK/t/.github/workflows/reusable-release-build.yml"
 check "a file the watcher names that is gone is found" "nofile .github/workflows/reusable-release-build.yml" "$(reads "$WORK/t" | grep -v '^ok')"
 fresh; sed -i 's/container: debian:trixie@sha256:/container: debian:trixie@sha999:/' "$WORK/t/.github/workflows/reusable-release-build.yml"
@@ -74,7 +74,7 @@ NEW=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 tree() {
 	rm -rf "$WORK/b"
 	mkdir -p "$WORK/b/.github"
-	cp -r "$HERE/.github/workflows" "$WORK/b/.github/workflows"
+	cp -R "$HERE/.github/workflows" "$WORK/b/.github/workflows"
 	(cd "$WORK/b" && git init -q . && git add -A && git -c user.email=t@x -c user.name=t commit -qm base)
 }
 commit() { (cd "$WORK/b" && git add -A && git -c user.email=t@x -c user.name=t commit -qm "$1"); }

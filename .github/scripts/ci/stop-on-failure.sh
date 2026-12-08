@@ -163,14 +163,14 @@ while :; do
 			[ "$st" = completed ] || continue
 			[ "$conclusion" = failure ] || [ "$conclusion" = timed_out ] || continue
 			case "$notmine" in *" $run "*) continue ;; esac
-			if ! printf '%s\n' "$mine" | grep -qx "$run"; then
+			if ! grep -qx "$run" <<<"$mine"; then
 				if listed="$(own_runs)"; then
 					mine="$(printf '%s\n' "$listed" | cut -f1)"
 				else
 					echo "::warning::stop-on-failure: the run list could not be read, so the failure of run $run is not attributed"
 					continue
 				fi
-				if ! printf '%s\n' "$mine" | grep -qx "$run"; then
+				if ! grep -qx "$run" <<<"$mine"; then
 					notmine="$notmine$run "
 					continue
 				fi

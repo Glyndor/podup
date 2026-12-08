@@ -137,9 +137,9 @@ printf '%s\n' "$(ago 1)" > "$WORK/recent.resp"
 out="$(run_step "$MAX_AGE_DAYS" "$WORK/recent.resp")"; rc=$?
 check "a 1-day-old successful run passes" "0" "$rc"
 check "and the success line reports the computed age" "1" \
-	"$(printf '%s' "$out" | grep -q '(1d ago)' && echo 1 || echo 0)"
+	"$(grep -q '(1d ago)' <<<"$out" && echo 1 || echo 0)"
 check "and names the workflow it checked" "1" \
-	"$(printf '%s' "$out" | grep -q "$WF" && echo 1 || echo 0)"
+	"$(grep -q "$WF" <<<"$out" && echo 1 || echo 0)"
 
 # --- an old run fails, naming the workflow and the age ------------------
 
@@ -147,9 +147,9 @@ printf '%s\n%s\n%s\n%s\n' "$(ago 11)" "" "" "$(ago 11)" > "$WORK/old.resp"
 out="$(run_step "$MAX_AGE_DAYS" "$WORK/old.resp")"; rc=$?
 check "an 11-day-old run fails the 10-day limit" "1" "$rc"
 check "and the error names the workflow file (audit.yml)" "1" \
-	"$(printf '%s' "$out" | grep -q "$WF last succeeded" && echo 1 || echo 0)"
+	"$(grep -q "$WF last succeeded" <<<"$out" && echo 1 || echo 0)"
 check "and the error names the age it measured (11 days)" "1" \
-	"$(printf '%s' "$out" | grep -q '11 days ago' && echo 1 || echo 0)"
+	"$(grep -q '11 days ago' <<<"$out" && echo 1 || echo 0)"
 check "and is not the empty-result error" "0" \
 	"$(printf '%s' "$out" | grep -c 'No successful scheduled run')"
 
@@ -159,9 +159,9 @@ printf '\n' > "$WORK/empty.resp"
 out="$(run_step "$MAX_AGE_DAYS" "$WORK/empty.resp")"; rc=$?
 check "no successful run on record fails" "1" "$rc"
 check "and the error says 'No successful scheduled run'" "1" \
-	"$(printf '%s' "$out" | grep -q 'No successful scheduled run' && echo 1 || echo 0)"
+	"$(grep -q 'No successful scheduled run' <<<"$out" && echo 1 || echo 0)"
 check "and names the workflow file (audit.yml)" "1" \
-	"$(printf '%s' "$out" | grep -q "No successful scheduled run on record for ${WF}" && echo 1 || echo 0)"
+	"$(grep -q "No successful scheduled run on record for ${WF}" <<<"$out" && echo 1 || echo 0)"
 check "and is not the too-old error" "0" \
 	"$(printf '%s' "$out" | grep -c 'over the 10-day limit')"
 
@@ -276,7 +276,7 @@ printf '\n' > "$WORK/url-window.resp"
 expected=$(date -u -d "$((MAX_AGE_DAYS + 1)) days ago" +%Y-%m-%d)
 run_step "$MAX_AGE_DAYS" "$WORK/url-window.resp" >/dev/null
 check "the first call's URL contains the window cutoff date" "1" \
-	"$(awk -v RS='\0' 'NR==1 {print; exit}' "$WORK/gh.log" | grep -q "created=%3E%3D${expected}T" && echo 1 || echo 0)"
+	"$(grep -q "created=%3E%3D${expected}T" < <(awk -v RS='\0' 'NR==1 {print; exit}' "$WORK/gh.log") && echo 1 || echo 0)"
 
 # --- three windowed attempts with 20s sleep between ---------------------
 #
@@ -303,9 +303,9 @@ check "C: empty x3 then old unwindowed fails (exit 1)" "1" "$rc"
 check "C: gh was called exactly 4 times" "4" \
 	"$(grep -acz . "$WORK/gh.log" | tr -d ' ')"
 check "C: the 4th call's URL does NOT contain the window filter" "1" \
-	"$(awk -v RS='\0' 'NR==4 {print; exit}' "$WORK/gh.log" | grep -q 'created=' && echo 0 || echo 1)"
+	"$(grep -q 'created=' < <(awk -v RS='\0' 'NR==4 {print; exit}' "$WORK/gh.log") && echo 0 || echo 1)"
 check "C: the output names the age it measured (11 days)" "1" \
-	"$(printf '%s' "$out" | grep -q '11 days ago' && echo 1 || echo 0)"
+	"$(grep -q '11 days ago' <<<"$out" && echo 1 || echo 0)"
 check "C: sleep was called exactly 2 times" "2" \
 	"$(grep -acz . "$WORK/sleep.log" | tr -d ' ')"
 
@@ -316,7 +316,7 @@ check "D: four empty responses fail (exit 1)" "1" "$rc"
 check "D: gh was called exactly 4 times" "4" \
 	"$(grep -acz . "$WORK/gh.log" | tr -d ' ')"
 check "D: the output says no successful scheduled run on record" "1" \
-	"$(printf '%s' "$out" | grep -q 'No successful scheduled run on record' && echo 1 || echo 0)"
+	"$(grep -q 'No successful scheduled run on record' <<<"$out" && echo 1 || echo 0)"
 
 # E: a good answer on the first call exits without sleeping.
 printf '%s\n%s\n%s\n' "$(ago 1)" "" "" > "$WORK/first-good.resp"
@@ -348,7 +348,7 @@ check "G: windowed-empty then unwindowed-recent passes with a warning (exit 0)" 
 check "G: gh was called exactly 4 times" "4" \
 	"$(grep -acz . "$WORK/gh.log" | tr -d ' ')"
 check "G: emits a ::warning:: naming both the windowed emptiness and the unwindowed timestamp" "1" \
-	"$(printf '%s' "$out" | grep -q '::warning::' && printf '%s' "$out" | grep -q 'saw nothing 3 times' && printf '%s' "$out" | grep -q "$g_seen" && echo 1 || echo 0)"
+	"$(grep -q '::warning::' <<<"$out" && grep -q 'saw nothing 3 times' <<<"$out" && grep -q "$g_seen" <<<"$out" && echo 1 || echo 0)"
 check "G: does not emit a ::error::" "0" \
 	"$(printf '%s' "$out" | grep -c '^::error::')"
 
