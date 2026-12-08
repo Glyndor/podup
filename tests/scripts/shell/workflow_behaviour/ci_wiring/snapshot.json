@@ -509,6 +509,10 @@
      },
      {
       "if": "always()",
+      "name": "Collect the user manager's journal and version"
+     },
+     {
+      "if": "always()",
       "name": "Show what AppArmor refused"
      },
      {

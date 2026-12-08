@@ -7,7 +7,9 @@ use crate::backends::quadlet::tests::generator::generator;
 use crate::backends::quadlet::tests::real_env::{command, manager_unit_dir};
 use crate::compose::parse_str;
 use crate::quadlet::generate_at;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
+use std::process::{Command, Output, Stdio};
 
 /// The words of an `ExecStart=` line the way systemd reads it for the
 /// shape written here: double-quoted words, `\\` and `\"` escapes, `%%` and
@@ -214,40 +216,176 @@ fn the_unit_creates_the_secret_and_a_missing_file_fails_closed() {
 
 // --- a live systemd user manager --------------------------------------
 
-fn limited(program: &str, args: &[&str], secs: u64) -> std::process::Output {
-	let mut child = command(program)
-		.args(args)
-		.stdin(std::process::Stdio::null())
-		.stdout(std::process::Stdio::piped())
-		.stderr(std::process::Stdio::piped())
+/// What `cmd` said within `secs`, or why it did not: it did not start, or it
+/// was killed at the limit. Nothing is raised, so a caller can record the
+/// failure and keep the result it already has.
+fn bounded(mut cmd: Command, secs: u64) -> Result<Output, String> {
+	cmd.stdin(Stdio::null())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped());
+	let program = cmd.get_program().to_string_lossy().into_owned();
+	let mut child = cmd
 		.spawn()
-		.unwrap();
+		.map_err(|e| format!("{program} did not start: {e}"))?;
 	let started = std::time::Instant::now();
 	loop {
-		if child.try_wait().unwrap().is_some() {
-			return child.wait_with_output().unwrap();
+		if child
+			.try_wait()
+			.map_err(|e| format!("{program}: {e}"))?
+			.is_some()
+		{
+			return child
+				.wait_with_output()
+				.map_err(|e| format!("{program}: {e}"));
 		}
 		if started.elapsed().as_secs() > secs {
 			let _ = child.kill();
 			let _ = child.wait();
-			panic!("{program} did not end in {secs} s");
+			return Err(format!("{program} did not end in {secs} s"));
 		}
 		std::thread::sleep(std::time::Duration::from_millis(50));
 	}
 }
 
-fn systemctl(args: &[&str]) -> std::process::Output {
+fn limited(program: &str, args: &[&str], secs: u64) -> Output {
+	let mut cmd = command(program);
+	cmd.args(args);
+	bounded(cmd, secs).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Whether the native lane requires a live user manager. There a skip would
+/// hide the only test of the unit against systemd, so it is a failure.
+fn required_by_env() -> bool {
+	std::env::var_os("PODUP_REQUIRE_USER_MANAGER").is_some_and(|v| v == "1")
+}
+
+/// The uid of the runtime directory that `command()` gives every program. It is
+/// read from a child's environment, never from `USER` or this process's
+/// `XDG_RUNTIME_DIR`, which other tests change while they run.
+fn pinned_uid() -> Option<u32> {
+	let out = command("sh")
+		.args(["-c", "printf %s \"$XDG_RUNTIME_DIR\""])
+		.output()
+		.ok()?;
+	let dir = String::from_utf8(out.stdout).ok()?;
+	Path::new(&dir).file_name()?.to_str()?.parse().ok()
+}
+
+/// One line of metadata for a path: device, inode, owner and file type.
+fn entry_line(path: &Path) -> String {
+	match std::fs::symlink_metadata(path) {
+		Ok(m) => {
+			let ft = m.file_type();
+			let kind = if ft.is_socket() {
+				"socket"
+			} else if ft.is_symlink() {
+				"symlink"
+			} else if ft.is_dir() {
+				"dir"
+			} else {
+				"other"
+			};
+			format!(
+				"{}: dev={} ino={} owner={} type={kind}",
+				path.display(),
+				m.dev(),
+				m.ino(),
+				m.uid()
+			)
+		}
+		Err(e) => format!("{}: {e}", path.display()),
+	}
+}
+
+/// Writes one diagnostic result to stderr. A failure or a timeout is written
+/// as it is and does not stop the test.
+fn report(label: &str, result: Result<Output, String>) {
+	match result {
+		Ok(out) => eprintln!(
+			"DIAG {label}: {} stdout={:?} stderr={:?}",
+			out.status,
+			text(&out),
+			String::from_utf8_lossy(&out.stderr).trim()
+		),
+		Err(e) => eprintln!("DIAG {label}: {e}"),
+	}
+}
+
+/// What the user manager is, as it is now, under `phase`: its version and
+/// state, the manager unit's lifecycle, the bus name's owner, and the sockets
+/// the client uses. Each command has five seconds.
+fn diagnose(phase: &str) {
+	let now = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map_or(0, |d| d.as_secs());
+	eprintln!("DIAG {now} {phase}");
+	let bounded_cmd = |program: &str, args: &[&str]| {
+		let mut cmd = command(program);
+		cmd.args(args);
+		bounded(cmd, 5)
+	};
+	report(
+		"systemctl --user show",
+		bounded_cmd(
+			"systemctl",
+			&["--user", "show", "-p", "Version", "-p", "SystemState"],
+		),
+	);
+	let uid = pinned_uid();
+	match uid {
+		Some(uid) => {
+			let unit = format!("user@{uid}.service");
+			report(
+				&format!("systemctl show {unit}"),
+				bounded_cmd(
+					"systemctl",
+					&[
+						"show",
+						&unit,
+						"-p",
+						"MainPID",
+						"-p",
+						"InvocationID",
+						"-p",
+						"NRestarts",
+						"-p",
+						"ActiveState",
+						"-p",
+						"SubState",
+						"-p",
+						"ExecMainStartTimestampMonotonic",
+					],
+				),
+			);
+		}
+		None => eprintln!("DIAG uid: not read from the pinned runtime directory"),
+	}
+	report(
+		"busctl --user status org.freedesktop.systemd1",
+		bounded_cmd("busctl", &["--user", "status", "org.freedesktop.systemd1"]),
+	);
+	if let Some(uid) = uid {
+		for path in [
+			format!("/run/user/{uid}/bus"),
+			format!("/run/user/{uid}/systemd/private"),
+		] {
+			eprintln!("DIAG {}", entry_line(Path::new(&path)));
+		}
+	}
+}
+
+fn systemctl(args: &[&str]) -> Output {
 	let mut all = vec!["--user"];
 	all.extend_from_slice(args);
 	limited("systemctl", &all, 90)
 }
 
-fn text(out: &std::process::Output) -> String {
+fn text(out: &Output) -> String {
 	String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
 /// How a program ended and what it said about it, for a failure message.
-fn said(out: &std::process::Output) -> String {
+fn said(out: &Output) -> String {
 	format!(
 		"{}: {}",
 		out.status,
@@ -295,21 +433,41 @@ impl Drop for Live {
 /// `$HOME`, so the same run shows that Podman receives the path as written.
 #[test]
 fn a_live_manager_keeps_the_container_down_until_the_file_exists() {
+	let required = required_by_env();
 	let Some(generator) = generator() else {
+		assert!(
+			!required,
+			"PODUP_REQUIRE_USER_MANAGER=1 but the Quadlet generator is not available"
+		);
 		return;
 	};
 	if !podman_available() {
+		assert!(
+			!required,
+			"PODUP_REQUIRE_USER_MANAGER=1 but podman is not available"
+		);
 		eprintln!("SKIP: a_live_manager_keeps_the_container_down_until_the_file_exists: podman is not installed");
 		return;
 	}
-	let alive = command("systemctl")
+	let probe = command("systemctl")
 		.args(["--user", "show", "-p", "Version", "--value"])
-		.output()
+		.output();
+	let alive = probe
+		.as_ref()
 		.is_ok_and(|o| o.status.success() && !o.stdout.is_empty());
 	if !alive {
+		let detail = match &probe {
+			Ok(out) => said(out),
+			Err(e) => e.to_string(),
+		};
+		assert!(
+			!required,
+			"PODUP_REQUIRE_USER_MANAGER=1 but systemctl --user does not answer: {detail}"
+		);
 		eprintln!("SKIP: a_live_manager_keeps_the_container_down_until_the_file_exists: `systemctl --user` does not answer");
 		return;
 	}
+	diagnose("after-probe");
 	let project = format!("t{}sec", std::process::id());
 	let scoped = format!("{project}_secret_token");
 	let web = format!("{project}-web.service");
@@ -342,15 +500,26 @@ fn a_live_manager_keeps_the_container_down_until_the_file_exists() {
 	assert!(generated.join(&web).exists());
 
 	for path in [generated.join(&web), inputs.join(&secrets)] {
-		let linked = systemctl(&["link", path.to_str().unwrap()]);
-		assert!(
-			linked.status.success(),
-			"systemctl --user link {}: {}",
-			path.display(),
-			said(&linked)
-		);
-		live.units
-			.push(path.file_name().unwrap().to_string_lossy().into_owned());
+		let unit = path.file_name().unwrap().to_string_lossy().into_owned();
+		diagnose(&format!("before-link {unit}"));
+		// Each link runs once, with systemd's own debug log on stderr.
+		let mut link = command("systemctl");
+		link.args(["--user", "link", path.to_str().unwrap()])
+			.env("SYSTEMD_LOG_LEVEL", "debug")
+			.env("SYSTEMD_LOG_TARGET", "console")
+			.env("SYSTEMD_COLORS", "0");
+		let linked = bounded(link, 90);
+		let ok = linked.as_ref().is_ok_and(|out| out.status.success());
+		if !ok {
+			// Taken before the assertion unwinds and `Live::drop` stops things.
+			diagnose(&format!("after-link-failure {unit}"));
+		}
+		let detail = match &linked {
+			Ok(out) => said(out),
+			Err(e) => e.clone(),
+		};
+		assert!(ok, "systemctl --user link {}: {detail}", path.display());
+		live.units.push(unit);
 	}
 	let reloaded = systemctl(&["daemon-reload"]);
 	assert!(
