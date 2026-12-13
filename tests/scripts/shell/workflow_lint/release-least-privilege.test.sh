@@ -5,10 +5,12 @@
 #
 # A job that compiles dependencies runs code from outside this organisation
 # beside whatever the job was granted. These tests fail when such a job is
-# granted the permissions that mint a token (`id-token`, `attestations`), when
-# the release stops naming the tag it builds or checking it first, when the
-# artifacts are merged on download so one can replace another, and when the
-# provenance of what gets signed is no longer verified.
+# granted the permissions that mint a token (`id-token`, `attestations`): two
+# jobs mint one, `attest` before the signers and `attest-signatures` after
+# them, and neither of them compiles anything. They fail too when the release
+# stops naming the tag it builds or checking it first, when the artifacts are
+# merged on download so one can replace another, and when the provenance of
+# what gets signed is no longer verified.
 #
 # Everything here is static or runs the scripts as they ship against fixtures;
 # what GitHub does with the workflow is not exercised.
@@ -79,8 +81,17 @@ out["attest waits for the builds"] = "builds" in a["needs"]
 out["attest checks the names before attesting"] = [
     i for i, s in enumerate(a["steps"]) if "check-artifact-dir.sh" in str(s.get("run", ""))
 ][0] < [i for i, s in enumerate(a["steps"]) if "attest-build-provenance" in str(s.get("uses", ""))][0]
+s = jobs["attest-signatures"]
+out["attest-signatures compiles nothing"] = "cargo" not in text(s)
+out["attest-signatures waits for attest and both signers"] = {"attest", "sign", "sign-packages"} <= set(s["needs"])
+out["attest-signatures never sees a secret and runs in no environment"] = "secrets" not in text(s) and "environment" not in s
+out["attest-signatures is skipped in a rehearsal"] = s.get("if") == "${{ !inputs.dry_run }}"
+out["attest-signatures downloads only the signature artifacts"] = [x["with"]["pattern"] for x in s["steps"] if "download-artifact" in str(x.get("uses", ""))] == ["sig-*"]
+out["attest-signatures checks the names before attesting"] = [
+    i for i, x in enumerate(s["steps"]) if "check-artifact-dir.sh" in str(x.get("run", ""))
+][0] < [i for i, x in enumerate(s["steps"]) if "attest-build-provenance" in str(x.get("uses", ""))][0]
 seal = jobs["seal"]
-out["seal waits for attest and both signers"] = {"attest", "sign", "sign-packages"} <= set(seal["needs"])
+out["seal waits for both attestations and both signers"] = {"attest", "attest-signatures", "sign", "sign-packages"} <= set(seal["needs"])
 out["seal does not merge on download"] = all("merge-multiple" not in s.get("with", {}) for s in seal["steps"] if "download-artifact" in str(s.get("uses", "")))
 steps = seal["steps"]
 def at(needle):
@@ -182,6 +193,20 @@ rm "$WORK/at1/podup-5.16.0-1-x86_64.pkg.tar.zst.sig"
 check "a signature among them is refused" 1 "$(bash "$CHECK_DIR" "$WORK/at1" attest >/dev/null 2>&1; echo $?)"
 rm "$WORK/at1/podup-linux-x86_64.sig"; : >"$WORK/at1/NOTICES.html"
 check "anything else is refused before attesting" 1 "$(bash "$CHECK_DIR" "$WORK/at1" attest >/dev/null 2>&1; echo $?)"
+
+# attest-signatures mode: the signatures of those binaries and packages, nothing else
+mkdir -p "$WORK/as1"
+: >"$WORK/as1/podup-linux-x86_64.sig"; : >"$WORK/as1/podup-windows-arm64.exe.sig"; : >"$WORK/as1/podup_1.2.3_amd64.deb.sig"
+: >"$WORK/as1/podup-1.2.3-1.glyndor.any.aarch64.rpm.sig"; : >"$WORK/as1/podup-1.2.3-1-x86_64.pkg.tar.zst.sig"
+check "the signatures of binaries and packages pass the attest-signatures check" 0 "$(bash "$CHECK_DIR" "$WORK/as1" attest-signatures >/dev/null 2>&1; echo $?)"
+: >"$WORK/as1/podup-linux-x86_64"
+check "a binary among the signatures is refused" 1 "$(bash "$CHECK_DIR" "$WORK/as1" attest-signatures >/dev/null 2>&1; echo $?)"
+rm "$WORK/as1/podup-linux-x86_64"; : >"$WORK/as1/SHA256SUMS.sig"
+check "a signature of something else is refused" 1 "$(bash "$CHECK_DIR" "$WORK/as1" attest-signatures >/dev/null 2>&1; echo $?)"
+rm "$WORK/as1/SHA256SUMS.sig"; : >"$WORK/as1/podup_1.2.3_riscv64.deb.sig"
+check "the signature of a package nobody builds is refused" 1 "$(bash "$CHECK_DIR" "$WORK/as1" attest-signatures >/dev/null 2>&1; echo $?)"
+rm "$WORK/as1/podup_1.2.3_riscv64.deb.sig"
+check "signatures are refused in the attest mode" 1 "$(bash "$CHECK_DIR" "$WORK/as1" attest >/dev/null 2>&1; echo $?)"
 
 # --- verify-provenance.sh with a stand-in gh ---------------------------------
 mkdir -p "$WORK/bin" "$WORK/prov"

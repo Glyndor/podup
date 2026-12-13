@@ -23,6 +23,7 @@ from rehearsal_job import OVERLAY, rehearsal_problems, uses
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "../../../../.."))
 ART = "${{ runner.temp }}/artifacts"
+SIGS = "${{ runner.temp }}/signatures"
 REL = "${{ runner.temp }}/release"
 COMMIT = "${{ needs.verify.outputs.commit }}"
 # What every checkout after `verify` names: the tag, never a revision that an input or an output carries
@@ -41,10 +42,13 @@ PERMISSIONS = {
     "sign": {"contents": "read", "attestations": "read"},
     "sign-packages": {"contents": "read", "attestations": "read"},
     "attest": {"contents": "read", "id-token": "write", "attestations": "write"},
+    "attest-signatures": {"contents": "read", "id-token": "write", "attestations": "write"},
     "seal": {"contents": "read", "attestations": "read"},
     "release": {"contents": "write", "attestations": "read"},
     "rehearsal": {"contents": "read"},
 }
+# The two jobs that mint a token: one before the signers and one after them.
+MINTERS = ("attest", "attest-signatures")
 NOT_DRY = "${{ !inputs.dry_run }}"
 TAG_CHECK = "refs/tags/${TAG}^{commit}"
 # The jobs that hold the key, which have a `release` environment and never the right to write.
@@ -78,10 +82,16 @@ def closure(jobs, name):
 
 
 def attest_condition(job):
-    """The `if` of a job that waits for `attest`: a skipped attestation is accepted in a rehearsal and only there."""
-    others = [n for n in needs_of(job) if n != "attest"]
-    ok = " && ".join(f"needs.{n}.result == 'success'" if n.isidentifier() else f"needs['{n}'].result == 'success'" for n in others)
-    return "${{ !cancelled() && " + ok + " && (needs.attest.result == 'success' || inputs.dry_run && needs.attest.result == 'skipped') }}"
+    """The `if` of a job that waits for an attestation: a skipped attestation is accepted in a rehearsal and
+    only there, and every other job it waits for has to have succeeded."""
+    successes, skippables = [], []
+    for n in needs_of(job):
+        ref = f"needs.{n}.result" if n.isidentifier() else f"needs['{n}'].result"
+        if n in MINTERS:
+            skippables.append(f"({ref} == 'success' || inputs.dry_run && {ref} == 'skipped')")
+        else:
+            successes.append(f"{ref} == 'success'")
+    return "${{ !cancelled() && " + " && ".join(successes + skippables) + " }}"
 
 
 def first_script(steps, skip=None):
@@ -165,12 +175,13 @@ def problems(path):
     def bad(message):
         out.append(message)
 
-    # 1. Permissions, exactly, and the two that mint tokens only on `attest`; the reusable reads only.
+    # 1. Permissions, exactly, and the two that mint tokens only on `attest` and `attest-signatures`;
+    # the reusable reads only.
     for name, job in jobs.items():
         granted = job.get("permissions")
         if granted != PERMISSIONS.get(name):
             bad(f"`{name}` has permissions {granted}, expected {PERMISSIONS.get(name)}")
-        if name != "attest" and any((granted or {}).get(k) == "write" for k in ("id-token", "attestations")):
+        if name not in MINTERS and any((granted or {}).get(k) == "write" for k in ("id-token", "attestations")):
             bad(f"`{name}` can mint a token")
     for name in PERMISSIONS:
         if name not in jobs:
@@ -294,7 +305,7 @@ def problems(path):
 
     # 3b. Every job that holds the key, mints a token or writes the release looks the tag up again before it
     # runs a script of the checkout, and compares what it finds with the commit that was verified.
-    for name in KEY_JOBS + ("attest", "release"):
+    for name in KEY_JOBS + MINTERS + ("release",):
         st = jobs[name]["steps"]
         check = next((i for i, x in enumerate(st) if TAG_CHECK in str(x.get("run", "")) and "git fetch" in str(x.get("run", ""))), None)
         if check is None:
@@ -309,6 +320,13 @@ def problems(path):
     # the attestation and what depends on it are skipped in a rehearsal and in no other run.
     if jobs["attest"].get("if") != NOT_DRY:
         bad("`attest` is not skipped in a rehearsal and only there")
+    if jobs["attest-signatures"].get("if") != NOT_DRY:
+        bad("`attest-signatures` is not skipped in a rehearsal and only there")
+    for name in ("attest", "sign", "sign-packages"):
+        if name not in needs_of(jobs["attest-signatures"]):
+            bad(f"`attest-signatures` does not wait for `{name}`")
+    if "attest-signatures" not in needs_of(jobs["seal"]):
+        bad("`seal` does not wait for `attest-signatures`")
     for name in ("sign", "sign-packages", "seal"):
         job = jobs[name]
         if "attest" not in needs_of(job):
@@ -413,10 +431,32 @@ def problems(path):
     pattern = download["with"].get("pattern", "")
     if download["with"].get("path") != ART:
         bad("`attest` does not download into the artifact directory below runner.temp")
-    check = next((i for i, s in enumerate(attest) if "check-artifact-dir.sh" in str(s.get("run", "")) and " attest" in s["run"]), None)
+    check = next((i for i, s in enumerate(attest) if "check-artifact-dir.sh" in str(s.get("run", "")) and re.search(r"check-artifact-dir\.sh .* attest\s*$", str(s["run"]).strip())), None)
     attesting = next(i for i, s in enumerate(attest) if uses(s, "attest-build-provenance"))
     if check is None or check > attesting:
         bad("`attest` does not check the artifact names before it attests")
+
+    # 6b. What `attest-signatures` covers is the signatures of the binaries and the packages and nothing else.
+    signatures = jobs["attest-signatures"]
+    sigs_steps = signatures["steps"]
+    sigs_download = next((s for s in sigs_steps if uses(s, "download-artifact")), {})
+    if (sigs_download.get("with") or {}).get("pattern") != "sig-*":
+        bad("`attest-signatures` does not download exactly the signature artifacts")
+    if (sigs_download.get("with") or {}).get("path") != SIGS:
+        bad("`attest-signatures` does not download into the signature directory below runner.temp")
+    sigs_attesting = next((i for i, s in enumerate(sigs_steps) if uses(s, "attest-build-provenance")), None)
+    sigs_subject = next((s for s in sigs_steps if uses(s, "attest-build-provenance")), {})
+    if str((sigs_subject.get("with") or {}).get("subject-path", "")).strip() != SIGS + "/*.sig":
+        bad("`attest-signatures` attests something other than the signatures it checked")
+    sigs_check = next((i for i, s in enumerate(sigs_steps) if re.search(r"check-artifact-dir\.sh .* attest-signatures\s*$", str(s.get("run", "")).strip())), None)
+    if sigs_check is None or sigs_attesting is None or sigs_check > sigs_attesting:
+        bad("`attest-signatures` does not check the names of the signatures before it attests")
+    if "environment" in signatures or "secrets" in str(signatures):
+        bad("`attest-signatures` holds a key or runs in an environment")
+    for jname in ("sign", "sign-packages"):
+        for s in jobs[jname]["steps"]:
+            if uses(s, "upload-artifact") and not str((s.get("with") or {}).get("name", "")).startswith("sig-"):
+                bad(f"`{jname}` uploads a signature under a name `attest-signatures` does not download")
 
     # 7. The artifacts the builds upload, and the names the signers and the sealer read them under.
     uploads = {}

@@ -5,7 +5,7 @@ Usage: signing-key-isolation.py [WORKFLOW_DIR]
        signing-key-isolation.py --print-hashes [WORKFLOW_DIR]
 
 Not a proof of security: a fixed definition and a tripwire on it. The jobs
-`sign`, `sign-packages`, `seal`, `attest` and `release` of release.yml are pinned whole. The SHA-256 of
+`sign`, `sign-packages`, `seal`, `attest`, `attest-signatures` and `release` of release.yml are pinned whole. The SHA-256 of
 each one's canonical JSON (the job as loaded, plus the workflow's `env`,
 `defaults` and `permissions`, which apply to it) must equal the hash in
 `release-pinned.txt`. Any change to any field of those jobs, a comment in a
@@ -18,7 +18,7 @@ in `sign`, `sign-packages` and `seal` of release.yml, read inside a `${{ }}`
 expression, and each of them declares `environment: release`, which the environment restricts
 to `main` and the `v*` tags (where the secret is kept is the repository's setting, not this
 file's); the job that writes the release (`release`) never holds it;
-`id-token: write` and `attestations: write` only in `attest`. Exit 0 or 1.
+`id-token: write` and `attestations: write` only in `attest` and `attest-signatures`. Exit 0 or 1.
 """
 import hashlib
 import json
@@ -45,10 +45,13 @@ import ci_yaml  # noqa: E402  (the one loader and enumerator; run from the repos
 # GitHub Actions reads them that way.
 KEY = re.compile(r"\bsecrets\b(?!\s*\.\s*GITHUB_TOKEN\b)", re.IGNORECASE)
 EXPR = re.compile(r"\$\{\{(.*?)\}\}", re.S)
-PINNED = ("sign", "sign-packages", "seal", "attest", "release")
+PINNED = ("sign", "sign-packages", "seal", "attest", "attest-signatures", "release")
 # The jobs that sign and seal hold the key and have no right to write a release; the job that
 # writes the release has the right and never sees the key. The two never meet in one job.
 KEY_JOBS = ("sign", "sign-packages", "seal")
+# The jobs that mint a token: one attests the binaries and the packages before they are signed, the
+# other attests the signatures once they exist. Neither holds the key.
+MINTERS = ("attest", "attest-signatures")
 ENVIRONMENT = "release"
 
 
@@ -105,8 +108,8 @@ def offenders(path):
             found.append(f"job `{name}`: holds the key and a permission to write, which are never in one job")
         grants = job.get("permissions", spec.get("permissions"))
         mints = grants == "write-all" or (isinstance(grants, dict) and "write" in (grants.get("id-token"), grants.get("attestations")))
-        if is_release and mints and name != "attest":
-            found.append(f"job `{name}`: can mint a token, which only `attest` may")
+        if is_release and mints and name not in MINTERS:
+            found.append(f"job `{name}`: can mint a token, which only {', '.join(f'`{m}`' for m in MINTERS)} may")
     if is_release:
         want = pinned()
         found += [f"job `{j}` changed: review the whole diff of the job (it is privileged) and regenerate "

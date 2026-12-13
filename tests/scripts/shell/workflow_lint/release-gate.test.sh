@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #
 # .github/scripts/checks/signing-key-isolation.py on the real release.yml, one
-# change at a time. The three privileged jobs are pinned whole by hash, so every
+# change at a time. The six privileged jobs are pinned whole by hash, so every
 # change to any field of them is refused, and the mutants below are generated
-# from the workflow itself (every value of every field of sign, attest and
-# release, every step removed, a field added) besides the named forms found in
-# review. What is outside those jobs passes, unless it takes the key or a token.
+# from the workflow itself (every value of every field of sign, sign-packages,
+# seal, attest, attest-signatures and release, every step removed, a field
+# added) besides the named forms found in review. What is outside those jobs
+# passes, unless it takes the key or a token.
 #
 # A fixed definition and a tripwire on it, not a proof about the release.
 #
@@ -123,7 +124,7 @@ def put(job, path, fn):
     node[path[-1]] = fn(node[path[-1]])
     count += 1
     yaml.safe_dump(spec, open(f"{out}/m{count}.yml", "w"), sort_keys=False, width=1000)
-for job in ("sign", "sign-packages", "seal", "attest", "release"):
+for job in ("sign", "sign-packages", "seal", "attest", "attest-signatures", "release"):
     for path, value in leaves(real["jobs"][job]):
         put(job, path, lambda v: (not v) if isinstance(v, bool) else v + 1 if isinstance(v, int) else str(v) + "x")
     for i in range(len(real["jobs"][job]["steps"])):
@@ -153,11 +154,11 @@ for f in "$WORK"/m*.yml; do
 	cp "$f" "$d/release.yml"
 	[ "$(gate_dir "$d")" = 1 ] || { survivors=$((survivors + 1)); echo "SURVIVED $f"; }
 done
-check "no generated change of the five jobs passes ($total of them)" 0 "$survivors"
+check "no generated change of the six jobs passes ($total of them)" 0 "$survivors"
 check "at least two hundred changes were generated" 1 "$([ "$total" -ge 200 ] && echo 1 || echo 0)"
 
 # --- the forms found in review ---------------------------------------------------------------
-for job_step in "sign:Sign binary" "sign-packages:Sign package" "attest:Check the artifacts" "seal:Generate checksums" "release:Create GitHub Release"; do
+for job_step in "sign:Sign binary" "sign-packages:Sign package" "attest:Check the artifacts" "attest-signatures:Check the artifacts are signatures" "seal:Generate checksums" "release:Create GitHub Release"; do
 	job="${job_step%%:*}"
 	step="${job_step#*:}"
 	refused "a build before the step, in $job" "before('$job', '$step', {'name': 'x', 'run': 'cargo build --release'})"
@@ -206,7 +207,7 @@ check "a cloud deployment workflow with its own OIDC token is not the gate's bus
 printf 'jobs:\n  b:\n    runs-on: x\n    steps:\n      - run: |\n          # secrets.GLYNDOR_RELEASE_ED25519_KEY is used only by release.yml\n          echo ok\n' >"$WORK/other/other.yml"
 check "a comment in another workflow that names the key" 0 "$(gate_dir "$WORK/other")"
 
-# --- what is outside the five jobs stays accepted -------------------------------------------
+# --- what is outside the six jobs stays accepted -------------------------------------------
 accepted "a change in the call of the verification" "spec['jobs']['verify']['name'] = 'check'"
 accepted "a defaults block on a job that is not pinned" "spec['jobs']['builds']['defaults'] = {'run': {'shell': 'bash'}}"
 accepted "a change in the call of the builds" "spec['jobs']['builds']['name'] = 'compile'"
