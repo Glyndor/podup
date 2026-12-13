@@ -275,7 +275,7 @@ try {
 		# has not been measured, so both failures carry the pointer. A launch
 		# that succeeds has already shown Smart App Control let it through,
 		# which is why the install no longer prints this on success.
-		$refusalNote = ' - if Windows refused to launch it, podup.exe carries no Authenticode signature and Smart App Control blocks unsigned binaries; see the README "Optional: Windows" section for the route that works today'
+		$refusalNote = ' - if Windows refused to launch it, podup.exe carries no Authenticode signature and Smart App Control blocks unsigned binaries; see the Windows notes under "Optional: macOS, Windows and other Linux distributions" in the README (https://github.com/Glyndor/podup#install) for the route that works today'
 		# Run the staged binary's --version. A non-zero exit (or a missing
 		# file) fails closed.
 		try {
