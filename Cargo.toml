@@ -565,7 +565,7 @@ rustix = { version = "1.1.4", features = ["fs"] }
 # Console raw mode and window size for interactive exec/run: GetConsoleMode/
 # SetConsoleMode and the screen-buffer query. Already in the tree transitively
 # (tokio pulls the same version), so this adds features, not a crate.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Time"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Time"] }
 
 # The writing macros are denied in the two crate roots that ship, so the rule
 # cannot be lost by deleting one attribute. The package default is `allow`
