@@ -228,16 +228,16 @@ check "an empty directory is refused in the attest mode" "1 1" "$(empty_refusal 
 # the exact set the version gives, by the job that attests them.
 mkdir -p "$WORK/sigs"
 python3 -I "$HERE/.github/scripts/release/expected-assets.py" 9.9.9 signatures | while IFS= read -r name; do : >"$WORK/sigs/$name"; done
-cp -r "$WORK/sigs" "$WORK/sigs-all"
+cp -R "$WORK/sigs" "$WORK/sigs-all"
 check "the eleven signatures of the version are the set" 0 "$(bash "$CHECK_DIR" "$WORK/sigs" exact 9.9.9 signatures >/dev/null 2>&1; echo $?)"
 
-cp -r "$WORK/sigs-all" "$WORK/sigs-missing"; rm "$WORK/sigs-missing/podup_9.9.9_amd64.deb.sig"
+cp -R "$WORK/sigs-all" "$WORK/sigs-missing"; rm "$WORK/sigs-missing/podup_9.9.9_amd64.deb.sig"
 check "a missing signature is refused" 1 "$(bash "$CHECK_DIR" "$WORK/sigs-missing" exact 9.9.9 signatures >/dev/null 2>&1; echo $?)"
 
-cp -r "$WORK/sigs-all" "$WORK/sigs-extra"; : >"$WORK/sigs-extra/x.sig"
+cp -R "$WORK/sigs-all" "$WORK/sigs-extra"; : >"$WORK/sigs-extra/x.sig"
 check "a file that is not a signature of the version is refused" 1 "$(bash "$CHECK_DIR" "$WORK/sigs-extra" exact 9.9.9 signatures >/dev/null 2>&1; echo $?)"
 
-cp -r "$WORK/sigs-all" "$WORK/sigs-other"
+cp -R "$WORK/sigs-all" "$WORK/sigs-other"
 mv "$WORK/sigs-other/podup_9.9.9_amd64.deb.sig" "$WORK/sigs-other/podup_9.9.8_amd64.deb.sig"
 check "a signature of another version is refused" 1 "$(bash "$CHECK_DIR" "$WORK/sigs-other" exact 9.9.9 signatures >/dev/null 2>&1; echo $?)"
 
