@@ -599,7 +599,11 @@ temp-env = "0.3"
 # wall-clock ceilings without making the suite wait thirty real seconds.
 tokio = { version = "1", features = ["io-util", "test-util"] }
 
+# `egress` is the proxy podup places next to a service that declares where it
+# may connect. It is a member, not an excluded crate: it shares this lock file
+# and the lanes that format, lint and test the workspace.
 [workspace]
+members = ["egress"]
 exclude = ["bench/timeit", "fuzz"]
 
 [profile.release]

@@ -1,0 +1,139 @@
+//! The addresses the proxy does not connect to unless a rule says the destination is private: a name that is allowed can still resolve to the machine itself or to a private network.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// Why an address is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+	/// The address stands for no host at all.
+	Unspecified,
+	/// The address is the machine the proxy runs on.
+	Loopback,
+	/// The address is on a private network.
+	Private,
+	/// The address is in the range carriers use for the networks of their own customers.
+	Shared,
+	/// The address is on the link and is not reachable off it.
+	LinkLocal,
+	/// The address reaches a group of machines at once.
+	Multicast,
+	/// The address is kept for a use the proxy does not serve.
+	Reserved,
+	/// The address carries another address inside it, which the network translates.
+	Translated,
+}
+
+impl Refused {
+	/// The word a log line carries for this reason.
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Refused::Unspecified => "unspecified",
+			Refused::Loopback => "loopback",
+			Refused::Private => "private",
+			Refused::Shared => "shared",
+			Refused::LinkLocal => "link_local",
+			Refused::Multicast => "multicast",
+			Refused::Reserved => "reserved",
+			Refused::Translated => "translated",
+		}
+	}
+}
+
+/// The reason the proxy refuses `address`, or `None` when it may connect to it.
+pub fn refusal(address: IpAddr) -> Option<Refused> {
+	match address {
+		IpAddr::V4(v4) => refusal_v4(v4),
+		IpAddr::V6(v6) => refusal_v6(v6),
+	}
+}
+
+/// The reason the proxy refuses an IPv4 address.
+fn refusal_v4(address: Ipv4Addr) -> Option<Refused> {
+	let octets = address.octets();
+	match octets[0] {
+		0 => Some(Refused::Unspecified),
+		10 => Some(Refused::Private),
+		100 => match octets[1] {
+			64..=127 => Some(Refused::Shared),
+			_ => None,
+		},
+		127 => Some(Refused::Loopback),
+		169 => match octets[1] {
+			254 => Some(Refused::LinkLocal),
+			_ => None,
+		},
+		172 => match octets[1] {
+			16..=31 => Some(Refused::Private),
+			_ => None,
+		},
+		192 => match (octets[1], octets[2]) {
+			(168, _) => Some(Refused::Private),
+			(0, 0) => Some(Refused::Reserved),
+			_ => None,
+		},
+		198 => match octets[1] {
+			18 | 19 => Some(Refused::Reserved),
+			_ => None,
+		},
+		224..=239 => Some(Refused::Multicast),
+		240..=255 => Some(Refused::Reserved),
+		_ => None,
+	}
+}
+
+/// The reason the proxy refuses an IPv6 address.
+fn refusal_v6(address: Ipv6Addr) -> Option<Refused> {
+	let segments = address.segments();
+	let octets = address.octets();
+	if address.is_unspecified() {
+		return Some(Refused::Unspecified);
+	}
+	if address.is_loopback() {
+		return Some(Refused::Loopback);
+	}
+	if zero_head(&segments, 5) && segments[5] == 0xffff {
+		return refusal_v4(embedded_v4(&octets, 12));
+	}
+	if zero_head(&segments, 6) {
+		return Some(Refused::Reserved);
+	}
+	if segments[0] == 0x0064 && segments[1] == 0xff9b && zero_head(&segments[2..], 4) {
+		return refusal_v4(embedded_v4(&octets, 12));
+	}
+	if segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001 {
+		return Some(Refused::Translated);
+	}
+	if segments[0] == 0x2002 {
+		return refusal_v4(embedded_v4(&octets, 2));
+	}
+	if segments[0] == 0x2001 && segments[1] == 0 {
+		return Some(Refused::Reserved);
+	}
+	if segments[0] & 0xfe00 == 0xfc00 {
+		return Some(Refused::Private);
+	}
+	if segments[0] & 0xffc0 == 0xfec0 {
+		return Some(Refused::Private);
+	}
+	if segments[0] & 0xffc0 == 0xfe80 {
+		return Some(Refused::LinkLocal);
+	}
+	if segments[0] & 0xff00 == 0xff00 {
+		return Some(Refused::Multicast);
+	}
+	None
+}
+
+/// True when the first `count` segments of an address are zero.
+fn zero_head(segments: &[u16], count: usize) -> bool {
+	segments[..count].iter().all(|segment| *segment == 0)
+}
+
+/// The IPv4 address carried in four bytes of an IPv6 address.
+fn embedded_v4(octets: &[u8; 16], at: usize) -> Ipv4Addr {
+	Ipv4Addr::new(octets[at], octets[at + 1], octets[at + 2], octets[at + 3])
+}
+
+#[cfg(test)]
+#[path = "address_tests.rs"]
+mod tests;
