@@ -36,6 +36,10 @@ fn compose_file(name: &str, contents: &str) -> (TempDir, PathBuf) {
 #[path = "cli_diagnostics/forward_compat_warning.rs"]
 mod forward_compat_warning;
 
+// `RUST_LOG` filters the diagnostics by level and by module.
+#[path = "cli_diagnostics/rust_log.rs"]
+mod rust_log;
+
 // The output surfaces of the `config` subcommand: `--services`,
 // `--format json` and `-q`.
 #[path = "cli_diagnostics/config_surfaces.rs"]
