@@ -688,12 +688,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "podup-egress"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+]
+
+[[package]]
 name = "podup-fuzz"
 version = "0.0.0"
 dependencies = [
  "bytes",
  "libfuzzer-sys",
  "podup",
+ "podup-egress",
 ]
 
 [[package]]

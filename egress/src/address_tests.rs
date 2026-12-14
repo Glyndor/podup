@@ -5,6 +5,14 @@ fn why(text: &str) -> Option<Refused> {
 	refusal(text.parse().expect("an address"))
 }
 
+/// The addresses the texts give.
+fn ips(texts: &[&str]) -> Vec<IpAddr> {
+	texts
+		.iter()
+		.map(|text| text.parse().expect("an address"))
+		.collect()
+}
+
 /// The whole 0.0.0.0/8 range stands for no host at all.
 #[test]
 fn ipv4_unspecified_is_refused() {
@@ -254,4 +262,151 @@ fn ipv4_and_ipv6_edges_are_judged_as_they_should_be() {
 	] {
 		assert_eq!(why(text), reason, "{text}");
 	}
+}
+
+/// An IPv4-translated address is refused for the IPv4 address it carries.
+#[test]
+fn ipv6_ipv4_translated_follows_the_ipv4_inside() {
+	assert_eq!(why("::ffff:0:7f00:1"), Some(Refused::Loopback));
+	assert_eq!(why("::ffff:0:a00:1"), Some(Refused::Private));
+	assert_eq!(why("::ffff:0:a9fe:a9fe"), Some(Refused::LinkLocal));
+	assert_eq!(why("::ffff:0:808:808"), None);
+}
+
+/// The addresses next to the IPv4-translated form are judged as they were.
+#[test]
+fn ipv6_ipv4_translated_neighbours_are_unchanged() {
+	assert_eq!(why("::ffff:1:7f00:1"), None);
+	assert_eq!(why("::1:ffff:0:7f00:1"), None);
+	assert_eq!(why("::ffff:7f00:1"), Some(Refused::Loopback));
+	assert_eq!(why("::7f00:1"), Some(Refused::Reserved));
+}
+
+/// A name that resolved to no address is not used.
+#[test]
+fn admit_with_no_address_is_denied() {
+	assert_eq!(admit(&[], false), Err(Denied::Empty));
+	assert_eq!(admit(&[], true), Err(Denied::Empty));
+}
+
+/// A name that resolved to public addresses is used, in the order they came.
+#[test]
+fn admit_keeps_public_addresses_in_order() {
+	assert_eq!(
+		admit(&ips(&["203.0.113.7", "2606:4700:4700::1111"]), false),
+		Ok(ips(&["203.0.113.7", "2606:4700:4700::1111"]))
+	);
+}
+
+/// One refused address refuses the whole name, wherever it sits in the list.
+#[test]
+fn admit_refuses_the_whole_name() {
+	assert_eq!(
+		admit(&ips(&["203.0.113.7", "127.0.0.1"]), false),
+		Err(Denied::Address(Refused::Loopback))
+	);
+	assert_eq!(
+		admit(&ips(&["127.0.0.1", "203.0.113.7"]), false),
+		Err(Denied::Address(Refused::Loopback))
+	);
+	assert_eq!(
+		admit(&ips(&["203.0.113.7", "203.0.113.8", "10.0.0.1"]), false),
+		Err(Denied::Address(Refused::Private))
+	);
+}
+
+/// The first refused address in the list gives the reason.
+#[test]
+fn admit_takes_the_first_refused_address() {
+	assert_eq!(
+		admit(&ips(&["10.0.0.1", "127.0.0.1"]), false),
+		Err(Denied::Address(Refused::Private))
+	);
+	assert_eq!(
+		admit(&ips(&["127.0.0.1", "10.0.0.1"]), false),
+		Err(Denied::Address(Refused::Loopback))
+	);
+}
+
+/// With a private destination the private addresses are let through, and the loopback is not.
+#[test]
+fn admit_private_lets_only_private_destinations_through() {
+	assert_eq!(
+		admit(
+			&ips(&["10.0.0.5", "127.0.0.1", "fd00::1", "169.254.1.1"]),
+			true
+		),
+		Err(Denied::Address(Refused::Loopback))
+	);
+	assert_eq!(
+		admit(&ips(&["10.0.0.5", "fd00::1"]), true),
+		Ok(ips(&["10.0.0.5", "fd00::1"]))
+	);
+}
+
+/// With a private destination the addresses that are never a destination are still refused.
+#[test]
+fn admit_private_still_refuses_what_is_no_destination() {
+	assert_eq!(
+		admit(&ips(&["10.0.0.5", "0.0.0.0"]), true),
+		Err(Denied::Address(Refused::Unspecified))
+	);
+	assert_eq!(
+		admit(&ips(&["224.0.0.1"]), true),
+		Err(Denied::Address(Refused::Multicast))
+	);
+	assert_eq!(
+		admit(&ips(&["::"]), true),
+		Err(Denied::Address(Refused::Unspecified))
+	);
+	assert_eq!(
+		admit(&ips(&["ff02::1"]), true),
+		Err(Denied::Address(Refused::Multicast))
+	);
+}
+
+/// An IPv4-mapped address is judged, and kept, as the IPv4 address it carries.
+#[test]
+fn admit_unmaps_ipv4_mapped_addresses() {
+	assert_eq!(
+		admit(&ips(&["::ffff:203.0.113.7"]), false),
+		Ok(ips(&["203.0.113.7"]))
+	);
+	assert_eq!(
+		admit(&ips(&["::ffff:127.0.0.1"]), false),
+		Err(Denied::Address(Refused::Loopback))
+	);
+	assert_eq!(
+		admit(&ips(&["203.0.113.7", "::ffff:203.0.113.7"]), false),
+		Ok(ips(&["203.0.113.7"]))
+	);
+}
+
+/// A repeated address is kept once, at the first place it came.
+#[test]
+fn admit_keeps_a_repeated_address_once() {
+	assert_eq!(
+		admit(&ips(&["203.0.113.8", "203.0.113.7", "203.0.113.8"]), false),
+		Ok(ips(&["203.0.113.8", "203.0.113.7"]))
+	);
+}
+
+/// Only the first `MAX_ADDRESSES` addresses are kept.
+#[test]
+fn admit_keeps_at_most_max_addresses() {
+	let names: Vec<String> = (1..=20).map(|n| format!("203.0.113.{n}")).collect();
+	let names: Vec<&str> = names.iter().map(String::as_str).collect();
+	assert_eq!(admit(&ips(&names), false), Ok(ips(&names[..MAX_ADDRESSES])));
+}
+
+/// Every address is judged before the ceiling drops any of them.
+#[test]
+fn admit_judges_every_address_before_the_ceiling() {
+	let mut names: Vec<String> = (1..=20).map(|n| format!("203.0.113.{n}")).collect();
+	names.push("127.0.0.1".to_string());
+	let names: Vec<&str> = names.iter().map(String::as_str).collect();
+	assert_eq!(
+		admit(&ips(&names), false),
+		Err(Denied::Address(Refused::Loopback))
+	);
 }

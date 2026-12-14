@@ -3,4 +3,6 @@
 //! only to one of them.
 
 pub mod address;
+pub mod head;
+pub mod log;
 pub mod rules;

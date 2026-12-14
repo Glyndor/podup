@@ -15,6 +15,9 @@ libfuzzer-sys = "0.4"
 path = ".."
 features = ["test-helpers"]
 
+[dependencies.podup-egress]
+path = "../egress"
+
 [[bin]]
 name = "parse_compose"
 path = "fuzz_targets/compose/parse_compose.rs"
@@ -143,6 +146,13 @@ doc = false
 [[bin]]
 name = "compose_tree"
 path = "fuzz_targets/compose/compose_tree.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "egress_head"
+path = "fuzz_targets/wire/egress_head.rs"
 test = false
 doc = false
 bench = false

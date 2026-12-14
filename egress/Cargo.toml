@@ -13,3 +13,4 @@ name = "podup_egress"
 path = "src/lib.rs"
 
 [dependencies]
+httparse = "1.10.1"

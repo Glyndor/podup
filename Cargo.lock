@@ -702,6 +702,9 @@ dependencies = [
 [[package]]
 name = "podup-egress"
 version = "0.1.0"
+dependencies = [
+ "httparse",
+]
 
 [[package]]
 name = "proc-macro2"
