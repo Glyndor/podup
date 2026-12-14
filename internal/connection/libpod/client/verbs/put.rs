@@ -3,7 +3,7 @@ use http_body_util::BodyExt;
 use hyper::body::Frame;
 use hyper::Method;
 
-use super::{Client, Result, READ_TIMEOUT};
+use super::{read_timeout, Client, Result};
 use futures_util::Stream;
 
 impl Client {
@@ -23,7 +23,7 @@ impl Client {
 	{
 		let body = http_body_util::StreamBody::new(chunks).boxed_unsync();
 		let req = Self::build_request(Method::PUT, path, body, Some(content_type))?;
-		let resp = match self.send(req, Some(READ_TIMEOUT)).await {
+		let resp = match self.send(req, Some(read_timeout()?)).await {
 			Ok(r) => r,
 			Err(e) => {
 				tracing::debug!(
@@ -33,7 +33,7 @@ impl Client {
 				return Err(e);
 			}
 		};
-		let (status, body) = resp.read_body(Some(READ_TIMEOUT)).await?;
+		let (status, body) = resp.read_body(Some(read_timeout()?)).await?;
 		Self::check_status(status, &body)
 	}
 }

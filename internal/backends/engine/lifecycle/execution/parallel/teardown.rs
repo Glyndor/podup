@@ -38,7 +38,7 @@ impl Engine {
 		}
 
 		// Bound the stop by the grace window so a container ignoring SIGTERM
-		// does not pin recreation for the full client READ_TIMEOUT; the
+		// does not pin recreation for the full client read timeout; the
 		// force-remove below SIGKILLs it regardless.
 		let stop_path = format!(
 			"{API_PREFIX}/containers/{}/stop?timeout={}",

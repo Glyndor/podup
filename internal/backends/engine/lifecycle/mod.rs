@@ -9,6 +9,7 @@ mod scale;
 mod up;
 
 use execution::drop_recheck;
+pub(in crate::backends::engine) use execution::drop_recheck::ContainerTarget;
 pub(in crate::backends::engine) use execution::parallel;
 use planning::seed;
 use planning::targets;

@@ -8,7 +8,7 @@
 //! buffered path ([`Client::send`](super::Client::send)) or to the streaming
 //! path ([`Client::send_streaming`](super::Client::send_streaming)).
 
-use super::{full, meets_minimum, Client, DrivenBody, PathStat, PodmanError, Result, READ_TIMEOUT};
+use super::{full, meets_minimum, read_timeout, Client, DrivenBody, PathStat, PodmanError, Result};
 
 mod delete;
 mod get;

@@ -19,13 +19,13 @@ use crate::libpod::API_PREFIX;
 
 /// The identity used for a lifecycle request and its state check.
 #[derive(Clone, Copy)]
-pub(in crate::backends::engine::lifecycle) enum ContainerTarget<'a> {
+pub(in crate::backends::engine) enum ContainerTarget<'a> {
 	Name(&'a str),
 	Id(&'a str),
 }
 
 impl<'a> ContainerTarget<'a> {
-	pub(in crate::backends::engine::lifecycle) fn as_str(self) -> &'a str {
+	pub(in crate::backends::engine) fn as_str(self) -> &'a str {
 		match self {
 			Self::Name(name) | Self::Id(name) => name,
 		}
@@ -144,6 +144,15 @@ impl Engine {
 		&self,
 		target: ContainerTarget<'_>,
 	) -> Result<Option<String>> {
+		Ok(self.container_entry(target).await?.map(|e| e.state))
+	}
+
+	/// The whole listing entry for one container, or `None` when it no longer
+	/// exists. Used where the ID or other fields are needed, not only `State`.
+	pub(in crate::backends::engine) async fn container_entry(
+		&self,
+		target: ContainerTarget<'_>,
+	) -> Result<Option<crate::libpod::types::container::ContainerListEntry>> {
 		let filters = match target {
 			ContainerTarget::Name(name) => serde_json::json!({ "name": [name] }),
 			ContainerTarget::Id(id) => serde_json::json!({ "id": [id] }),
@@ -157,14 +166,11 @@ impl Engine {
 			.get_json::<Vec<crate::libpod::types::container::ContainerListEntry>>(&path)
 			.await
 			.map_err(ComposeError::Podman)?;
-		Ok(entries
-			.into_iter()
-			.find(|e| match target {
-				ContainerTarget::Name(name) => {
-					e.names.iter().any(|n| n.trim_start_matches('/') == name)
-				}
-				ContainerTarget::Id(id) => e.id == id,
-			})
-			.map(|e| e.state))
+		Ok(entries.into_iter().find(|e| match target {
+			ContainerTarget::Name(name) => {
+				e.names.iter().any(|n| n.trim_start_matches('/') == name)
+			}
+			ContainerTarget::Id(id) => e.id == id,
+		}))
 	}
 }

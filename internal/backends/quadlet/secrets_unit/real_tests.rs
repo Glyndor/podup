@@ -11,6 +11,9 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+#[path = "real_link.rs"]
+mod link;
+
 /// The words of an `ExecStart=` line the way systemd reads it for the
 /// shape written here: double-quoted words, `\\` and `\"` escapes, `%%` and
 /// `$$` for the literal characters.
@@ -510,23 +513,19 @@ fn a_live_manager_keeps_the_container_down_until_the_file_exists() {
 		let unit = path.file_name().unwrap().to_string_lossy().into_owned();
 		let phase = if index == 0 { "web" } else { "second" };
 		diagnose(&format!("before-link {phase}"));
-		// Each link runs once, with systemd's own debug log on stderr.
-		let mut link = command("systemctl");
-		link.args(["--user", "link", path.to_str().unwrap()])
-			.env("SYSTEMD_LOG_LEVEL", "debug")
-			.env("SYSTEMD_LOG_TARGET", "console")
-			.env("SYSTEMD_COLORS", "0");
-		let linked = bounded(link, 90);
-		let ok = linked.as_ref().is_ok_and(|out| out.status.success());
-		if !ok {
+		// The link is retried only when the manager dropped its bus (see the
+		// `link` module).
+		let linked = link::link_unit(&path, &unit, phase);
+		if linked.is_err() {
 			// Taken before the assertion unwinds and `Live::drop` stops things.
 			diagnose(&format!("after-link-failure {phase}"));
 		}
-		let detail = match &linked {
-			Ok(out) => said(out),
-			Err(e) => e.clone(),
-		};
-		assert!(ok, "systemctl --user link {}: {detail}", path.display());
+		assert!(
+			linked.is_ok(),
+			"systemctl --user link {}: {}",
+			path.display(),
+			linked.unwrap_err()
+		);
 		live.units.push(unit);
 	}
 	let reloaded = systemctl(&["daemon-reload"]);

@@ -1,0 +1,81 @@
+name: Release signature attestation (reusable)
+
+# The provenance of the signatures of a release: the `.sig` of every binary and every package.
+# release.yml calls it after the jobs that sign, and its sealing job waits for it. It holds no key
+# and compiles nothing. It takes each signature artifact into a directory of its own, so a name
+# that two artifacts carry is refused and not replaced, demands exactly the signatures the version
+# is made of, and attests those files. The caller grants the two permissions that mint an
+# attestation; nothing else in this file may ask for more. A rehearsal never calls it: it would
+# leave in GitHub a record of provenance for files that are never published.
+#
+# An attestation made here names this file as its signer, not release.yml.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "The tag the release was started for"
+        required: true
+        type: string
+      commit:
+        description: "The commit the verification named"
+        required: true
+        type: string
+      version:
+        description: "The version the verification named"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  attest-signatures:
+    name: Attest the signatures
+    runs-on: ubuntu-latest
+    # Bound: the job downloads one small signature for each binary and package, and attests them.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ inputs.tag }}
+
+      - name: The checkout is the commit that was verified
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
+
+      - name: The tag still points at the commit that was verified
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          now="$(git rev-parse "refs/tags/${TAG}^{commit}")"
+          [ "$now" = "$COMMIT" ] || { echo "::error::the tag $TAG points at $now now, and the release was verified at $COMMIT"; exit 1; }
+
+      # One directory per artifact, not merged on download: merging would let a second artifact
+      # replace a signature under the same name without a trace.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sig-*
+          path: ${{ runner.temp }}/downloaded
+
+      - name: Gather the signatures and check they are exactly the set of the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/release/check-artifact-dir.sh "$RUNNER_TEMP/downloaded" gather "$RUNNER_TEMP/signatures"
+          bash .github/scripts/release/check-artifact-dir.sh "$RUNNER_TEMP/signatures" exact "$VERSION" signatures
+
+      - name: Attest the provenance of the signatures
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/signatures/*.sig

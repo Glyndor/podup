@@ -156,7 +156,7 @@ impl Engine {
 		// PUTting the archive. Without this, libpod silently auto-creates a missing
 		// parent chain (diverging from docker/podman `cp`, which error with "no such
 		// directory"); and when a path component is a regular file the archive PUT
-		// never gets a response, blocking the full READ_TIMEOUT window instead of
+		// never gets a response, blocking the full read timeout window instead of
 		// failing fast.
 		let extract_stat_path = format!(
 			"{API_PREFIX}/containers/{}/archive?path={}",

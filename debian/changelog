@@ -1,3 +1,12 @@
+podup (7.1.0) unstable; urgency=medium
+
+  * up: survive a Podman socket that answers late. A start is sent once and its result is read from the container; a create is sent again only when what the first one left can be told apart and has never started.
+  * Add PODUP_SOCKET_TIMEOUT: the seconds to wait for the Podman socket, from 1 to 86400, 120 by default.
+  * up: after a failed run, name the containers of the project that are created and not started.
+  * Release: attest the signature files published next to the binaries and the packages.
+
+ -- Glyndor <packages@glyndor.net>  Sun, 13 Dec 2026 20:10:34 -0500
+
 podup (7.0.3) unstable; urgency=medium
 
   * Replace the yanked serde 1.0.229 release.

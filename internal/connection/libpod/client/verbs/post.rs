@@ -5,7 +5,7 @@ use hyper::body::Frame;
 use hyper::{Method, Response};
 use serde::{de::DeserializeOwned, Serialize};
 
-use super::{full, Client, DrivenBody, Result, READ_TIMEOUT};
+use super::{full, read_timeout, Client, DrivenBody, Result};
 
 impl Client {
 	/// `POST` with JSON body → deserialize JSON response.
@@ -21,8 +21,8 @@ impl Client {
 			full(Bytes::from(json)),
 			Some("application/json"),
 		)?;
-		let resp = self.send(req, Some(READ_TIMEOUT)).await?;
-		let (status, body) = resp.read_body(Some(READ_TIMEOUT)).await?;
+		let resp = self.send(req, Some(read_timeout()?)).await?;
+		let (status, body) = resp.read_body(Some(read_timeout()?)).await?;
 		Self::check_status(status, &body)?;
 		serde_json::from_slice(&body).map_err(super::PodmanError::Json)
 	}
@@ -40,14 +40,14 @@ impl Client {
 			full(Bytes::from(json)),
 			Some("application/json"),
 		)?;
-		Self::stream_or_err(self.send_streaming(req, Some(READ_TIMEOUT)).await?).await
+		Self::stream_or_err(self.send_streaming(req, Some(read_timeout()?)).await?).await
 	}
 
 	/// `POST` with empty body → ignore response body (expect 2xx or 304).
 	pub async fn post_empty_ok(&self, path: &str) -> Result<()> {
 		let req = Self::build_request(Method::POST, path, full(Bytes::new()), None)?;
-		let resp = self.send(req, Some(READ_TIMEOUT)).await?;
-		let (status, body) = resp.read_body(Some(READ_TIMEOUT)).await?;
+		let resp = self.send(req, Some(read_timeout()?)).await?;
+		let (status, body) = resp.read_body(Some(read_timeout()?)).await?;
 		if status == hyper::StatusCode::NOT_MODIFIED {
 			return Ok(());
 		}
@@ -55,7 +55,7 @@ impl Client {
 	}
 
 	/// `POST` with empty body → ignore response body (expect 2xx or 304), bounded
-	/// by a caller-chosen deadline rather than the default `READ_TIMEOUT`.
+	/// by a caller-chosen deadline rather than the default read timeout.
 	pub async fn post_empty_ok_within(
 		&self,
 		path: &str,
@@ -91,7 +91,7 @@ impl Client {
 	/// `POST` with empty body → return raw `Response<DrivenBody>` for streaming.
 	pub async fn post_empty_stream(&self, path: &str) -> Result<Response<DrivenBody>> {
 		let req = Self::build_request(Method::POST, path, full(Bytes::new()), None)?;
-		Self::stream_or_err(self.send_streaming(req, Some(READ_TIMEOUT)).await?).await
+		Self::stream_or_err(self.send_streaming(req, Some(read_timeout()?)).await?).await
 	}
 
 	/// `POST` with empty body → deserialize JSON response without a read timeout.
@@ -111,7 +111,7 @@ impl Client {
 		content_type: &str,
 	) -> Result<Response<DrivenBody>> {
 		let req = Self::build_request(Method::POST, path, full(bytes), Some(content_type))?;
-		Self::stream_or_err(self.send_streaming(req, Some(READ_TIMEOUT)).await?).await
+		Self::stream_or_err(self.send_streaming(req, Some(read_timeout()?)).await?).await
 	}
 
 	/// `POST` with a streamed body → return raw `Response<DrivenBody>` for streaming.
@@ -126,7 +126,7 @@ impl Client {
 	{
 		let body = StreamBody::new(chunks).boxed_unsync();
 		let req = Self::build_request(Method::POST, path, body, Some(content_type))?;
-		Self::stream_or_err(self.send_streaming(req, Some(READ_TIMEOUT)).await?).await
+		Self::stream_or_err(self.send_streaming(req, Some(read_timeout()?)).await?).await
 	}
 
 	/// `POST` with a raw-bytes body → deserialize JSON response.
@@ -137,8 +137,8 @@ impl Client {
 		content_type: &str,
 	) -> Result<T> {
 		let req = Self::build_request(Method::POST, path, full(bytes), Some(content_type))?;
-		let resp = self.send(req, Some(READ_TIMEOUT)).await?;
-		let (status, body) = resp.read_body(Some(READ_TIMEOUT)).await?;
+		let resp = self.send(req, Some(read_timeout()?)).await?;
+		let (status, body) = resp.read_body(Some(read_timeout()?)).await?;
 		Self::check_status(status, &body)?;
 		serde_json::from_slice(&body).map_err(super::PodmanError::Json)
 	}

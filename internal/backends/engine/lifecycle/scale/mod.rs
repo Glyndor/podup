@@ -267,7 +267,7 @@ impl Engine {
 	) -> Result<()> {
 		// Bound the stop by the grace window: the force-remove below SIGKILLs the
 		// container, so a stop that stalls past the grace must not pin us for the
-		// full client READ_TIMEOUT before we fall through to it.
+		// full client read timeout before we fall through to it.
 		// Open the row before the stop, not after: with the default grace the
 		// stop can take ten seconds, and a row that appears only at `Removed`
 		// has no start time and says nothing while the container winds down

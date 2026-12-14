@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use hyper::StatusCode;
 
-use super::{full, Client, PathStat, Result, READ_TIMEOUT};
+use super::{full, read_timeout, Client, PathStat, Result};
 
 impl Client {
 	/// `HEAD` a container-archive path and decode its stat header.
@@ -9,7 +9,7 @@ impl Client {
 		use base64::Engine as _;
 
 		let req = Self::build_request(hyper::Method::HEAD, path, full(Bytes::new()), None)?;
-		let resp = self.send(req, Some(READ_TIMEOUT)).await?;
+		let resp = self.send(req, Some(read_timeout()?)).await?;
 		// Drain the body on every status (including 404) so the pool guard
 		// is released only after the response is fully consumed. Short-
 		// circuiting before the read would let the connection return to
@@ -23,7 +23,7 @@ impl Client {
 			.get("X-Docker-Container-Path-Stat")
 			.and_then(|v| v.to_str().ok())
 			.map(str::to_string);
-		let (status, body) = resp.read_body(Some(READ_TIMEOUT)).await?;
+		let (status, body) = resp.read_body(Some(read_timeout()?)).await?;
 		if status == StatusCode::NOT_FOUND {
 			return Ok(None);
 		}
@@ -73,7 +73,7 @@ impl Client {
 		use base64::Engine as _;
 
 		let req = Self::build_request(hyper::Method::HEAD, path, full(Bytes::new()), None)?;
-		let resp = self.send(req, Some(READ_TIMEOUT)).await?;
+		let resp = self.send(req, Some(read_timeout()?)).await?;
 		// Drain the body on every status (including 404) so the pool guard
 		// is released only after the response is fully consumed. Short-
 		// circuiting before the read would let the connection return to
@@ -87,7 +87,7 @@ impl Client {
 			.get("X-Docker-Container-Path-Stat")
 			.and_then(|v| v.to_str().ok())
 			.map(str::to_string);
-		let (status, body) = resp.read_body(Some(READ_TIMEOUT)).await?;
+		let (status, body) = resp.read_body(Some(read_timeout()?)).await?;
 		if status == StatusCode::NOT_FOUND {
 			// A 404 without the stat header means the path is truly absent;
 			// the caller sees the same `None` `head_path_stat` returned for

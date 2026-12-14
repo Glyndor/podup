@@ -83,6 +83,12 @@ case "$mode" in
 		binary='podup-(linux-x86_64|linux-arm64|darwin-arm64|darwin-x86_64|windows-x86_64\.exe|windows-arm64\.exe)'
 		version='[0-9]+\.[0-9]+\.[0-9]+'
 		package="podup_${version}_(amd64|arm64)\\.deb|podup-${version}-1\\.glyndor\\.any\\.(x86_64|aarch64)\\.rpm|podup-${version}-1-x86_64\\.pkg\\.tar\\.zst"
+		# An empty directory has no stray name, and attesting nothing would pass for attesting
+		# everything, so I refuse it by name.
+		if [ -z "$names" ]; then
+			echo "::error::there is nothing to attest: the directory is empty" >&2
+			exit 1
+		fi
 		stray="$(printf '%s\n' "$names" | grep -Ev "^(${binary}|${package})\$" || true)"
 		if [ -n "$stray" ]; then
 			echo "::error::the artifacts to attest contain other names:" >&2

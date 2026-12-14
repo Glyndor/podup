@@ -6,6 +6,7 @@ Usage: python3 -I expected-assets.py <version> <set>
 <set> is one of:
   binaries     the six binaries
   packages     the packages: two .deb, two .rpm and one pacman package
+  signatures   the signature of every binary and package, and nothing else
   sboms        one SBOM per binary and per .deb
   checksummed  what SHA256SUMS lists: the binaries, the packages, the SBOMs, NOTICES.html and the installers
   staged       what the sealing job starts from: the checksummed files, without SHA256SUMS, and the
@@ -45,6 +46,7 @@ def names(version):
     return {
         "binaries": BINARIES,
         "packages": packages,
+        "signatures": sigs(BINARIES + packages),
         "sboms": sboms,
         "checksummed": checksummed,
         "staged": checksummed + sigs(BINARIES + packages),

@@ -237,16 +237,25 @@ fn in_started_set_partial_target_includes_transitive_dep() {
 }
 
 // A restart is a stop plus a start: a short grace must not shrink its deadline
-// below the client's default read timeout.
+// below the client's read timeout.
 #[test]
-fn restart_deadline_never_drops_below_the_default_read_timeout() {
-	use crate::libpod::client::READ_TIMEOUT;
-	assert_eq!(restart_deadline(10), Some(READ_TIMEOUT));
-	assert_eq!(restart_deadline(0), Some(READ_TIMEOUT));
-	// A long grace still extends it.
+fn restart_deadline_never_drops_below_the_client_read_timeout() {
+	// The timeout comes from `PODUP_SOCKET_TIMEOUT`, so the floor moves with
+	// it; the deadline is the larger of the two.
+	let read_timeout = crate::libpod::client::read_timeout()
+		.expect("PODUP_SOCKET_TIMEOUT is unset or a whole number of seconds from 1 to 86400");
 	assert_eq!(
-		restart_deadline(180),
-		Some(Duration::from_secs(180 + STOP_GRACE_BUFFER_SECS))
+		restart_deadline(10).unwrap(),
+		Some(read_timeout.max(Duration::from_secs(10 + STOP_GRACE_BUFFER_SECS)))
 	);
-	assert_eq!(restart_deadline(-1), None);
+	assert_eq!(
+		restart_deadline(0).unwrap(),
+		Some(read_timeout.max(Duration::from_secs(STOP_GRACE_BUFFER_SECS)))
+	);
+	// A long grace extends the deadline when it is longer than the read timeout.
+	assert_eq!(
+		restart_deadline(180).unwrap(),
+		Some(read_timeout.max(Duration::from_secs(180 + STOP_GRACE_BUFFER_SECS)))
+	);
+	assert_eq!(restart_deadline(-1).unwrap(), None);
 }
