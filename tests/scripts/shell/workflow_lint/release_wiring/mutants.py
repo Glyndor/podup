@@ -19,6 +19,7 @@ spec = yaml.safe_load(open(f"{DIR}/release.yml"))
 reusable = yaml.safe_load(open(f"{DIR}/reusable-release-build.yml"))
 verifying = yaml.safe_load(open(f"{DIR}/reusable-release-verify.yml"))
 rehearsing = yaml.safe_load(open(f"{DIR}/reusable-release-rehearsal.yml"))
+attesting = yaml.safe_load(open(f"{DIR}/{wiring.REUSABLE}"))
 ART = wiring.ART
 SIGS = wiring.SIGS
 
@@ -31,7 +32,7 @@ def drop_line(s, needle):
     s["run"] = "\n".join(l for l in s["run"].splitlines() if needle not in l)
 
 
-MUTANTS = {}  # name -> (function over (release, builds, verification, rehearsal))
+MUTANTS = {}  # name -> (function over (release, builds, verification, rehearsal, attestation))
 
 
 def mutant(fn):
@@ -40,19 +41,23 @@ def mutant(fn):
 
 
 def rel(fn):
-    return lambda r, b, v, h: fn(r)
+    return lambda r, b, v, h, a: fn(r)
 
 
 def bld(fn):
-    return lambda r, b, v, h: fn(b)
+    return lambda r, b, v, h, a: fn(b)
 
 
 def ver(fn):
-    return lambda r, b, v, h: fn(v)
+    return lambda r, b, v, h, a: fn(v)
 
 
 def reh(fn):
-    return lambda r, b, v, h: fn(h)
+    return lambda r, b, v, h, a: fn(h)
+
+
+def att(fn):
+    return lambda r, b, v, h, a: fn(a)
 
 
 # --- permissions and who can mint ---------------------------------------------------------------
@@ -135,12 +140,19 @@ MUTANTS["verify-called-with-another-tag"] = rel(lambda m: m["jobs"]["verify"]["w
 MUTANTS["verify-is-another-workflow"] = rel(lambda m: m["jobs"]["verify"].update({"uses": "./.github/workflows/reusable-release-build.yml"}))
 
 # --- the commit -----------------------------------------------------------------------------------
-for _j in ("sign", "sign-packages", "attest", "attest-signatures", "seal", "release"):
+for _j in ("sign", "sign-packages", "attest", "seal", "release"):
     MUTANTS[f"{_j}-checks-out-a-revision-an-output-carries"] = rel((lambda j: lambda m: step(m, j, "actions/checkout")["with"].update(
         {"ref": "${{ needs.verify.outputs.commit }}"}))(_j))
     MUTANTS[f"{_j}-checks-out-another-tag"] = rel((lambda j: lambda m: step(m, j, "actions/checkout")["with"].update(
         {"ref": "refs/tags/${{ needs.verify.outputs.tag }}"}))(_j))
     MUTANTS[f"{_j}-does-not-check-the-checkout"] = rel((lambda j: lambda m: m["jobs"][j]["steps"].remove(step(m, j, "The checkout is the commit")))(_j))
+# The attestation of the signatures checks out the tag it is given, in the reusable that holds the steps.
+MUTANTS["attest-signatures-checks-out-a-revision-an-output-carries"] = att(lambda m: step(m, "attest-signatures", "actions/checkout")["with"].update(
+    {"ref": "${{ inputs.commit }}"}))
+MUTANTS["attest-signatures-checks-out-another-tag"] = att(lambda m: step(m, "attest-signatures", "actions/checkout")["with"].update(
+    {"ref": "refs/tags/v1.0.0"}))
+MUTANTS["attest-signatures-does-not-check-the-checkout"] = att(lambda m: m["jobs"]["attest-signatures"]["steps"].remove(
+    step(m, "attest-signatures", "The checkout is the commit")))
 for _j in ("build", "build-deb", "build-rpm", "build-pacman", "sbom"):
     MUTANTS[f"reusable-{_j}-checks-out-another-tag"] = bld((lambda j: lambda m: step(m, j, "actions/checkout")["with"].update(
         {"ref": "refs/tags/v1.0.0"}))(_j))
@@ -269,26 +281,95 @@ MUTANTS["attest-checks-the-names-after-attesting"] = rel(lambda m: m["jobs"]["at
     m["jobs"]["attest"]["steps"].pop(m["jobs"]["attest"]["steps"].index(step(m, "attest", "Check the artifacts")))))
 
 # --- what attest-signatures covers ----------------------------------------------------------------
+# The steps of the job are in the reusable the caller names, so these mutants change that file.
 def check_names_step(m):
-    return step(m, "attest-signatures", "Check the artifacts are signatures")
+    return step(m, "attest-signatures", "Gather the signatures")
 
 
-MUTANTS["attest-signatures-pattern-wider"] = rel(lambda m: step(m, "attest-signatures", "download-artifact")["with"].update({"pattern": "*"}))
-MUTANTS["attest-signatures-downloads-the-packages"] = rel(lambda m: step(m, "attest-signatures", "download-artifact")["with"].update({"pattern": "podup-*"}))
-MUTANTS["attest-signatures-downloads-into-the-workspace"] = rel(lambda m: step(m, "attest-signatures", "download-artifact")["with"].update({"path": "${{ github.workspace }}"}))
-MUTANTS["attest-signatures-subject-wider"] = rel(lambda m: step(m, "attest-signatures", "attest-build-provenance")["with"].update(
+MUTANTS["attest-signatures-pattern-wider"] = att(lambda m: step(m, "attest-signatures", "download-artifact")["with"].update({"pattern": "*"}))
+MUTANTS["attest-signatures-downloads-the-packages"] = att(lambda m: step(m, "attest-signatures", "download-artifact")["with"].update({"pattern": "podup-*"}))
+MUTANTS["attest-signatures-downloads-into-the-workspace"] = att(lambda m: step(m, "attest-signatures", "download-artifact")["with"].update({"path": "${{ github.workspace }}"}))
+MUTANTS["attest-signatures-subject-wider"] = att(lambda m: step(m, "attest-signatures", "attest-build-provenance")["with"].update(
     {"subject-path": SIGS + "/*"}))
-MUTANTS["attest-signatures-without-the-name-check"] = rel(lambda m: m["jobs"]["attest-signatures"]["steps"].remove(check_names_step(m)))
-MUTANTS["attest-signatures-checks-the-names-after-attesting"] = rel(lambda m: m["jobs"]["attest-signatures"]["steps"].append(
+MUTANTS["attest-signatures-without-the-name-check"] = att(lambda m: m["jobs"]["attest-signatures"]["steps"].remove(check_names_step(m)))
+MUTANTS["attest-signatures-checks-the-names-after-attesting"] = att(lambda m: m["jobs"]["attest-signatures"]["steps"].append(
     m["jobs"]["attest-signatures"]["steps"].pop(m["jobs"]["attest-signatures"]["steps"].index(check_names_step(m)))))
-MUTANTS["attest-signatures-checks-in-attest-mode"] = rel(lambda m: check_names_step(m).update(
-    {"run": check_names_step(m)["run"].replace(" attest-signatures", " attest")}))
-MUTANTS["attest-signatures-without-the-tag-check"] = rel(lambda m: m["jobs"]["attest-signatures"]["steps"].remove(
+MUTANTS["attest-signatures-checks-another-set"] = att(lambda m: check_names_step(m).update(
+    {"run": check_names_step(m)["run"].replace('exact "$VERSION" signatures', 'exact "$VERSION" staged')}))
+MUTANTS["attest-signatures-does-not-gather"] = att(lambda m: drop_line(check_names_step(m), " gather "))
+MUTANTS["attest-signatures-checks-another-version"] = att(lambda m: check_names_step(m)["env"].update({"VERSION": "${{ github.ref_name }}"}))
+MUTANTS["attest-signatures-without-the-tag-check"] = att(lambda m: m["jobs"]["attest-signatures"]["steps"].remove(
     step(m, "attest-signatures", "The tag still points at the commit that was verified")))
-MUTANTS["attest-signatures-in-the-key-environment"] = rel(lambda m: m["jobs"]["attest-signatures"].update({"environment": "release"}))
-MUTANTS["attest-signatures-reads-a-secret"] = rel(lambda m: check_names_step(m).setdefault("env", {}).update(
+MUTANTS["attest-signatures-in-the-key-environment"] = att(lambda m: m["jobs"]["attest-signatures"].update({"environment": "release"}))
+MUTANTS["attest-signatures-reads-a-secret"] = att(lambda m: check_names_step(m).setdefault("env", {}).update(
     {"K": "${{ secrets.RELEASE_ED25519_KEY }}"}))
 MUTANTS["attest-signatures-runs-in-a-rehearsal"] = rel(lambda m: m["jobs"]["attest-signatures"].update({"if": "${{ !cancelled() }}"}))
+
+
+def signature_steps(m):
+    return m["jobs"]["attest-signatures"]["steps"]
+
+
+def attest_step(m):
+    return step(m, "attest-signatures", "attest-build-provenance")
+
+
+def checkout_step(m):
+    return step(m, "attest-signatures", "actions/checkout")
+
+
+def downloads_twice(m):
+    steps = signature_steps(m)
+    steps.insert(steps.index(check_names_step(m)), {"name": "Download the signatures again", "uses": step(m, "attest-signatures", "download-artifact")["uses"],
+                                                    "with": {"pattern": "podup-*", "path": SIGS}})
+
+
+def download_takes_a_name(m):
+    step(m, "attest-signatures", "download-artifact")["with"].update({"name": "sig-x"})
+
+
+def attests_twice(m):
+    signature_steps(m).append(copy.deepcopy(attest_step(m)))
+
+
+def writes_between_check_and_attestation(m):
+    steps = signature_steps(m)
+    steps.insert(steps.index(check_names_step(m)) + 1, {"run": 'touch "$RUNNER_TEMP/signatures/x.sig"'})
+
+
+def has_an_unknown_step(m):
+    steps = signature_steps(m)
+    steps.insert(steps.index(checkout_step(m)) + 1, {"run": "true"})
+
+
+MUTANTS["attest-signatures-downloads-twice"] = att(downloads_twice)
+MUTANTS["attest-signatures-download-takes-a-name"] = att(download_takes_a_name)
+MUTANTS["attest-signatures-download-merged"] = att(lambda m: step(m, "attest-signatures", "download-artifact")["with"].update({"merge-multiple": True}))
+MUTANTS["attest-signatures-attests-twice"] = att(attests_twice)
+MUTANTS["attest-signatures-attests-with-another-input"] = att(lambda m: attest_step(m)["with"].update({"subject-digest": "sha256:0"}))
+MUTANTS["attest-signatures-checks-another-directory"] = att(lambda m: check_names_step(m).update(
+    {"run": check_names_step(m)["run"].replace('"$RUNNER_TEMP/signatures" exact', '"$RUNNER_TEMP/artifacts" exact')}))
+MUTANTS["attest-signatures-check-may-fail"] = att(lambda m: check_names_step(m).update({"continue-on-error": True}))
+MUTANTS["attest-signatures-check-is-conditional"] = att(lambda m: check_names_step(m).update({"if": "${{ false }}"}))
+MUTANTS["attest-signatures-attestation-is-conditional"] = att(lambda m: attest_step(m).update({"if": "${{ false }}"}))
+MUTANTS["attest-signatures-job-may-fail"] = att(lambda m: m["jobs"]["attest-signatures"].update({"continue-on-error": True}))
+MUTANTS["attest-signatures-writes-between-check-and-attestation"] = att(writes_between_check_and_attestation)
+MUTANTS["attest-signatures-has-an-unknown-step"] = att(has_an_unknown_step)
+
+# --- the call of the attestation of the signatures ------------------------------------------------
+MUTANTS["attest-signatures-calls-another-workflow"] = rel(lambda m: m["jobs"]["attest-signatures"].update(
+    {"uses": "./.github/workflows/reusable-release-rehearsal.yml"}))
+MUTANTS["attest-signatures-passes-another-tag"] = rel(lambda m: m["jobs"]["attest-signatures"]["with"].update({"tag": "${{ github.ref_name }}"}))
+MUTANTS["attest-signatures-inherits-secrets"] = rel(lambda m: m["jobs"]["attest-signatures"].update({"secrets": "inherit"}))
+
+# --- the reusable of the attestation of the signatures --------------------------------------------
+MUTANTS["the-signature-attestation-may-write-at-the-top"] = att(lambda m: m.update({"permissions": {"contents": "write"}}))
+MUTANTS["the-signature-attestation-has-a-second-job"] = att(lambda m: m["jobs"].update(
+    {"extra": {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}}))
+MUTANTS["the-signature-attestation-starts-on-a-push"] = att(lambda m: m["on" if "on" in m else True].update({"push": {}}))
+MUTANTS["the-signature-attestation-reads-the-token"] = att(lambda m: check_names_step(m).setdefault("env", {}).update(
+    {"GH_TOKEN": "${{ github.token }}"}))
+MUTANTS["the-signature-attestation-job-may-read-more"] = att(lambda m: m["jobs"]["attest-signatures"]["permissions"].update({"actions": "read"}))
 
 # --- the signing matrices -------------------------------------------------------------------------
 MUTANTS["sign-matrix-short"] = rel(lambda m: m["jobs"]["sign"]["strategy"]["matrix"]["asset"].pop())
@@ -312,7 +393,7 @@ MUTANTS["sbom-downloads-the-built-files"] = bld(lambda m: m["jobs"]["sbom"]["ste
 
 # --- Python and the shell -------------------------------------------------------------------------
 def without_isolation(job_group, job, needle):
-    def fn(r, b, v, h):
+    def fn(r, b, v, h, a):
         m = r if job_group == "r" else b
         s = step(m, job, needle)
         s["run"] = s["run"].replace("python3 -I ", "python3 ").replace('-I -X utf8', '-X utf8').replace('"$venv_py" -I ', '"$venv_py" ')
@@ -328,18 +409,26 @@ MUTANTS["release-verify-python-without-isolation"] = without_isolation("r", "rel
 MUTANTS["release-create-python-without-isolation"] = without_isolation("r", "release", "Create GitHub Release")
 MUTANTS["stage-python-without-isolation"] = without_isolation("b", "build-rpm", "Stage the payload")
 for _j in ("build-rpm", "build-pacman"):
-    MUTANTS[f"{_j}-stages-without-the-epoch"] = (lambda j: lambda r, b, v, h: step(b, j, "Stage the payload").update(
+    MUTANTS[f"{_j}-stages-without-the-epoch"] = (lambda j: lambda r, b, v, h, a: step(b, j, "Stage the payload").update(
         {"run": step(b, j, "Stage the payload")["run"].replace("export SOURCE_DATE_EPOCH\n", "")}))(_j)
 MUTANTS["rustup-piped-into-a-shell"] = bld(lambda m: step(m, "build-deb", "Install the pinned Rust").update(
     {"run": "curl -fsSL https://sh.rustup.rs | sh -s -- -y"}))
 
 # --- the tag is looked up again, and the provenance is checked before anything is signed ---------
-for _j in ("sign", "sign-packages", "attest", "attest-signatures", "seal", "release"):
+for _j in ("sign", "sign-packages", "attest", "seal", "release"):
     MUTANTS[f"{_j}-without-the-tag-lookup"] = rel((lambda j: lambda m: m["jobs"][j]["steps"].remove(step(m, j, "The tag still points at the commit that was verified")))(_j))
     MUTANTS[f"{_j}-looks-the-tag-up-after-a-script"] = rel((lambda j: lambda m: m["jobs"][j]["steps"].append(m["jobs"][j]["steps"].pop(
         m["jobs"][j]["steps"].index(step(m, j, "The tag still points at the commit that was verified")))))(_j))
     MUTANTS[f"{_j}-compares-the-tag-with-another-commit"] = rel((lambda j: lambda m: step(m, j, "The tag still points at the commit that was verified")["env"].update(
         {"COMMIT": "${{ github.sha }}"}))(_j))
+# The tag lookup of the attestation of the signatures is in the reusable that holds the steps.
+MUTANTS["attest-signatures-without-the-tag-lookup"] = att(lambda m: m["jobs"]["attest-signatures"]["steps"].remove(
+    step(m, "attest-signatures", "The tag still points at the commit that was verified")))
+MUTANTS["attest-signatures-looks-the-tag-up-after-a-script"] = att(lambda m: m["jobs"]["attest-signatures"]["steps"].append(
+    m["jobs"]["attest-signatures"]["steps"].pop(m["jobs"]["attest-signatures"]["steps"].index(
+        step(m, "attest-signatures", "The tag still points at the commit that was verified")))))
+MUTANTS["attest-signatures-compares-the-tag-with-another-commit"] = att(lambda m: step(
+    m, "attest-signatures", "The tag still points at the commit that was verified")["env"].update({"COMMIT": "${{ github.sha }}"}))
 MUTANTS["attest-runs-in-a-rehearsal"] = rel(lambda m: m["jobs"]["attest"].pop("if"))
 MUTANTS["attest-skipped-always"] = rel(lambda m: m["jobs"]["attest"].update({"if": "false"}))
 for _j in ("sign", "sign-packages", "seal"):
@@ -389,14 +478,16 @@ MUTANTS["the-build-uses-a-rust-cache"] = bld(lambda m: m["jobs"]["build"]["steps
 MUTANTS["the-audit-restores-a-cache"] = ver(lambda m: m["jobs"]["audit"]["steps"].insert(1, dict(CACHE)))
 MUTANTS["the-verification-asks-a-setup-action-to-cache"] = ver(lambda m: m["jobs"]["verify"]["steps"].insert(1, {"name": "p", "uses": "actions/setup-python@0000000000000000000000000000000000000000", "with": {"cache": "pip"}}))
 MUTANTS["the-rust-download-has-restore-keys"] = bld(lambda m: step(m, "sbom", "actions/download-artifact").setdefault("with", {}).update({"restore-keys": "x"}))
-for _j in ("sign", "sign-packages", "attest", "attest-signatures", "seal", "release"):
+for _j in ("sign", "sign-packages", "attest", "seal", "release"):
     MUTANTS[f"{_j}-restores-a-cache"] = rel((lambda j: lambda m: m["jobs"][j]["steps"].insert(1, dict(CACHE)))(_j))
+MUTANTS["attest-signatures-restores-a-cache"] = att(lambda m: m["jobs"]["attest-signatures"]["steps"].insert(1, dict(CACHE)))
 
 dead, alive = 0, []
 for name, fn in MUTANTS.items():
-    r, b, v, h = copy.deepcopy(spec), copy.deepcopy(reusable), copy.deepcopy(verifying), copy.deepcopy(rehearsing)
+    r, b, v, h, a = (copy.deepcopy(spec), copy.deepcopy(reusable), copy.deepcopy(verifying),
+                     copy.deepcopy(rehearsing), copy.deepcopy(attesting))
     try:
-        fn(r, b, v, h)
+        fn(r, b, v, h, a)
     except (KeyError, StopIteration, ValueError, IndexError) as e:
         print(f"BROKEN {name}: the mutation could not be applied ({type(e).__name__}: {e})")
         alive.append(name)
@@ -410,6 +501,8 @@ for name, fn in MUTANTS.items():
             yaml.safe_dump(v, fh)
         with open(f"{tmp}/reusable-release-rehearsal.yml", "w") as fh:
             yaml.safe_dump(h, fh)
+        with open(f"{tmp}/{wiring.REUSABLE}", "w") as fh:
+            yaml.safe_dump(a, fh)
         if wiring.problems(f"{tmp}/release.yml"):
             dead += 1
         else:

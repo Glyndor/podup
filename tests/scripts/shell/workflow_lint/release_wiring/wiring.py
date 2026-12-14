@@ -19,6 +19,7 @@ import sys
 import yaml
 
 from rehearsal_job import OVERLAY, rehearsal_problems, uses
+from signature_attestation import REUSABLE, signature_attestation_problems
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "../../../../.."))
@@ -170,6 +171,8 @@ def problems(path):
     vjobs = verify_spec["jobs"]
     rehearsal_spec = yaml.safe_load(open(os.path.join(os.path.dirname(path), "reusable-release-rehearsal.yml")))
     hjobs = rehearsal_spec["jobs"]
+    attest_spec = yaml.safe_load(open(os.path.join(os.path.dirname(path), REUSABLE)))
+    ajobs = attest_spec["jobs"]
     out = []
 
     def bad(message):
@@ -226,7 +229,7 @@ def problems(path):
     # 3. The commit: every checkout after `verify` is the tag of the run, never a bare revision, and every job
     # asserts right after that what it checked out is the commit `verify` named.
     for label, group, want in (("release.yml", jobs, TAG_REF), ("the builds", rjobs, TAG_REF_INPUT), ("the verification", {"audit": vjobs["audit"]}, TAG_REF_INPUT),
-                               ("the rehearsal", hjobs, TAG_REF_INPUT)):
+                               ("the rehearsal", hjobs, TAG_REF_INPUT), ("the signature attestation", ajobs, TAG_REF_INPUT)):
         for name, job in group.items():
             steps = job.get("steps") or []
             for i, s in enumerate(steps):
@@ -304,9 +307,11 @@ def problems(path):
             bad("the check that a real release runs from its tag does not compare the ref with refs/tags/<tag>, or runs a file")
 
     # 3b. Every job that holds the key, mints a token or writes the release looks the tag up again before it
-    # runs a script of the checkout, and compares what it finds with the commit that was verified.
+    # runs a script of the checkout, and compares what it finds with the commit that was verified. The
+    # attestation of the signatures is a job of the reusable, and reads the commit the caller hands it.
     for name in KEY_JOBS + MINTERS + ("release",):
-        st = jobs[name]["steps"]
+        called = name == "attest-signatures"
+        st = (ajobs if called else jobs)[name]["steps"]
         check = next((i for i, x in enumerate(st) if TAG_CHECK in str(x.get("run", "")) and "git fetch" in str(x.get("run", ""))), None)
         if check is None:
             bad(f"`{name}` does not look the tag up again before it uses the checkout")
@@ -314,7 +319,9 @@ def problems(path):
         script = first_script(st, skip=check)
         if script is not None and script < check:
             bad(f"`{name}` runs a script of the checkout before it looks the tag up again")
-        if (st[check].get("env") or {}).get("COMMIT") != COMMIT or (st[check].get("env") or {}).get("TAG") != "${{ needs.verify.outputs.tag }}":
+        commit_want = "${{ inputs.commit }}" if called else COMMIT
+        tag_want = "${{ inputs.tag }}" if called else "${{ needs.verify.outputs.tag }}"
+        if (st[check].get("env") or {}).get("COMMIT") != commit_want or (st[check].get("env") or {}).get("TAG") != tag_want:
             bad(f"`{name}` compares the tag with something other than the commit `verify` named")
     # 3c. The jobs that sign wait for the attestation and verify, before they sign, what they downloaded;
     # the attestation and what depends on it are skipped in a rehearsal and in no other run.
@@ -436,27 +443,8 @@ def problems(path):
     if check is None or check > attesting:
         bad("`attest` does not check the artifact names before it attests")
 
-    # 6b. What `attest-signatures` covers is the signatures of the binaries and the packages and nothing else.
-    signatures = jobs["attest-signatures"]
-    sigs_steps = signatures["steps"]
-    sigs_download = next((s for s in sigs_steps if uses(s, "download-artifact")), {})
-    if (sigs_download.get("with") or {}).get("pattern") != "sig-*":
-        bad("`attest-signatures` does not download exactly the signature artifacts")
-    if (sigs_download.get("with") or {}).get("path") != SIGS:
-        bad("`attest-signatures` does not download into the signature directory below runner.temp")
-    sigs_attesting = next((i for i, s in enumerate(sigs_steps) if uses(s, "attest-build-provenance")), None)
-    sigs_subject = next((s for s in sigs_steps if uses(s, "attest-build-provenance")), {})
-    if str((sigs_subject.get("with") or {}).get("subject-path", "")).strip() != SIGS + "/*.sig":
-        bad("`attest-signatures` attests something other than the signatures it checked")
-    sigs_check = next((i for i, s in enumerate(sigs_steps) if re.search(r"check-artifact-dir\.sh .* attest-signatures\s*$", str(s.get("run", "")).strip())), None)
-    if sigs_check is None or sigs_attesting is None or sigs_check > sigs_attesting:
-        bad("`attest-signatures` does not check the names of the signatures before it attests")
-    if "environment" in signatures or "secrets" in str(signatures):
-        bad("`attest-signatures` holds a key or runs in an environment")
-    for jname in ("sign", "sign-packages"):
-        for s in jobs[jname]["steps"]:
-            if uses(s, "upload-artifact") and not str((s.get("with") or {}).get("name", "")).startswith("sig-"):
-                bad(f"`{jname}` uploads a signature under a name `attest-signatures` does not download")
+    # 6b. The job of release.yml is a caller: the attestation of the signatures is in the reusable it calls.
+    out += signature_attestation_problems(jobs, attest_spec, SIGS)
 
     # 7. The artifacts the builds upload, and the names the signers and the sealer read them under.
     uploads = {}
@@ -533,7 +521,7 @@ def problems(path):
     out += deb_sbom_problems("\n".join(str(s.get("run", "")) for s in sbom["steps"]), open(DEBIAN_RULES).read())
 
     # 9. Python is started with -I wherever the tag's own scripts run, and nothing is piped into a shell.
-    for label, group in (("release.yml", jobs), ("the reusable", rjobs), ("the rehearsal", hjobs)):
+    for label, group in (("release.yml", jobs), ("the reusable", rjobs), ("the rehearsal", hjobs), ("the signature attestation", ajobs)):
         for name, job in group.items():
             out += python_without_isolation(runs(job), f"{label} `{name}`")
             for s in runs(job):
@@ -548,7 +536,7 @@ def problems(path):
                 bad(f"`{name}`: the key of `{s.get('name')}` is not the secret in a real run and the throwaway key in a rehearsal")
     # 10b. A job that runs in a container is root in a workspace the runner's user owns: it trusts the workspace
     # before the first git command, or git stops on "dubious ownership", the check of the checkout included.
-    for label, group in (("the builds", rjobs), ("release.yml", jobs), ("the verification", vjobs), ("the rehearsal", hjobs)):
+    for label, group in (("the builds", rjobs), ("release.yml", jobs), ("the verification", vjobs), ("the rehearsal", hjobs), ("the signature attestation", ajobs)):
         for name, job in group.items():
             if "container" not in job:
                 continue
@@ -560,7 +548,7 @@ def problems(path):
 
     # 11. Nothing a release builds from or into is a cache shared with other runs: no cache action, no
     # setup action asked to cache, no restore keys, in any job of the release or of its reusables.
-    for label, group in (("release.yml", jobs), ("the builds", rjobs), ("the verification", vjobs), ("the rehearsal", hjobs)):
+    for label, group in (("release.yml", jobs), ("the builds", rjobs), ("the verification", vjobs), ("the rehearsal", hjobs), ("the signature attestation", ajobs)):
         for name, job in group.items():
             for s in job.get("steps") or []:
                 with_keys = {str(k) for k in (s.get("with") or {})}

@@ -7,12 +7,12 @@ sign ca72de5042d7d706da91cb5d303e20daba88f3d7bf4170a7021c3139d9d491fb
 sign-packages c5a1328263652dfceb8de1c6f311ac1477007abf93be1f6eda6616d7c4d3b901
 # seal: gathers the whole set, checks it against the exact list of names, makes the checksums and
 # signs the checksums, the SBOMs, the notices and the installers; holds the key, writes no release
-seal 4d9d8f81a4b56688596284565355f8e5acb248da3a06555d31e3ec7be1b729bd
+seal 0153f11622140569d78ac75deced94c96d0c6ec71b8a6ab5bff29d72d4d316c4
 # attest: attests the build provenance of the binaries and the packages, before they are signed; mints a token
 attest a670e2422daee06962f7b27525d996172acc7b6887c55fb1f9dc16cf19ded777
-# attest-signatures: attests the provenance of the signatures of the binaries and the packages,
-# after the signers; mints a token, holds no key
-attest-signatures 66bf00542340730b97a7c6b6505a545ddbc8610e96842ee248f9ba65da48dc62
+# attest-signatures: calls reusable-release-attest-signatures.yml, which attests the provenance of the
+# signatures of the binaries and the packages; the hash covers the call and that file; mints a token, holds no key
+attest-signatures 559aadad071086fc8834cbe1888eb7d84701939116b7a2bd0ad77ad930ab5bdd
 # release: publishes the sealed set after checking it again; has the right to write a release and no key,
 # runs in a real release only, in the environment `release-publish`
 release 903dd8cda3271161a220d4a7f7ddc34e574e39c5b6dfd8840eea63e935e73a5d

@@ -24,6 +24,7 @@ RELEASE="$HERE/.github/workflows/release.yml"
 BUILDS="$HERE/.github/workflows/reusable-release-build.yml"
 VERIFYING="$HERE/.github/workflows/reusable-release-verify.yml"
 REHEARSING="$HERE/.github/workflows/reusable-release-rehearsal.yml"
+ATTESTING="$HERE/.github/workflows/reusable-release-attest-signatures.yml"
 CHECK_DIR="$HERE/.github/scripts/release/check-artifact-dir.sh"
 CHECK_TAG="$HERE/.github/scripts/release/check-tag.sh"
 VERIFY_PROV="$HERE/.github/scripts/release/verify-provenance.sh"
@@ -46,12 +47,13 @@ check() { # <description> <expected> <actual>
 }
 
 # --- the shipped workflows, read as data -------------------------------------
-facts="$(python3 - "$RELEASE" "$BUILDS" "$VERIFYING" "$REHEARSING" <<'PY'
+facts="$(python3 - "$RELEASE" "$BUILDS" "$VERIFYING" "$REHEARSING" "$ATTESTING" <<'PY'
 import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 builds = yaml.safe_load(open(sys.argv[2]))["jobs"]
 verifying = yaml.safe_load(open(sys.argv[3]))["jobs"]
 rehearsing = yaml.safe_load(open(sys.argv[4]))["jobs"]
+attesting = yaml.safe_load(open(sys.argv[5]))["jobs"]
 
 def text(job):
     return yaml.safe_dump(job)
@@ -82,14 +84,31 @@ out["attest checks the names before attesting"] = [
     i for i, s in enumerate(a["steps"]) if "check-artifact-dir.sh" in str(s.get("run", ""))
 ][0] < [i for i, s in enumerate(a["steps"]) if "attest-build-provenance" in str(s.get("uses", ""))][0]
 s = jobs["attest-signatures"]
-out["attest-signatures compiles nothing"] = "cargo" not in text(s)
+inner = attesting["attest-signatures"]
+MINTING = {"contents": "read", "id-token": "write", "attestations": "write"}
+out["attest-signatures compiles nothing"] = "cargo" not in text(inner)
 out["attest-signatures waits for attest and both signers"] = {"attest", "sign", "sign-packages"} <= set(s["needs"])
-out["attest-signatures never sees a secret and runs in no environment"] = "secrets" not in text(s) and "environment" not in s
+out["attest-signatures never sees a secret and runs in no environment"] = all(
+    "secrets" not in text(x) and "environment" not in x for x in (s, inner))
 out["attest-signatures is skipped in a rehearsal"] = s.get("if") == "${{ !inputs.dry_run }}"
-out["attest-signatures downloads only the signature artifacts"] = [x["with"]["pattern"] for x in s["steps"] if "download-artifact" in str(x.get("uses", ""))] == ["sig-*"]
-out["attest-signatures checks the names before attesting"] = [
-    i for i, x in enumerate(s["steps"]) if "check-artifact-dir.sh" in str(x.get("run", ""))
-][0] < [i for i, x in enumerate(s["steps"]) if "attest-build-provenance" in str(x.get("uses", ""))][0]
+out["attest-signatures calls the workflow that holds its steps"] = (
+    s.get("uses") == "./.github/workflows/reusable-release-attest-signatures.yml" and "steps" not in s)
+out["the call and the job it calls hold the three permissions that mint and no other"] = (
+    s.get("permissions") == MINTING and inner.get("permissions") == MINTING)
+out["the workflow of the signature attestation has that one job"] = list(attesting) == ["attest-signatures"]
+out["attest-signatures downloads only the signature artifacts"] = [
+    x["with"]["pattern"] for x in inner["steps"] if "download-artifact" in str(x.get("uses", ""))] == ["sig-*"]
+out["attest-signatures does not merge on download"] = all(
+    "merge-multiple" not in x.get("with", {}) for x in inner["steps"] if "download-artifact" in str(x.get("uses", "")))
+set_at = next((i for i, x in enumerate(inner["steps"]) if 'exact "$VERSION" signatures' in str(x.get("run", ""))), None)
+attest_at = next((i for i, x in enumerate(inner["steps"]) if "attest-build-provenance" in str(x.get("uses", ""))), None)
+out["attest-signatures demands the set of the version before attesting"] = (
+    set_at is not None and attest_at is not None and set_at < attest_at)
+the_run = str(inner["steps"][set_at]["run"]) if set_at is not None else ""
+gather_at = the_run.find(" gather ")
+exact_at = the_run.find(" exact ")
+out["attest-signatures gathers before it checks the set"] = (
+    set_at is not None and gather_at >= 0 and exact_at >= 0 and gather_at < exact_at)
 seal = jobs["seal"]
 out["seal waits for both attestations and both signers"] = {"attest", "attest-signatures", "sign", "sign-packages"} <= set(seal["needs"])
 out["seal does not merge on download"] = all("merge-multiple" not in s.get("with", {}) for s in seal["steps"] if "download-artifact" in str(s.get("uses", "")))
@@ -179,6 +198,16 @@ check "a loose file beside the artifact directories is refused" 1 "$(gather "$WO
 mkdir -p "$WORK/g4/a"; ln -s /etc/passwd "$WORK/g4/a/podup-linux-x86_64"
 check "a link inside an artifact is refused" 1 "$(gather "$WORK/g4")"
 
+# An empty directory has nothing to attest, and attesting nothing would pass for attesting
+# everything, so the check has to refuse it by name.
+empty_refusal() { # <mode>: the status of the check, and how many lines say there is nothing to attest
+	rm -rf "$WORK/empty"
+	mkdir -p "$WORK/empty"
+	bash "$CHECK_DIR" "$WORK/empty" "$1" >"$WORK/out" 2>&1
+	local status=$?
+	echo "$status $(grep -c 'nothing to attest' "$WORK/out")"
+}
+
 # attest mode: binaries and packages, nothing else
 mkdir -p "$WORK/at1"; : >"$WORK/at1/podup-linux-x86_64"; : >"$WORK/at1/podup_5.16.0_amd64.deb"
 check "binaries and packages pass the attest check" 0 "$(bash "$CHECK_DIR" "$WORK/at1" attest >/dev/null 2>&1; echo $?)"
@@ -193,20 +222,34 @@ rm "$WORK/at1/podup-5.16.0-1-x86_64.pkg.tar.zst.sig"
 check "a signature among them is refused" 1 "$(bash "$CHECK_DIR" "$WORK/at1" attest >/dev/null 2>&1; echo $?)"
 rm "$WORK/at1/podup-linux-x86_64.sig"; : >"$WORK/at1/NOTICES.html"
 check "anything else is refused before attesting" 1 "$(bash "$CHECK_DIR" "$WORK/at1" attest >/dev/null 2>&1; echo $?)"
+check "an empty directory is refused in the attest mode" "1 1" "$(empty_refusal attest)"
 
-# attest-signatures mode: the signatures of those binaries and packages, nothing else
-mkdir -p "$WORK/as1"
-: >"$WORK/as1/podup-linux-x86_64.sig"; : >"$WORK/as1/podup-windows-arm64.exe.sig"; : >"$WORK/as1/podup_1.2.3_amd64.deb.sig"
-: >"$WORK/as1/podup-1.2.3-1.glyndor.any.aarch64.rpm.sig"; : >"$WORK/as1/podup-1.2.3-1-x86_64.pkg.tar.zst.sig"
-check "the signatures of binaries and packages pass the attest-signatures check" 0 "$(bash "$CHECK_DIR" "$WORK/as1" attest-signatures >/dev/null 2>&1; echo $?)"
-: >"$WORK/as1/podup-linux-x86_64"
-check "a binary among the signatures is refused" 1 "$(bash "$CHECK_DIR" "$WORK/as1" attest-signatures >/dev/null 2>&1; echo $?)"
-rm "$WORK/as1/podup-linux-x86_64"; : >"$WORK/as1/SHA256SUMS.sig"
-check "a signature of something else is refused" 1 "$(bash "$CHECK_DIR" "$WORK/as1" attest-signatures >/dev/null 2>&1; echo $?)"
-rm "$WORK/as1/SHA256SUMS.sig"; : >"$WORK/as1/podup_1.2.3_riscv64.deb.sig"
-check "the signature of a package nobody builds is refused" 1 "$(bash "$CHECK_DIR" "$WORK/as1" attest-signatures >/dev/null 2>&1; echo $?)"
-rm "$WORK/as1/podup_1.2.3_riscv64.deb.sig"
-check "signatures are refused in the attest mode" 1 "$(bash "$CHECK_DIR" "$WORK/as1" attest >/dev/null 2>&1; echo $?)"
+# The mode attest-signatures is gone: the signatures of a version are demanded as
+# the exact set the version gives, by the job that attests them.
+mkdir -p "$WORK/sigs"
+python3 -I "$HERE/.github/scripts/release/expected-assets.py" 9.9.9 signatures | while IFS= read -r name; do : >"$WORK/sigs/$name"; done
+cp -r "$WORK/sigs" "$WORK/sigs-all"
+check "the eleven signatures of the version are the set" 0 "$(bash "$CHECK_DIR" "$WORK/sigs" exact 9.9.9 signatures >/dev/null 2>&1; echo $?)"
+
+cp -r "$WORK/sigs-all" "$WORK/sigs-missing"; rm "$WORK/sigs-missing/podup_9.9.9_amd64.deb.sig"
+check "a missing signature is refused" 1 "$(bash "$CHECK_DIR" "$WORK/sigs-missing" exact 9.9.9 signatures >/dev/null 2>&1; echo $?)"
+
+cp -r "$WORK/sigs-all" "$WORK/sigs-extra"; : >"$WORK/sigs-extra/x.sig"
+check "a file that is not a signature of the version is refused" 1 "$(bash "$CHECK_DIR" "$WORK/sigs-extra" exact 9.9.9 signatures >/dev/null 2>&1; echo $?)"
+
+cp -r "$WORK/sigs-all" "$WORK/sigs-other"
+mv "$WORK/sigs-other/podup_9.9.9_amd64.deb.sig" "$WORK/sigs-other/podup_9.9.8_amd64.deb.sig"
+check "a signature of another version is refused" 1 "$(bash "$CHECK_DIR" "$WORK/sigs-other" exact 9.9.9 signatures >/dev/null 2>&1; echo $?)"
+
+mkdir -p "$WORK/sigs-empty"
+check "an empty directory is not the set of signatures" 1 "$(bash "$CHECK_DIR" "$WORK/sigs-empty" exact 9.9.9 signatures >/dev/null 2>&1; echo $?)"
+
+# attest mode: a signature among the binaries and packages is refused
+mkdir -p "$WORK/at-sig"; : >"$WORK/at-sig/podup-linux-x86_64"; : >"$WORK/at-sig/podup-linux-x86_64.sig"
+check "signatures are refused in the attest mode" 1 "$(bash "$CHECK_DIR" "$WORK/at-sig" attest >/dev/null 2>&1; echo $?)"
+
+mkdir -p "$WORK/empty"
+check "the mode attest-signatures is gone" 2 "$(bash "$CHECK_DIR" "$WORK/empty" attest-signatures >/dev/null 2>&1; echo $?)"
 
 # --- verify-provenance.sh with a stand-in gh ---------------------------------
 mkdir -p "$WORK/bin" "$WORK/prov"
