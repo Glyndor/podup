@@ -110,3 +110,7 @@ fn is_not_started(state: &str) -> bool {
 		.iter()
 		.any(|candidate| state.eq_ignore_ascii_case(candidate))
 }
+
+#[cfg(test)]
+#[path = "left_created_tests.rs"]
+mod tests;
