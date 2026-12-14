@@ -1,3 +1,9 @@
+podup (7.1.1) unstable; urgency=medium
+
+  * Logging: the filter behind RUST_LOG and the diagnostic lines are podup's own code now, and the tracing-subscriber dependency is gone. What RUST_LOG accepts and what the command prints do not change.
+
+ -- Glyndor <packages@glyndor.net>  Mon, 14 Dec 2026 01:43:59 -0500
+
 podup (7.1.0) unstable; urgency=medium
 
   * up: survive a Podman socket that answers late. A start is sent once and its result is read from the container; a create is sent again only when what the first one left can be told apart and has never started.
