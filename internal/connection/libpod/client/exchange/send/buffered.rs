@@ -60,7 +60,7 @@ impl Client {
 	///
 	/// `response_timeout` bounds how long we wait for the server to return the
 	/// response head. Pass `Some` (the default
-	/// [`READ_TIMEOUT`](crate::libpod::client::request::transport::READ_TIMEOUT))
+	/// [`DEFAULT_READ_TIMEOUT`](crate::libpod::client::request::transport::DEFAULT_READ_TIMEOUT))
 	/// for ordinary and streaming calls, where the head arrives promptly; this
 	/// stops a socket that accepts the connection but never replies from hanging
 	/// the CLI indefinitely.

@@ -139,21 +139,22 @@ async fn stop_and_remove_opens_the_row_before_the_stop_and_closes_it_removed() {
 /// after the first GET. The fix pushes the bulk snapshot through
 /// `remove_surplus_replicas`; the assertion here pins the round-trip count
 /// to one for the bulk fetch alone, regardless of override count.
+///
+/// An `up` that fails lists the project once more at the very end, to name
+/// the containers it left created and never started. That is why the log of
+/// this test, whose `up` fails on purpose, ends with a second list request.
 #[tokio::test]
 #[cfg(unix)]
 async fn up_with_a_scale_override_issues_one_project_list_get() {
-	use std::sync::atomic::{AtomicUsize, Ordering};
-	use std::sync::Arc;
-	let list_calls = Arc::new(AtomicUsize::new(0));
-	let list_calls_for_closure = list_calls.clone();
-	// Every `/containers/json` is the bulk project list; every
-	// `/containers/<n>/stop` or `/containers/<n>?force=true` is the
-	// per-replica reconcile work `remove_surplus_replicas` does on top of
-	// it. The marker counts only the first kind: the fix's contract is
-	// that this is fetched *once* per `up`.
-	let fake = fake_podman::start(move |method, target| {
+	// Every `/containers/json` is a project list: the bulk snapshot the
+	// scale work reconciles against, and the listing a failed `up` makes
+	// at the end to name the containers it left created. Both carry the
+	// same target shape, so they are told apart by where they sit in the
+	// log, not by what they ask for. Every `/containers/<n>/stop` or
+	// `/containers/<n>?force=true` is the per-replica reconcile work
+	// `remove_surplus_replicas` does on top of the snapshot.
+	let fake = fake_podman::start(|method, target| {
 		if method == "GET" && target.contains("/containers/json") {
-			list_calls_for_closure.fetch_add(1, Ordering::Relaxed);
 			(
 				200,
 				r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}}]"#.to_string(),
@@ -170,15 +171,51 @@ async fn up_with_a_scale_override_issues_one_project_list_get() {
 	let file = crate::parse_str("services:\n  web:\n    image: x\n").unwrap();
 	let engine = e.with_scale_overrides(std::collections::HashMap::from([("web".to_string(), 2)]));
 	// `up` will fail later (image-create paths 404, etc.); what carries the
-	// assertion is the recorded GET count and the projected request log.
+	// assertion is the recorded request log.
 	let _ = engine.up(&file).await;
 
-	let lists = list_calls.load(Ordering::Relaxed);
+	let log = fake.requests.lock().unwrap().clone();
+	// Where the project lists sit in the log, in order.
+	let lists: Vec<usize> = log
+		.iter()
+		.enumerate()
+		.filter(|(_, r)| r.starts_with("GET ") && r.contains("/containers/json"))
+		.map(|(i, _)| i)
+		.collect();
 	assert_eq!(
-		lists,
-		1,
+		lists.len(),
+		2,
 		"`up --scale` must issue one `/containers/json` fetch (the bulk snapshot), \
-		 not one plus another per `--scale` override; requests were {:?}",
-		fake.requests.lock().unwrap()
+		 not one plus another per `--scale` override, and a failed `up` lists the \
+		 project once more at the end; requests were {:?}",
+		log
+	);
+	// Where the reconcile work sits: the stop of a surplus replica and its
+	// forced removal.
+	let reconcile: Vec<usize> = log
+		.iter()
+		.enumerate()
+		.filter(|(_, r)| {
+			(r.starts_with("POST ") && r.contains("/stop"))
+				|| (r.starts_with("DELETE ") && r.contains("/containers/"))
+		})
+		.map(|(i, _)| i)
+		.collect();
+	// The note listing closes the walk, and the snapshot opens it: the
+	// reconcile work runs between the two, with no list in the middle of
+	// it.
+	let note_is_last = lists[1] == log.len() - 1;
+	let snapshot_opens = reconcile.iter().all(|&pos| pos > lists[0]);
+	assert!(
+		note_is_last && snapshot_opens,
+		"the listing a failed `up` makes for its note must be the last request of the \
+		 walk, and the bulk snapshot must come before every reconcile request; {} \
+		 broke; requests were {:?}",
+		if !note_is_last {
+			"the note listing is not the last request"
+		} else {
+			"the snapshot does not come before every reconcile request"
+		},
+		log
 	);
 }

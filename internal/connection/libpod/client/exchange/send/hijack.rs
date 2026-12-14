@@ -30,7 +30,7 @@ const MAX_HEAD_BYTES: usize = 16 * 1024;
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Read budget for the response head. Mirrors the hyper path's
-/// [`READ_TIMEOUT`](crate::libpod::client::request::transport::READ_TIMEOUT).
+/// [`DEFAULT_READ_TIMEOUT`](crate::libpod::client::request::transport::DEFAULT_READ_TIMEOUT).
 /// The full 120s is excessive for a status line; a 30s ceiling matches what
 /// `connect` does on the same path and bounds a peer that opens the
 /// TCP/HTTP/1.1 handshake but never answers.
@@ -97,7 +97,7 @@ impl Client {
 		stream.flush().await?;
 
 		// Same ceiling on the read side as on the connect: the hyper callers
-		// pass `Some(READ_TIMEOUT)` to `send`/`read_body`; this path does
+		// pass the client read timeout to `send`/`read_body`; this path does
 		// not, so the wall-clock ceiling has to be put on the head read by
 		// hand. The unfixed code waited forever for a peer that opened the
 		// handshake and stopped answering.

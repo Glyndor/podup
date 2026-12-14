@@ -4,6 +4,7 @@
 //! `start`, …) stay close to their dedicated helpers.
 
 mod images;
+mod left_created;
 mod prefetch;
 mod preflight;
 mod readiness;
@@ -386,6 +387,19 @@ impl Engine {
 		// after the board is closed so a slow daemon does not leave the terminal
 		// frozen with the cursor hidden while this waits.
 		self.client.drain_init_cleanups().await;
+
+		// A failed run keeps the containers it created. Naming the ones that
+		// never started is the difference between "the run failed" and "half
+		// the project is up".
+		// A dry-run client refused every mutating request, so it created
+		// nothing and there is nothing of ours to name.
+		// A run that was asked not to start anything leaves every container in
+		// `created` on purpose, so there is nothing to report there.
+		if result.is_err() && start && !self.client.is_dry_run() {
+			if let Some(note) = left_created::left_created_note(&self.created_not_started().await) {
+				tracing::warn!("{note}");
+			}
+		}
 
 		result
 	}

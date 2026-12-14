@@ -36,6 +36,9 @@ mod pull_policy_build;
 #[cfg(test)]
 mod keep_id_create;
 
+#[cfg(test)]
+mod left_created;
+
 #[cfg(all(test, unix))]
 mod optional_dependency;
 

@@ -50,13 +50,13 @@ pub(crate) use request::encode::{image_urlencoded, is_valid_object_name, urlenco
 pub(crate) use response::path_stat::PathStat;
 pub(crate) use send::hijack::Hijacked;
 // Re-exports for `super::X` from the folders below. Kept here so the
-// `super::full`, `super::READ_TIMEOUT`, `super::meets_minimum`, etc.
+// `super::full`, `super::read_timeout`, `super::meets_minimum`, etc.
 // paths continue to resolve at the parent without touching the verb files.
 use request::transport::{full, BoxBody};
-// The default bound every buffered call carries. It is crate-visible so a
-// caller that imposes its own deadline can keep this one for the calls it
-// does not.
-pub(crate) use request::transport::READ_TIMEOUT;
+// The bound every buffered call carries, read from the environment on every
+// call. It is crate-visible so a caller that imposes its own deadline can keep
+// this one for the calls it does not.
+pub(crate) use request::transport::read_timeout;
 use response::status::meets_minimum;
 pub use stream::stream_body::DrivenBody;
 

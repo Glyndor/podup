@@ -15,7 +15,7 @@ use crate::engine::Engine;
 /// Maximum time to wait for the next progress line from a push body stream
 /// before treating the registry as unresponsive.
 ///
-/// The client `READ_TIMEOUT` only bounds the request head, not this streamed
+/// The client read timeout only bounds the request head, not this streamed
 /// body, so without a per-line deadline a push to an unreachable/wedged registry
 /// would block indefinitely while draining the response. Generous so a slow but
 /// progressing upload is never aborted.

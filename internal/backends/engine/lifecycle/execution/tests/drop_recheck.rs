@@ -3,9 +3,10 @@
 //! Measured on Podman 6 under concurrency: the drops land on state-changing
 //! POSTs (`exec`, `restart`, `stop`, container `DELETE`) and follow a slow
 //! one, a restart that burned its full stop grace before the next request lost
-//! its response. It is not a client deadline (`READ_TIMEOUT` is 120s) and not a
-//! pooled-connection race (there is no pool; every request opens a fresh
-//! socket), so the transport genuinely cannot say whether the operation ran.
+//! its response. It is not a client deadline (the client read timeout is 120s
+//! by default) and not a pooled-connection race (there is no pool; every
+//! request opens a fresh socket), so the transport genuinely cannot say
+//! whether the operation ran.
 //!
 //! These pin the three answers: the container reached the goal, it did not, and
 //! the re-check itself could not be read. Only the first is success.

@@ -19,6 +19,7 @@ mod inputs;
 mod oneoff;
 mod resolve;
 mod security;
+mod slow_socket;
 mod spec;
 mod warnings;
 
@@ -63,12 +64,7 @@ impl Engine {
 		self.create_container(container_name, service_name, service, file, env)
 			.await?;
 		if start {
-			let start_path = format!(
-				"{API_PREFIX}/containers/{}/start",
-				urlencoded(container_name)
-			);
-			self.client
-				.post_empty_ok(&start_path)
+			self.start_surviving_timeout(container_name)
 				.await
 				.map_err(ComposeError::Podman)?;
 		}
@@ -190,6 +186,9 @@ impl Engine {
 
 		// --- Labels ---
 		let labels = self.compute_container_labels(service, file, service_name, env)?;
+		// The hash this create sends. A container found under the same name is
+		// adopted only when it carries this hash (see `slow_socket`).
+		let config_hash = labels.get("podup.config-hash").cloned();
 
 		// annotations
 		let annotations: HashMap<String, String> = service.annotations.to_map();
@@ -418,8 +417,7 @@ impl Engine {
 			None
 		};
 		let created = self
-			.client
-			.post_json::<_, serde_json::Value>(&format!("{API_PREFIX}/containers/create"), &spec)
+			.create_surviving_timeout(container_name, &spec, config_hash.as_deref(), image)
 			.await
 			.map_err(ComposeError::Podman)?;
 		drop(keep_id_guard);
@@ -444,3 +442,15 @@ mod anon_volumes_tests;
 #[cfg(all(test, unix))]
 #[path = "no_warn_tests.rs"]
 mod no_warn_tests;
+
+#[cfg(all(test, unix))]
+#[path = "slow_socket_tests.rs"]
+mod slow_socket_tests;
+
+#[cfg(all(test, unix))]
+#[path = "slow_socket_create_tests.rs"]
+mod slow_socket_create_tests;
+
+#[cfg(all(test, unix))]
+#[path = "slow_socket_recovery_tests.rs"]
+mod slow_socket_recovery_tests;
