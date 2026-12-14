@@ -704,6 +704,7 @@ name = "podup-egress"
 version = "0.1.0"
 dependencies = [
  "httparse",
+ "tokio",
 ]
 
 [[package]]
