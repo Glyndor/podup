@@ -108,7 +108,7 @@ impl Engine {
 			);
 			// The daemon is told how long it may take to stop the container, so
 			// the client has to be willing to wait at least that long: the
-			// default read timeout would cut a restart that is still inside the
+			// read timeout would cut a restart that is still inside the
 			// grace the user or the service asked for. `restart_deadline` derives
 			// the bound from the same grace, and leaves the call uncapped for
 			// the `-1` that means "wait indefinitely".
@@ -118,7 +118,7 @@ impl Engine {
 					&container_name,
 					done,
 					LifecycleGoal::Running,
-					restart_deadline(grace),
+					restart_deadline(grace)?,
 				)
 				.await
 			{

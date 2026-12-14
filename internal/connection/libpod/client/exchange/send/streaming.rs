@@ -14,7 +14,7 @@ use futures_util::Future;
 use http_body_util::{BodyExt, Limited};
 use hyper::{Request, Response, StatusCode};
 
-use super::{BoxBody, ConnState, DrivenBody, CONNECT_TIMEOUT, MAX_RESPONSE_BYTES, READ_TIMEOUT};
+use super::{read_timeout, BoxBody, ConnState, DrivenBody, CONNECT_TIMEOUT, MAX_RESPONSE_BYTES};
 use super::{Client, PodmanError, Result};
 
 impl Client {
@@ -136,7 +136,7 @@ impl Client {
 		if resp.status().is_success() {
 			return Ok(resp);
 		}
-		let (status, body) = Self::read_response_body(resp, Some(READ_TIMEOUT)).await?;
+		let (status, body) = Self::read_response_body(resp, Some(read_timeout()?)).await?;
 		Self::check_status(status, &body)?;
 		unreachable!("check_status returns Err for a non-success status")
 	}

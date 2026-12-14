@@ -285,6 +285,7 @@ podup validates a schedule and does not fire it. `run`, `up` and `config` print 
 | `PODMAN_SOCKET` | Podman socket path (`--socket`). |
 | `DOCKER_HOST` | Docker-compatible fallback for the Podman socket, used only when `PODMAN_SOCKET` is unset. Must be a local `unix://` socket (or `npipe://` on Windows). |
 | `PODUP_LIBPOD_POOL` | HTTP/1.1 connection-pool size for the libpod client (`--connection-pool-size`). Connection-pool size; see `--connection-pool-size`. `PODUP_LIBCOD_POOL` is read as a fallback when the new name is unset. |
+| `PODUP_SOCKET_TIMEOUT` | Seconds the client waits for the Podman socket to answer, default 120, from 1 to 86400. It bounds the wait for the start of an answer and, separately, the read of an answer that is not a stream. Raise it on a host where a busy daemon answers late. A value outside that range stops the command with a message that names the variable. A stream (logs, events, a pull or build in progress) is not cut by it once it has started. |
 | `PODUP_MAX_REPLICAS` | Per-service replica cap (default 256). A positive integer overrides it; zero or invalid values use the default. |
 | `PODUP_PULL_IDLE_TIMEOUT` | Maximum seconds without a response frame during an image pull (default 300). Each received frame renews the limit, including partial JSON records. Set a positive integer; invalid values reject the pull. Active downloads have no overall time limit. |
 

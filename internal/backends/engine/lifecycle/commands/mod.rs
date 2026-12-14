@@ -11,7 +11,7 @@ pub(super) use signals::kill_signal;
 use crate::engine::lifecycle::drop_recheck::LifecycleGoal;
 use crate::engine::Engine;
 use crate::error::{ComposeError, Result};
-use crate::libpod::client::READ_TIMEOUT;
+use crate::libpod::client::read_timeout;
 
 /// Say so when a command finished having done nothing.
 ///
@@ -70,8 +70,14 @@ impl Engine {
 		done: &str,
 		goal: LifecycleGoal,
 	) -> Result<bool> {
-		self.run_lifecycle_op_within(path, container, done, goal, Some(READ_TIMEOUT))
-			.await
+		self.run_lifecycle_op_within(
+			path,
+			container,
+			done,
+			goal,
+			Some(read_timeout().map_err(ComposeError::Podman)?),
+		)
+		.await
 	}
 
 	/// As [`Self::run_lifecycle_op`], but the call carries its own deadline.
@@ -105,9 +111,10 @@ impl Engine {
 			// reply. Measured on Podman 6 under concurrency, where the drops land
 			// on exactly these state-changing POSTs and follow a slow one: a
 			// restart that burned its full stop grace, then a drop on the next
-			// (#1339). It is not a client deadline (READ_TIMEOUT is 120s) and not
-			// a pooled-connection race (there is no pool; every request gets a
-			// fresh socket), so the transport genuinely cannot say.
+			// (#1339). It is not a client deadline (the client read timeout is
+			// 120s by default) and not a pooled-connection race (there is no
+			// pool; every request gets a fresh socket), so the transport
+			// genuinely cannot say.
 			//
 			// Resolve it the way `cp` and `stats` already do: ask the observable
 			// the transport cannot see. If the container reached the state the

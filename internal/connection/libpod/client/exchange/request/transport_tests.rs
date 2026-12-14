@@ -1,10 +1,77 @@
 //! Unit tests for the transport-level helpers every request shares: the
-//! timeout wrapper that bounds a wait on the Podman socket, and the size hint
-//! a boxed `Full` body must keep so hyper does not fall back to chunked
-//! transfer encoding (#1097).
+//! timeout wrapper that bounds a wait on the Podman socket, the read timeout
+//! the client reads from `PODUP_SOCKET_TIMEOUT`, and the size hint a boxed
+//! `Full` body must keep so hyper does not fall back to chunked transfer
+//! encoding (#1097).
 
-use super::transport::full;
+use super::transport::{full, parse_read_timeout, DEFAULT_READ_TIMEOUT};
 use super::Client;
+
+/// Unset keeps the default of 120 seconds.
+#[test]
+fn parse_read_timeout_without_a_value_keeps_the_default() {
+	assert_eq!(DEFAULT_READ_TIMEOUT, std::time::Duration::from_secs(120));
+	assert_eq!(parse_read_timeout(None).unwrap(), DEFAULT_READ_TIMEOUT);
+}
+
+/// A value that reads as a positive number of seconds is that many seconds.
+#[test]
+fn parse_read_timeout_reads_a_positive_number_of_seconds() {
+	assert_eq!(
+		parse_read_timeout(Some("300")).unwrap(),
+		std::time::Duration::from_secs(300)
+	);
+	assert_eq!(
+		parse_read_timeout(Some("1")).unwrap(),
+		std::time::Duration::from_secs(1)
+	);
+}
+
+/// The bounds of the accepted range are accepted: the smallest value and the
+/// largest one both give the timeout they ask for.
+#[test]
+fn parse_read_timeout_accepts_the_bounds() {
+	assert_eq!(
+		parse_read_timeout(Some("1")).unwrap(),
+		std::time::Duration::from_secs(1)
+	);
+	assert_eq!(
+		parse_read_timeout(Some("86400")).unwrap(),
+		std::time::Duration::from_secs(86400)
+	);
+}
+
+/// Anything that is not a whole number of seconds from 1 to 86400 is an error
+/// that names the variable, so the user knows which one to fix.
+#[test]
+fn parse_read_timeout_rejects_a_value_outside_the_accepted_range() {
+	for raw in [
+		"0",
+		"",
+		"abc",
+		"-5",
+		"1.5",
+		" 30",
+		"30s",
+		"86401",
+		"18446744073709551615",
+	] {
+		let err = parse_read_timeout(Some(raw)).unwrap_err().to_string();
+		assert!(
+			err.contains("PODUP_SOCKET_TIMEOUT must be a whole number of seconds from 1 to 86400"),
+			"the error must name the variable and the rule, got: {err}"
+		);
+	}
+}
+
+/// The error is a wrong setting, not a request that ran out of time: it must
+/// not read as a timeout, or the lifecycle paths would treat it as a wedged
+/// call and escalate it to a kill.
+#[test]
+fn the_invalid_read_timeout_error_is_not_a_timeout() {
+	let err = parse_read_timeout(Some("0")).unwrap_err();
+	assert!(!err.is_timeout());
+}
 
 /// A bounded wait aborts a future that outlives the limit and names the phase
 /// in the message, the guard that stops a stalled or silent socket (whether

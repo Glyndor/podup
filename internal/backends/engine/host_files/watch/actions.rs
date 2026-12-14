@@ -349,7 +349,7 @@ impl Engine {
 		self.client
 			.post_empty_ok_within(
 				&restart_path,
-				crate::engine::lifecycle::restart_deadline(grace),
+				crate::engine::lifecycle::restart_deadline(grace)?,
 			)
 			.await
 			.map_err(ComposeError::Podman)?;

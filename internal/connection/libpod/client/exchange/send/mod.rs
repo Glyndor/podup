@@ -10,7 +10,7 @@
 
 use crate::connection::libpod::client::pool::PoolGuard;
 use crate::connection::libpod::client::request::transport::{
-	has_connection_close, BoxBody, CONNECT_TIMEOUT, MAX_RESPONSE_BYTES, READ_TIMEOUT,
+	has_connection_close, read_timeout, BoxBody, CONNECT_TIMEOUT, MAX_RESPONSE_BYTES,
 };
 use crate::connection::libpod::client::stream::conn_state::ConnState;
 use crate::connection::libpod::client::stream::stream_body::DrivenBody;
