@@ -4,27 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Sink {
-	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-		self.0.lock().unwrap().extend_from_slice(bytes);
-		Ok(bytes.len())
-	}
-	fn flush(&mut self) -> std::io::Result<()> {
-		Ok(())
-	}
-}
-
 /// The warnings `build_mounts_all` logs for one short-form bind of `src`.
 fn warnings_for(src: &str, project: &Path) -> String {
 	let bytes = Arc::new(Mutex::new(Vec::new()));
-	let writer = bytes.clone();
-	let subscriber = tracing_subscriber::fmt()
-		.without_time()
-		.with_ansi(false)
-		.with_writer(move || Sink(writer.clone()))
-		.finish();
+	let subscriber = crate::ui::log::capture(bytes.clone());
 	tracing::subscriber::with_default(subscriber, || {
 		build_mounts_all(
 			&svc_with_volumes(vec![VolumeMount::Short(format!("{src}:/data"))]),

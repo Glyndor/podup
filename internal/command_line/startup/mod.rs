@@ -4,11 +4,7 @@
 use std::process;
 
 use clap::Parser;
-use tracing::{Event, Subscriber};
-use tracing_subscriber::fmt::format::Writer;
-use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
-use tracing_subscriber::registry::LookupSpan;
-use tracing_subscriber::EnvFilter;
+use podup::ui::log::{LineSubscriber, LogFilter, Sink};
 
 use crate::cli::{Cli, Commands, RunArgs};
 
@@ -73,39 +69,25 @@ pub(crate) fn is_label_only(command: &Commands) -> bool {
 /// Canonical project URL, reused for the bug-report hint on internal errors.
 const REPO_URL: &str = "https://github.com/Glyndor/podup";
 
-/// Event formatter that renders every diagnostic as `podup: <level>: <message>`
-/// on a single line, matching the prefix used by the CLI's own `eprintln!`
-/// warnings and errors. This unifies the compose forward-compat diagnostics
-/// (emitted via `tracing::warn!`) with the rest of podup's user-facing output.
-struct PodupFormat;
-
-impl<S, N> FormatEvent<S, N> for PodupFormat
-where
-	S: Subscriber + for<'a> LookupSpan<'a>,
-	N: for<'a> FormatFields<'a> + 'static,
-{
-	fn format_event(
-		&self,
-		ctx: &FmtContext<'_, S, N>,
-		mut writer: Writer<'_>,
-		event: &Event<'_>,
-	) -> std::fmt::Result {
-		let level = *event.metadata().level();
-		let label = podup::ui::paint(
-			level_style(level),
-			level_word(level),
-			podup::ui::stderr_colored(),
-		);
-		write!(writer, "podup: {label}: ")?;
-		// Format the fields apart so the text can be escaped as a whole: the
-		// message interpolates names that are not ours, and one carrying a
-		// carriage return or a C1 control would otherwise rewrite the line.
-		let mut message = String::new();
-		ctx.field_format()
-			.format_fields(Writer::new(&mut message), event)?;
-		write!(writer, "{}", control_escape::escape_log_controls(&message))?;
-		writeln!(writer)
-	}
+/// Build the line of one diagnostic as `podup: <level>: <message>`, matching
+/// the prefix used by the CLI's own `eprintln!` warnings and errors. This
+/// unifies the compose forward-compat diagnostics (emitted via
+/// `tracing::warn!`) with the rest of podup's user-facing output.
+///
+/// The text of the fields is escaped as a whole: the message interpolates
+/// names that are not ours, and one carrying a carriage return or a C1 control
+/// would otherwise rewrite the line.
+fn podup_line(metadata: &tracing::Metadata<'_>, fields: &str) -> String {
+	let level = *metadata.level();
+	let label = podup::ui::paint(
+		level_style(level),
+		level_word(level),
+		podup::ui::stderr_colored(),
+	);
+	format!(
+		"podup: {label}: {}\n",
+		control_escape::escape_log_controls(fields)
+	)
 }
 
 /// Map a tracing level to the user-facing word used in `podup:` output.
@@ -170,13 +152,12 @@ pub(crate) fn is_broken_pipe_panic(msg: &str) -> bool {
 /// for interactive long-running ones like `watch` that should surface their
 /// per-action progress. `RUST_LOG` always overrides.
 pub(crate) fn init_tracing(default_level: &str) {
-	tracing_subscriber::fmt()
-		.with_env_filter(
-			EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level)),
-		)
-		.with_writer(std::io::stderr)
-		.event_format(PodupFormat)
-		.init();
+	let value = std::env::var("RUST_LOG").ok();
+	let filter = LogFilter::from_env_value(value.as_deref(), default_level);
+	let subscriber = LineSubscriber::new(filter, podup_line, Sink::Stderr);
+	if tracing::subscriber::set_global_default(subscriber).is_err() {
+		panic!("Unable to install global subscriber");
+	}
 }
 
 /// Build the `run`-only flag overrides from the parsed command. These are kept

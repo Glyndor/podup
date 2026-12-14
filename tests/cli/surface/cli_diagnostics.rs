@@ -36,6 +36,16 @@ fn compose_file(name: &str, contents: &str) -> (TempDir, PathBuf) {
 #[path = "cli_diagnostics/forward_compat_warning.rs"]
 mod forward_compat_warning;
 
+// `RUST_LOG` filters the diagnostics by level and by module.
+#[path = "cli_diagnostics/rust_log.rs"]
+mod rust_log;
+
+// A standard error that refuses the warning: a full device and a closed pipe.
+// `/dev/full` exists on Linux only.
+#[cfg(target_os = "linux")]
+#[path = "cli_diagnostics/broken_stderr.rs"]
+mod broken_stderr;
+
 // The output surfaces of the `config` subcommand: `--services`,
 // `--format json` and `-q`.
 #[path = "cli_diagnostics/config_surfaces.rs"]
