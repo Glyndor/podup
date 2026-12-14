@@ -12,27 +12,10 @@ struct Logs {
 	_guard: tracing::subscriber::DefaultGuard,
 }
 
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Sink {
-	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-		self.0.lock().unwrap().extend_from_slice(bytes);
-		Ok(bytes.len())
-	}
-	fn flush(&mut self) -> std::io::Result<()> {
-		Ok(())
-	}
-}
-
 impl Logs {
 	fn start() -> Self {
 		let bytes = Arc::new(Mutex::new(Vec::new()));
-		let writer = bytes.clone();
-		let subscriber = tracing_subscriber::fmt()
-			.without_time()
-			.with_ansi(false)
-			.with_writer(move || Sink(writer.clone()))
-			.finish();
+		let subscriber = crate::ui::log::capture(bytes.clone());
 		Self {
 			bytes,
 			_guard: tracing::subscriber::set_default(subscriber),

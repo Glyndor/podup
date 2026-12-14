@@ -1,0 +1,166 @@
+# RUST_LOG	floor	source	podup	podup::ui	podup::backends::engine::host_files::watch	podup::backends::engine::host_files::watch::rules	podup::backends::engine::host_files::watcher	podupfoo	other::crate	warning	6	pod	podup::ui+service
+<unset>	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+<unset>	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+<unset>	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+<empty>	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+ 	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+ 	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+ 	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+,	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+warn	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+WARN	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+warning	warn	env	-----	-----	-----	-----	-----	-----	-----	EWIDT	-----	-----	-----
+3	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+6	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	EWIDT	-----	-----
+0	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	-----	-----	-----	-----	EWIDT
+podup=off	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+off	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup=debug,warn	warn	env	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EW---	EW---	EW---	EW---	EWID-
+warn,podup=debug	warn	env	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EW---	EW---	EW---	EW---	EWID-
+podup=nope	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=nope	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup=nope	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+warn,podup=nope	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+warn,podup=nope	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+warn,podup=nope	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup::backends::engine::host_files::watch=info	warn	env	-----	-----	EWI--	EWI--	EWI--	-----	-----	-----	-----	-----	-----
+warn,podup::backends::engine::host_files::watch=info	warn	env	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup = info	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup = info	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup = info	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup[span]=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup[span]=info,warn	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+=info	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+=info	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+=info	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup=	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	-----	-----	-----	-----	EWIDT
+info	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+debug	warn	env	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-
+trace	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT
+error	warn	env	E----	E----	E----	E----	E----	E----	E----	E----	E----	E----	E----
+podup=warn	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	-----	-----	-----	-----	EW---
+podup=info	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	EWI--
+podup=debug	warn	env	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	-----	-----	-----	-----	EWID-
+podup=trace	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	-----	-----	-----	-----	EWIDT
+podup=error	warn	env	E----	E----	E----	E----	E----	E----	-----	-----	-----	-----	E----
+podup=5	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	-----	-----	-----	-----	EWIDT
+podup=OFF	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+Podup=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup=info,podup::ui=off	warn	env	EWI--	-----	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	-----
+podup::ui=off,podup=info	warn	env	EWI--	-----	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	-----
+podup=info,podup=debug	warn	env	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	-----	-----	-----	-----	EWID-
+warn,,info	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+warn,	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+,warn	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+warn, info	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info,	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	EWI--
+error,podup=	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	E----	E----	E----	E----	EWIDT
+pod=info	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	EWI--	EWI--
+podup::=info	warn	env	-----	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	-----	EWI--
+podup=info,other=trace	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWIDT	-----	-----	-----	EWI--
+other::crate=debug	warn	env	-----	-----	-----	-----	-----	-----	EWID-	-----	-----	-----	-----
+podup/x=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup-x=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+{f}=info	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+{f}=info	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+{f}=info	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup=in fo	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=in fo	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup=in fo	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+\tpodup=info	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+\tpodup=info	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+\tpodup=info	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info\n	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info\n	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup=info\n	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup=warning	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=warning	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup=warning	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+1	warn	env	E----	E----	E----	E----	E----	E----	E----	E----	E----	E----	E----
+2	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+4	warn	env	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-	EWID-
+5	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT
+-1	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup=0	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+trace,podup=off	warn	env	-----	-----	-----	-----	-----	-----	EWIDT	EWIDT	EWIDT	EWIDT	-----
+info,warning=off	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	-----	EWI--	EWI--	EWI--
+é=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup=info;warn	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info;warn	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup=info;warn	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+info,warn	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+warn,info	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup=debug,podup=info	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	EWI--
+[{service}]=trace	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	EWIDT
+[{service}]	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	EWIDT
+podup[{service}]=debug,warn	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EWID-
+warn,[{service}]=debug	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EWID-
+[{service=web}]=trace	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+[{service=1}]=trace,error	warn	env	E----	E----	E----	E----	E----	E----	E----	E----	E----	E----	E----
+[]=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+[]	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+[span]	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+[span]=debug,error	warn	env	E----	E----	E----	E----	E----	E----	E----	E----	E----	E----	E----
+podup[span{f=1}]=info,warn	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+[{}]=info	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+[{}]=info	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+[{}]=info	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup[	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup[	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup[	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup]	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup]=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+a=b=c	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+a=b=c	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+a=b=c	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info=x	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info=x	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup=info=x	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info]	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info]	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup=info]	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+warn,podup[span	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+warn,podup[span	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+warn,podup[span	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+[{service,other}]=trace	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+[{service,other}]=trace	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+[{service,other}]=trace	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+[{service}]=off,trace	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	-----
+podup::ui[{service}]=off,trace	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	-----
+info,[{nofield}]=trace	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+[span{service}]=trace,warn	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+-=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+_x=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+:=info	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup=info, warn	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	EWI--
+ warn	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+warn 	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+  podup=info  	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+  podup=info  	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+  podup=info  	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info ,warn	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info ,warn	info	floor	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--
+podup=info ,warn	warn,podup::backends::engine::host_files::watch=info	floor	EW---	EW---	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EW---	EW---
+[{service}]=trace,podup::ui=error	warn	env	-----	E----	-----	-----	-----	-----	-----	-----	-----	-----	E----
+podup=Info	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	EWI--
+podup=TRACE	warn	env	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	EWIDT	-----	-----	-----	-----	EWIDT
+Off	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup::ui=debug,podup=error,warn	warn	env	E----	EWID-	E----	E----	E----	E----	EW---	EW---	EW---	EW---	EWID-
+podupfoo=debug	warn	env	-----	-----	-----	-----	-----	EWID-	-----	-----	-----	-----	-----
+podup=warn,podupfoo=trace	warn	env	EW---	EW---	EW---	EW---	EW---	EWIDT	-----	-----	-----	-----	EW---
+[span{service=1}]	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup[span]	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup[{service}]	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	EWIDT
+[{service}]=warn,podup[{service}]=off	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----
+podup=error,podup[{service}]=debug	warn	env	E----	E----	E----	E----	E----	E----	-----	-----	-----	-----	EWID-
+podup=debug,podup=warn	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	-----	-----	-----	-----	EW---
+warn,podup=debug,podup=info	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	EW---	EW---	EW---	EW---	EWI--
+podup=info,podup::ui=off	warn	env	EWI--	-----	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	-----
+[{a} x]=info	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+[span]x	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=éinfo	warn	floor	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---
+podup=info,podup[{service}]=trace	warn	env	EWI--	EWI--	EWI--	EWI--	EWI--	EWI--	-----	-----	-----	-----	EWIDT
+warn,podup[{service}]=trace	warn	env	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EW---	EWIDT
+podup[{service}]=info,podup[{service}]=warn	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	EW---
+[{service}]=info,[{nofield}]=trace	warn	env	-----	-----	-----	-----	-----	-----	-----	-----	-----	-----	EWI--

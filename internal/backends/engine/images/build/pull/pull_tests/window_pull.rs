@@ -4,30 +4,12 @@ use crate::compose::types::Service;
 use crate::engine::Engine;
 use crate::libpod::Client;
 
-#[derive(Clone, Default)]
-struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Capture {
-	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-		self.0.lock().unwrap().extend_from_slice(bytes);
-		Ok(bytes.len())
-	}
-	fn flush(&mut self) -> std::io::Result<()> {
-		Ok(())
-	}
-}
-
 fn captured(f: impl FnOnce()) -> String {
-	let capture = Capture::default();
-	let writer = capture.clone();
-	let subscriber = tracing_subscriber::fmt()
-		.without_time()
-		.with_ansi(false)
-		.with_writer(move || writer.clone())
-		.finish();
+	let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let subscriber = crate::ui::log::capture(bytes.clone());
 	tracing::subscriber::with_default(subscriber, f);
-	let bytes = capture.0.lock().unwrap().clone();
-	String::from_utf8(bytes).unwrap()
+	let text = bytes.lock().unwrap().clone();
+	String::from_utf8(text).unwrap()
 }
 
 fn engine() -> Engine {
