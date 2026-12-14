@@ -254,7 +254,9 @@ jobs:
           EXTRA_CLIPPY_ARGS: ${{ inputs.extra-clippy-args }}
         run: |
           set -euo pipefail
-          cargo clippy --locked --all-targets --all-features -- -D warnings
+          # Every member of the workspace is linted here. The second pass
+          # below stays on the root package: its features are podup's.
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
           # The second pass lints the feature set the Debian package is
           # built from, which is not a subset of the one above: `update` is
           # off there and its code is never compiled by the first pass.
@@ -528,7 +530,7 @@ jobs:
           restore-keys: rust-msrv-${{ inputs.msrv }}-
 
       - name: Build on the declared MSRV
-        run: cargo build --locked --all-features
+        run: cargo build --locked --workspace --all-features
 
   package:
     name: Package check
@@ -623,7 +625,7 @@ jobs:
       - name: Build docs with warnings denied
         env:
           RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --no-deps --all-features
+        run: cargo doc --no-deps --workspace --all-features
 
   # The only job that certifies the pipeline. GitHub counts a skipped required
   # check as passed, so a suite skipped by a plan that failed, or skipped

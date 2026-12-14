@@ -36,6 +36,8 @@ while IFS= read -r f; do
 		*.md | docs/* | .github/ISSUE_TEMPLATE/* | LICENSE | .editorconfig) ;;
 		.github/dependabot.yml | .github/CODEOWNERS) ;;
 		fuzz/* | bench/* | tests/scripts/*) ;;
+		# The proxy under egress/ is its own package and podup does not start it.
+		egress/*) ;;
 		# The VM runs two test binaries, `engine_integration` and
 		# `integration_leak_scan`, and both live in tests/engine, which includes
 		# nothing from the folders below (the shell test checks that). A change

@@ -38,7 +38,7 @@ Run the suite before pushing. A failure must surface as a non-zero exit, so wrap
 (
   fail=0
   cargo fmt --all --check || fail=1
-  cargo clippy --locked --all-targets --all-features -- -D warnings || fail=1
+  cargo clippy --locked --workspace --all-targets --all-features -- -D warnings || fail=1
   cargo test --locked --all-features --workspace || fail=1
   for t in tests/scripts/shell/*/*.test.sh; do bash "$t" || { echo "FAILED: $t"; fail=1; }; done
   find . -type f \( -name '*.sh' -o -name '*.bash' \) -not -path './.git/*' \

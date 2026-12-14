@@ -1,0 +1,15 @@
+[package]
+name = "podup-egress"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT"
+description = "The proxy podup places next to a service that declares where it may connect"
+repository = "https://github.com/Glyndor/podup"
+publish = false
+
+[lib]
+name = "podup_egress"
+path = "src/lib.rs"
+
+[dependencies]

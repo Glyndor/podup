@@ -26,13 +26,16 @@ const PUBLISHED: &[&str] = &["internal"];
 /// from the crate whether or not `exclude` names them, which is why adding
 /// `fuzz` to `exclude` closed nothing when it was tried.
 ///
+/// `egress` is a member of the workspace with its manifest at its top level, so the
+/// same holds for it.
+///
 /// `bench` is deliberately NOT here. Its manifest is one level down, at
 /// `bench/timeit/Cargo.toml`, so `cargo package` descends into `bench/` and
 /// publishes everything beside that nested package: 30 files, measured. Listing
 /// it here was the first version of this file, and deleting `/bench` from the
 /// manifest left the test green: a control that can be removed without the
 /// test noticing is not a control.
-const NESTED_PACKAGES: &[&str] = &["fuzz"];
+const NESTED_PACKAGES: &[&str] = &["egress", "fuzz"];
 
 /// Read the `exclude` array that belongs to `[package]`, stopping at the next
 /// table header so a later `[workspace] exclude` cannot be mistaken for it.

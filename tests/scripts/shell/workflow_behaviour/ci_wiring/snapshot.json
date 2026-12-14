@@ -1095,7 +1095,7 @@
      },
      {
       "name": "Build docs with warnings denied",
-      "sha": "7ddffeb879704f5a",
+      "sha": "ebf3209fe89fa0b1",
       "uses": null
      }
     ],
@@ -1160,7 +1160,7 @@
      {
       "if": "needs.classify.outputs.run != 'false' && !(needs.classify.outputs.run == 'true' && (needs.classify.outputs.docs_only == 'true' || needs.classify.outputs.ci_only == 'true'))",
       "name": "clippy",
-      "sha": "bab1d5d5bc65b454",
+      "sha": "dc913e10c11fa972",
       "uses": null
      },
      {
@@ -1219,7 +1219,7 @@
      },
      {
       "name": "Build on the declared MSRV",
-      "sha": "e0865c65da90b82f",
+      "sha": "731c3e6d12fa433e",
       "uses": null
      }
     ],
