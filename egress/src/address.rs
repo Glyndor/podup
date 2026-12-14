@@ -47,6 +47,57 @@ pub fn refusal(address: IpAddr) -> Option<Refused> {
 	}
 }
 
+/// The most addresses kept for one destination.
+pub const MAX_ADDRESSES: usize = 16;
+
+/// Why the addresses a name resolved to are not used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Denied {
+	/// The name resolved to no address.
+	Empty,
+	/// One of the addresses is refused, for this reason.
+	Address(Refused),
+}
+
+/// Decides over every address a name resolved to, and gives back the ones the proxy may connect to.
+///
+/// One refused address refuses the whole name, because a name that mixes a public and a private
+/// address is how a lookup is turned against the proxy. The caller connects only to the
+/// addresses returned here, with no second lookup.
+///
+/// A private destination lifts the refusal of private and shared addresses only. Every other
+/// reason still refuses the whole name.
+pub fn admit(resolved: &[IpAddr], private: bool) -> Result<Vec<IpAddr>, Denied> {
+	if resolved.is_empty() {
+		return Err(Denied::Empty);
+	}
+	let mut judged: Vec<IpAddr> = Vec::with_capacity(resolved.len());
+	let mut refused: Option<Refused> = None;
+	for address in resolved {
+		let address = unmap(*address);
+		if let Some(reason) = refusal(address) {
+			if refused.is_none() && !(private && lifted_for_private(reason)) {
+				refused = Some(reason);
+			}
+		}
+		judged.push(address);
+	}
+	if let Some(reason) = refused {
+		return Err(Denied::Address(reason));
+	}
+	let mut kept: Vec<IpAddr> = Vec::with_capacity(MAX_ADDRESSES);
+	for address in judged {
+		if kept.contains(&address) {
+			continue;
+		}
+		if kept.len() == MAX_ADDRESSES {
+			continue;
+		}
+		kept.push(address);
+	}
+	Ok(kept)
+}
+
 /// The reason the proxy refuses an IPv4 address.
 fn refusal_v4(address: Ipv4Addr) -> Option<Refused> {
 	let octets = address.octets();
@@ -94,6 +145,10 @@ fn refusal_v6(address: Ipv6Addr) -> Option<Refused> {
 	if zero_head(&segments, 5) && segments[5] == 0xffff {
 		return refusal_v4(embedded_v4(&octets, 12));
 	}
+	// The IPv4-translated form, `::ffff:0:a.b.c.d`, is judged by the IPv4 address it carries.
+	if zero_head(&segments, 4) && segments[4] == 0xffff && segments[5] == 0 {
+		return refusal_v4(embedded_v4(&octets, 12));
+	}
 	if zero_head(&segments, 6) {
 		return Some(Refused::Reserved);
 	}
@@ -129,6 +184,25 @@ fn zero_head(segments: &[u16], count: usize) -> bool {
 	segments[..count].iter().all(|segment| *segment == 0)
 }
 
+/// An IPv6 address that carries an IPv4 address, as the IPv4 address it carries.
+fn unmap(address: IpAddr) -> IpAddr {
+	match address {
+		IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+			Some(v4) => IpAddr::V4(v4),
+			None => IpAddr::V6(v6),
+		},
+		IpAddr::V4(v4) => IpAddr::V4(v4),
+	}
+}
+
+/// True when a rule that marks its destination private lifts this reason.
+///
+/// Private means a private network and nothing wider: the machine itself, the link (where a
+/// cloud keeps its metadata address), the reserved and the translated ranges stay refused.
+fn lifted_for_private(reason: Refused) -> bool {
+	matches!(reason, Refused::Private | Refused::Shared)
+}
+
 /// The IPv4 address carried in four bytes of an IPv6 address.
 fn embedded_v4(octets: &[u8; 16], at: usize) -> Ipv4Addr {
 	Ipv4Addr::new(octets[at], octets[at + 1], octets[at + 2], octets[at + 3])
@@ -137,3 +211,7 @@ fn embedded_v4(octets: &[u8; 16], at: usize) -> Ipv4Addr {
 #[cfg(test)]
 #[path = "address_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "address_admit_tests.rs"]
+mod admit_tests;
