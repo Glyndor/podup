@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 #
-# .github/scripts/checks/signing-key-isolation.py on the real release.yml, one
-# change at a time. The three privileged jobs are pinned whole by hash, so every
+# .github/scripts/checks/signing-key-isolation.py on the real workflows, one
+# change at a time. The six privileged jobs are pinned whole by hash, so every
 # change to any field of them is refused, and the mutants below are generated
-# from the workflow itself (every value of every field of sign, attest and
-# release, every step removed, a field added) besides the named forms found in
-# review. What is outside those jobs passes, unless it takes the key or a token.
+# from the workflow itself (every value of every field of sign, sign-packages,
+# seal, attest, attest-signatures and release, every step removed, a field
+# added) besides the named forms found in review. What is outside those jobs
+# passes, unless it takes the key or a token. A job that calls a workflow of
+# the repository is pinned with the file it calls, so a change inside that
+# file is a change of the job.
 #
 # A fixed definition and a tripwire on it, not a proof about the release.
 #
@@ -15,7 +18,8 @@ set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 GATE="$HERE/.github/scripts/checks/signing-key-isolation.py"
-REAL="$HERE/.github/workflows/release.yml"
+WORKFLOWS="$HERE/.github/workflows"
+REAL="$WORKFLOWS/release.yml"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 pass=0
@@ -34,29 +38,43 @@ check() { # <description> <expected> <actual>
 	fi
 }
 
-# <python body> -> status of the gate over release.yml after `spec` was changed.
+# <file> <python body> -> status of the gate over the workflows after that file was changed.
+# The gate reads a directory, and a job that calls a workflow of the repository is
+# pinned with the file it calls, so the scratch copy is the whole folder of the
+# workflows and not release.yml alone. The body changes the parsed file, or leaves
+# `text` as the content of the file, or removes the file.
 run_gate() {
 	n=$((n + 1))
 	mkdir -p "$WORK/$n"
-	python3 - "$REAL" "$WORK/$n/release.yml" "$1" <<'PY'
-import sys, yaml
-spec = yaml.safe_load(open(sys.argv[1]))
+	cp -R "$WORKFLOWS/." "$WORK/$n/"
+	if ! python3 - "$WORK/$n/$1" "$2" <<'PY'
+import os, sys, yaml
+path, body = sys.argv[1], sys.argv[2]
+spec = yaml.safe_load(open(path))
 KEY = {"GLYNDOR_RELEASE_ED25519_KEY": "${{ secrets.GLYNDOR_RELEASE_ED25519_KEY }}"}
 def step(job, prefix):
     return next(s for s in spec["jobs"][job]["steps"] if s.get("name", "").startswith(prefix))
 def before(job, prefix, new):
     steps = spec["jobs"][job]["steps"]
     steps.insert(steps.index(step(job, prefix)), new)
-exec(sys.argv[3])
-open(sys.argv[2], "w").write(yaml.safe_dump(spec, sort_keys=False, width=1000))
+text = None
+exec(body)
+if os.path.exists(path):
+    open(path, "w").write(text if text is not None else yaml.safe_dump(spec, sort_keys=False, width=1000))
 PY
-	# A plant that could not be applied (a job or a step that is not there) is not a refusal.
-	if [ ! -f "$WORK/$n/release.yml" ]; then echo "the-plant-did-not-apply"; return; fi
+	then
+		# A plant that could not be applied (a job or a step that is not there) is not a refusal.
+		echo "the-plant-did-not-apply"
+		return
+	fi
 	python3 "$GATE" "$WORK/$n" >"$WORK/out" 2>&1
 	echo $?
 }
-refused() { check "$1" 1 "$(run_gate "$2")"; }
-accepted() { check "$1" 0 "$(run_gate "$2")"; }
+refused() { check "$1" 1 "$(run_gate release.yml "$2")"; }
+accepted() { check "$1" 0 "$(run_gate release.yml "$2")"; }
+# <file> <description> <body> -> the gate refuses it, or lets it pass.
+refused_in() { check "$2" 1 "$(run_gate "$1" "$3")"; }
+accepted_in() { check "$2" 0 "$(run_gate "$1" "$3")"; }
 gate_dir() { python3 "$GATE" "$1" >/dev/null 2>&1; echo $?; }
 
 check "the shipped workflows pass" 0 "$(gate_dir "$HERE/.github/workflows")"
@@ -97,12 +115,51 @@ refused "the right to write a release in the sealing job" "spec['jobs']['seal'][
 check "...which says the key and the right to write are never in one job" 1 "$(grep -c 'a permission to write' "$WORK/out")"
 refused "a job of any other name that seals" "spec['jobs']['seal2'] = $KEYJOB"
 refused "the publishing job without its hash held" "spec['jobs']['release']['timeout-minutes'] = 99"
-check "the failure says which job to review and how to regenerate" 1 "$(run_gate "step('sign', 'Sign binary')['name'] = 'x'" >/dev/null; grep -c 'job `sign` changed: review the whole diff.*--print-hashes' "$WORK/out")"
+check "the failure says which job to review and how to regenerate" 1 "$(run_gate release.yml "step('sign', 'Sign binary')['name'] = 'x'" >/dev/null; grep -c 'job `sign` changed: review the whole diff.*--print-hashes' "$WORK/out")"
 
-# --- every field of the three jobs, generated from the workflow ---------------------------
+# A job that calls a workflow of the repository is pinned with the file it calls: a change
+# inside that file is a change of the job, and a called workflow that is not there is a
+# change as well.
+refused_in reusable-release-attest-signatures.yml "a change inside the workflow a pinned job calls is a change of the job" \
+	"dl = next(s for s in spec['jobs']['attest-signatures']['steps'] if 'download-artifact' in s.get('uses', '')); dl['with']['pattern'] = '*'"
+check "...and says which job to review" 1 "$(grep -c 'job `attest-signatures` changed' "$WORK/out")"
+refused_in reusable-release-attest-signatures.yml "a pinned job whose called workflow is missing is reported" "os.remove(path)"
+check "...with the same message" 1 "$(grep -c 'job `attest-signatures` changed' "$WORK/out")"
+check "...and no traceback of its own" 0 "$(grep -c Traceback "$WORK/out")"
+accepted_in reusable-release-attest-signatures.yml "a comment in the called workflow does not move the hash" \
+	"text = open(path).read() + '# a comment\n'"
+
+# The called workflow is held whole with the job that calls it: its own permissions at the top
+# are part of the hash, a file that says nothing is a change of the job, and a file that is not
+# there stops the regeneration of the hashes.
+refused_in reusable-release-attest-signatures.yml "the called workflow may write at the top, in attest-signatures" \
+	"spec['permissions'] = {'contents': 'write'}"
+check "...and says which job to review" 1 "$(grep -c 'job `attest-signatures` changed' "$WORK/out")"
+
+empty="$(mktemp -d "$WORK/empty.XXXXXX")"
+cp -R "$WORKFLOWS/." "$empty/"
+: >"$empty/reusable-release-attest-signatures.yml"
+python3 "$GATE" "$empty" >"$WORK/out" 2>&1
+status=$?
+check "a called workflow truncated to nothing is a changed job" 1 "$([ "$status" -ne 0 ] && echo 1 || echo 0)"
+check "...and says which job to review" 1 "$(grep -c 'job `attest-signatures` changed' "$WORK/out")"
+check "...and names no other job" 0 "$(grep 'job `[^`]*` changed' "$WORK/out" | grep -cv 'job `attest-signatures` changed')"
+
+missing="$(mktemp -d "$WORK/missing.XXXXXX")"
+cp -R "$WORKFLOWS/." "$missing/"
+rm "$missing/reusable-release-attest-signatures.yml"
+python3 "$GATE" --print-hashes "$missing" >"$WORK/out" 2>"$WORK/err"
+status=$?
+check "--print-hashes says which called workflow is missing" 2 "$status"
+check "...and names it" 1 "$(grep -c 'reusable-release-attest-signatures.yml' "$WORK/err")"
+
+# --- every field of the six jobs, generated from the workflow ------------------------------------
+# The job that attests the signatures calls a workflow of the repository, and its steps are in
+# that file: the mutant of one of them is planted there, and the pin of the job moves with it.
 python3 - "$REAL" "$WORK" <<'PY'
-import copy, sys, yaml
+import copy, os, sys, yaml
 real = yaml.safe_load(open(sys.argv[1]))
+called = yaml.safe_load(open(os.path.join(os.path.dirname(sys.argv[1]), "reusable-release-attest-signatures.yml")))
 out = sys.argv[2]
 count = 0
 def leaves(node, path=()):
@@ -114,34 +171,39 @@ def leaves(node, path=()):
             yield from leaves(v, path + (i,))
     else:
         yield path, node
-def put(job, path, fn):
+def dump(spec, name):
+    yaml.safe_dump(spec, open(f"{out}/{name}", "w"), sort_keys=False, width=1000)
+def write(spec, called_spec):
+    """The mutant: release.yml, and the workflow the attesting job calls."""
     global count
+    count += 1
+    dump(spec, f"m{count}.yml")
+    dump(called_spec, f"c{count}.yml")
+def put(job, path, fn):
+    """One field of the job itself, which is in release.yml."""
     spec = copy.deepcopy(real)
     node = spec["jobs"][job]
     for p in path[:-1]:
         node = node[p]
     node[path[-1]] = fn(node[path[-1]])
-    count += 1
-    yaml.safe_dump(spec, open(f"{out}/m{count}.yml", "w"), sort_keys=False, width=1000)
-for job in ("sign", "sign-packages", "seal", "attest", "release"):
+    write(spec, called)
+for job, in_called in (("sign", False), ("sign-packages", False), ("seal", False), ("attest", False), ("attest-signatures", True), ("release", False)):
     for path, value in leaves(real["jobs"][job]):
         put(job, path, lambda v: (not v) if isinstance(v, bool) else v + 1 if isinstance(v, int) else str(v) + "x")
-    for i in range(len(real["jobs"][job]["steps"])):
-        spec = copy.deepcopy(real)
+    steps = (called if in_called else real)["jobs"][job]["steps"]
+    for i in range(len(steps)):
+        spec = copy.deepcopy(called if in_called else real)
         del spec["jobs"][job]["steps"][i]
-        count += 1
-        yaml.safe_dump(spec, open(f"{out}/m{count}.yml", "w"), sort_keys=False, width=1000)
+        write(copy.deepcopy(real) if in_called else spec, spec if in_called else called)
     for field, value in (("if", "false"), ("continue-on-error", True), ("environment", "x"), ("outputs", {"a": "b"})):
         spec = copy.deepcopy(real)
         spec["jobs"][job][field] = value
-        count += 1
-        yaml.safe_dump(spec, open(f"{out}/m{count}.yml", "w"), sort_keys=False, width=1000)
-    for s in range(len(real["jobs"][job]["steps"])):
+        write(spec, called)
+    for s in range(len(steps)):
         for field, value in (("if", "false"), ("continue-on-error", True), ("working-directory", "."), ("env", {"X": "1"})):
-            spec = copy.deepcopy(real)
+            spec = copy.deepcopy(called if in_called else real)
             spec["jobs"][job]["steps"][s][field] = value
-            count += 1
-            yaml.safe_dump(spec, open(f"{out}/m{count}.yml", "w"), sort_keys=False, width=1000)
+            write(copy.deepcopy(real) if in_called else spec, spec if in_called else called)
 print(count)
 PY
 survivors=0
@@ -150,23 +212,33 @@ for f in "$WORK"/m*.yml; do
 	total=$((total + 1))
 	d="$WORK/d$total"
 	mkdir -p "$d"
+	# The two files the gate reads for the six jobs: release.yml and the workflow the job that
+	# attests the signatures calls. The rest of the workflows hold no key and are not pinned,
+	# as the first check of this file says, so the gate says the same of every mutant.
+	cp "$WORKFLOWS/release.yml" "$WORKFLOWS/reusable-release-attest-signatures.yml" "$d"/
+	name="${f##*/}"
 	cp "$f" "$d/release.yml"
+	cp "$WORK/c${name#m}" "$d/reusable-release-attest-signatures.yml"
 	[ "$(gate_dir "$d")" = 1 ] || { survivors=$((survivors + 1)); echo "SURVIVED $f"; }
 done
-check "no generated change of the five jobs passes ($total of them)" 0 "$survivors"
+check "no generated change of the six jobs passes ($total of them)" 0 "$survivors"
 check "at least two hundred changes were generated" 1 "$([ "$total" -ge 200 ] && echo 1 || echo 0)"
 
 # --- the forms found in review ---------------------------------------------------------------
-for job_step in "sign:Sign binary" "sign-packages:Sign package" "attest:Check the artifacts" "seal:Generate checksums" "release:Create GitHub Release"; do
+for job_step in "sign:Sign binary" "sign-packages:Sign package" "attest:Check the artifacts" "attest-signatures:Gather the signatures" "seal:Generate checksums" "release:Create GitHub Release"; do
 	job="${job_step%%:*}"
 	step="${job_step#*:}"
-	refused "a build before the step, in $job" "before('$job', '$step', {'name': 'x', 'run': 'cargo build --release'})"
-	refused "a helper outside the release folder, in $job" "before('$job', '$step', {'name': 'x', 'run': 'bash .github/scripts/build-and-inspect.sh'})"
-	refused "a comment that ends in a backslash hiding a build, in $job" "before('$job', '$step', {'name': 'x', 'run': '# ignored \\\\\\\\\\ncargo build --release\\n'})"
-	refused "another checkout with other inputs, in $job" "before('$job', '$step', {'uses': 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'with': {'repository': 'other/repo', 'path': '.github'}})"
-	refused "if: false on a step, in $job" "step('$job', '$step')['if'] = 'false'"
-	refused "continue-on-error on a step, in $job" "step('$job', '$step')['continue-on-error'] = True"
-	refused "a variable the pinned line runs, in $job" "step('$job', '$step')['env'] = {'venv_py': '\${{ runner.temp }}/artifacts/x'}"
+	# The steps of the job that attests the signatures live in the workflow it calls, and a
+	# change in that file is a change of the job.
+	file="release.yml"
+	[ "$job" = "attest-signatures" ] && file="reusable-release-attest-signatures.yml"
+	refused_in "$file" "a build before the step, in $job" "before('$job', '$step', {'name': 'x', 'run': 'cargo build --release'})"
+	refused_in "$file" "a helper outside the release folder, in $job" "before('$job', '$step', {'name': 'x', 'run': 'bash .github/scripts/build-and-inspect.sh'})"
+	refused_in "$file" "a comment that ends in a backslash hiding a build, in $job" "before('$job', '$step', {'name': 'x', 'run': '# ignored \\\\\\\\\\ncargo build --release\n'})"
+	refused_in "$file" "another checkout with other inputs, in $job" "before('$job', '$step', {'uses': 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', 'with': {'repository': 'other/repo', 'path': '.github'}})"
+	refused_in "$file" "if: false on a step, in $job" "step('$job', '$step')['if'] = 'false'"
+	refused_in "$file" "continue-on-error on a step, in $job" "step('$job', '$step')['continue-on-error'] = True"
+	refused_in "$file" "a variable the pinned line runs, in $job" "step('$job', '$step')['env'] = {'venv_py': '\${{ runner.temp }}/artifacts/x'}"
 done
 refused "another download that escapes runner.temp through the matrix" "spec['jobs']['sign']['steps'].insert(1, {'uses': 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333', 'with': {'path': '\${{ matrix.dest }}'}})"
 refused "the artifact copied over the signer by a relative path" "before('sign', 'Sign binary', {'name': 'x', 'working-directory': '.github/scripts/release', 'run': 'cp \"\$RUNNER_TEMP/artifacts/\$ASSET\" sign.py'})"
@@ -206,7 +278,7 @@ check "a cloud deployment workflow with its own OIDC token is not the gate's bus
 printf 'jobs:\n  b:\n    runs-on: x\n    steps:\n      - run: |\n          # secrets.GLYNDOR_RELEASE_ED25519_KEY is used only by release.yml\n          echo ok\n' >"$WORK/other/other.yml"
 check "a comment in another workflow that names the key" 0 "$(gate_dir "$WORK/other")"
 
-# --- what is outside the five jobs stays accepted -------------------------------------------
+# --- what is outside the six jobs stays accepted -------------------------------------------
 accepted "a change in the call of the verification" "spec['jobs']['verify']['name'] = 'check'"
 accepted "a defaults block on a job that is not pinned" "spec['jobs']['builds']['defaults'] = {'run': {'shell': 'bash'}}"
 accepted "a change in the call of the builds" "spec['jobs']['builds']['name'] = 'compile'"

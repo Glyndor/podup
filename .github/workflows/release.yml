@@ -355,6 +355,28 @@ jobs:
             ${{ runner.temp }}/artifacts/podup-*.pkg.tar.zst
 
 
+  # The signatures are attested after the jobs that made them, by a workflow of its own
+  # (reusable-release-attest-signatures.yml). The job above cannot do it: it runs before the
+  # signers, because they sign only what is already attested. The steps live in that file to keep
+  # this one within the line limit. The two permissions that mint an attestation are granted
+  # here, to this job alone, and the called workflow holds no key and compiles nothing. A channel
+  # that asks for the provenance of every file it downloads finds one for a signature too. A
+  # rehearsal makes no attestation, for the reason given above.
+  attest-signatures:
+    name: Attest the signatures
+    needs: [verify, builds, attest, sign, sign-packages]
+    if: ${{ !inputs.dry_run }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable-release-attest-signatures.yml
+    with:
+      tag: ${{ needs.verify.outputs.tag }}
+      commit: ${{ needs.verify.outputs.commit }}
+      version: ${{ needs.verify.outputs.version }}
+
+
   # The set is sealed here: everything the release is made of is gathered, checked against the
   # exact list of names the verified version gives, its provenance checked, the checksums made, and
   # what is still unsigned (the checksums, the SBOMs, the notices and the installers) signed. This job
@@ -363,8 +385,8 @@ jobs:
   # checks again before anything leaves.
   seal:
     name: Seal the release set
-    needs: [verify, builds, sign, sign-packages, attest]
-    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.builds.result == 'success' && needs.sign.result == 'success' && needs['sign-packages'].result == 'success' && (needs.attest.result == 'success' || inputs.dry_run && needs.attest.result == 'skipped') }}
+    needs: [verify, builds, sign, sign-packages, attest, attest-signatures]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.builds.result == 'success' && needs.sign.result == 'success' && needs['sign-packages'].result == 'success' && (needs.attest.result == 'success' || inputs.dry_run && needs.attest.result == 'skipped') && (needs['attest-signatures'].result == 'success' || inputs.dry_run && needs['attest-signatures'].result == 'skipped') }}
     runs-on: ubuntu-latest
     # Bound: worst of the last three successful runs on 2026-09-02 was 33s. Ten times that, rounded up, never under ten
     # minutes; the six-hour default is what a hang would otherwise cost.
@@ -456,25 +478,7 @@ jobs:
         working-directory: ${{ runner.temp }}/artifacts
         env:
           VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          set -euo pipefail
-          # Static PIE, full RELRO, non-executable stack, stripped: measured by
-          # hand on 5.7.0 and documented in docs/threat-model.md, and until this
-          # step nothing in the release asked for them. They come from rustc's
-          # musl defaults and [profile.release], not from anything named here,
-          # so a toolchain bump or a stray RUSTFLAGS in a build step would drop
-          # one and the release would sign and publish it. Checked over the
-          # two raw binaries and the binary inside each .deb, before signing,
-          # so a failure burns nothing: the release is not immutable yet.
-          # The script's own tests build one control per property.
-          for arch in amd64 arm64; do
-            dpkg-deb -x "podup_${VERSION}_${arch}.deb" "$RUNNER_TEMP/deb-${arch}"
-          done
-          bash "$GITHUB_WORKSPACE/.github/scripts/hardening/check-hardening.sh" \
-            podup-linux-x86_64 \
-            podup-linux-arm64 \
-            "$RUNNER_TEMP/deb-amd64/usr/bin/podup" \
-            "$RUNNER_TEMP/deb-arm64/usr/bin/podup"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/release/seal-hardening.sh" "$VERSION"
 
       - name: Generate checksums
         working-directory: ${{ runner.temp }}/artifacts

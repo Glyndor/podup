@@ -19,10 +19,12 @@ import sys
 import yaml
 
 from rehearsal_job import OVERLAY, rehearsal_problems, uses
+from signature_attestation import REUSABLE, signature_attestation_problems
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "../../../../.."))
 ART = "${{ runner.temp }}/artifacts"
+SIGS = "${{ runner.temp }}/signatures"
 REL = "${{ runner.temp }}/release"
 COMMIT = "${{ needs.verify.outputs.commit }}"
 # What every checkout after `verify` names: the tag, never a revision that an input or an output carries
@@ -41,10 +43,13 @@ PERMISSIONS = {
     "sign": {"contents": "read", "attestations": "read"},
     "sign-packages": {"contents": "read", "attestations": "read"},
     "attest": {"contents": "read", "id-token": "write", "attestations": "write"},
+    "attest-signatures": {"contents": "read", "id-token": "write", "attestations": "write"},
     "seal": {"contents": "read", "attestations": "read"},
     "release": {"contents": "write", "attestations": "read"},
     "rehearsal": {"contents": "read"},
 }
+# The two jobs that mint a token: one before the signers and one after them.
+MINTERS = ("attest", "attest-signatures")
 NOT_DRY = "${{ !inputs.dry_run }}"
 TAG_CHECK = "refs/tags/${TAG}^{commit}"
 # The jobs that hold the key, which have a `release` environment and never the right to write.
@@ -78,10 +83,16 @@ def closure(jobs, name):
 
 
 def attest_condition(job):
-    """The `if` of a job that waits for `attest`: a skipped attestation is accepted in a rehearsal and only there."""
-    others = [n for n in needs_of(job) if n != "attest"]
-    ok = " && ".join(f"needs.{n}.result == 'success'" if n.isidentifier() else f"needs['{n}'].result == 'success'" for n in others)
-    return "${{ !cancelled() && " + ok + " && (needs.attest.result == 'success' || inputs.dry_run && needs.attest.result == 'skipped') }}"
+    """The `if` of a job that waits for an attestation: a skipped attestation is accepted in a rehearsal and
+    only there, and every other job it waits for has to have succeeded."""
+    successes, skippables = [], []
+    for n in needs_of(job):
+        ref = f"needs.{n}.result" if n.isidentifier() else f"needs['{n}'].result"
+        if n in MINTERS:
+            skippables.append(f"({ref} == 'success' || inputs.dry_run && {ref} == 'skipped')")
+        else:
+            successes.append(f"{ref} == 'success'")
+    return "${{ !cancelled() && " + " && ".join(successes + skippables) + " }}"
 
 
 def first_script(steps, skip=None):
@@ -160,17 +171,20 @@ def problems(path):
     vjobs = verify_spec["jobs"]
     rehearsal_spec = yaml.safe_load(open(os.path.join(os.path.dirname(path), "reusable-release-rehearsal.yml")))
     hjobs = rehearsal_spec["jobs"]
+    attest_spec = yaml.safe_load(open(os.path.join(os.path.dirname(path), REUSABLE)))
+    ajobs = attest_spec["jobs"]
     out = []
 
     def bad(message):
         out.append(message)
 
-    # 1. Permissions, exactly, and the two that mint tokens only on `attest`; the reusable reads only.
+    # 1. Permissions, exactly, and the two that mint tokens only on `attest` and `attest-signatures`;
+    # the reusable reads only.
     for name, job in jobs.items():
         granted = job.get("permissions")
         if granted != PERMISSIONS.get(name):
             bad(f"`{name}` has permissions {granted}, expected {PERMISSIONS.get(name)}")
-        if name != "attest" and any((granted or {}).get(k) == "write" for k in ("id-token", "attestations")):
+        if name not in MINTERS and any((granted or {}).get(k) == "write" for k in ("id-token", "attestations")):
             bad(f"`{name}` can mint a token")
     for name in PERMISSIONS:
         if name not in jobs:
@@ -215,7 +229,7 @@ def problems(path):
     # 3. The commit: every checkout after `verify` is the tag of the run, never a bare revision, and every job
     # asserts right after that what it checked out is the commit `verify` named.
     for label, group, want in (("release.yml", jobs, TAG_REF), ("the builds", rjobs, TAG_REF_INPUT), ("the verification", {"audit": vjobs["audit"]}, TAG_REF_INPUT),
-                               ("the rehearsal", hjobs, TAG_REF_INPUT)):
+                               ("the rehearsal", hjobs, TAG_REF_INPUT), ("the signature attestation", ajobs, TAG_REF_INPUT)):
         for name, job in group.items():
             steps = job.get("steps") or []
             for i, s in enumerate(steps):
@@ -293,9 +307,11 @@ def problems(path):
             bad("the check that a real release runs from its tag does not compare the ref with refs/tags/<tag>, or runs a file")
 
     # 3b. Every job that holds the key, mints a token or writes the release looks the tag up again before it
-    # runs a script of the checkout, and compares what it finds with the commit that was verified.
-    for name in KEY_JOBS + ("attest", "release"):
-        st = jobs[name]["steps"]
+    # runs a script of the checkout, and compares what it finds with the commit that was verified. The
+    # attestation of the signatures is a job of the reusable, and reads the commit the caller hands it.
+    for name in KEY_JOBS + MINTERS + ("release",):
+        called = name == "attest-signatures"
+        st = (ajobs if called else jobs)[name]["steps"]
         check = next((i for i, x in enumerate(st) if TAG_CHECK in str(x.get("run", "")) and "git fetch" in str(x.get("run", ""))), None)
         if check is None:
             bad(f"`{name}` does not look the tag up again before it uses the checkout")
@@ -303,12 +319,21 @@ def problems(path):
         script = first_script(st, skip=check)
         if script is not None and script < check:
             bad(f"`{name}` runs a script of the checkout before it looks the tag up again")
-        if (st[check].get("env") or {}).get("COMMIT") != COMMIT or (st[check].get("env") or {}).get("TAG") != "${{ needs.verify.outputs.tag }}":
+        commit_want = "${{ inputs.commit }}" if called else COMMIT
+        tag_want = "${{ inputs.tag }}" if called else "${{ needs.verify.outputs.tag }}"
+        if (st[check].get("env") or {}).get("COMMIT") != commit_want or (st[check].get("env") or {}).get("TAG") != tag_want:
             bad(f"`{name}` compares the tag with something other than the commit `verify` named")
     # 3c. The jobs that sign wait for the attestation and verify, before they sign, what they downloaded;
     # the attestation and what depends on it are skipped in a rehearsal and in no other run.
     if jobs["attest"].get("if") != NOT_DRY:
         bad("`attest` is not skipped in a rehearsal and only there")
+    if jobs["attest-signatures"].get("if") != NOT_DRY:
+        bad("`attest-signatures` is not skipped in a rehearsal and only there")
+    for name in ("attest", "sign", "sign-packages"):
+        if name not in needs_of(jobs["attest-signatures"]):
+            bad(f"`attest-signatures` does not wait for `{name}`")
+    if "attest-signatures" not in needs_of(jobs["seal"]):
+        bad("`seal` does not wait for `attest-signatures`")
     for name in ("sign", "sign-packages", "seal"):
         job = jobs[name]
         if "attest" not in needs_of(job):
@@ -413,10 +438,13 @@ def problems(path):
     pattern = download["with"].get("pattern", "")
     if download["with"].get("path") != ART:
         bad("`attest` does not download into the artifact directory below runner.temp")
-    check = next((i for i, s in enumerate(attest) if "check-artifact-dir.sh" in str(s.get("run", "")) and " attest" in s["run"]), None)
+    check = next((i for i, s in enumerate(attest) if "check-artifact-dir.sh" in str(s.get("run", "")) and re.search(r"check-artifact-dir\.sh .* attest\s*$", str(s["run"]).strip())), None)
     attesting = next(i for i, s in enumerate(attest) if uses(s, "attest-build-provenance"))
     if check is None or check > attesting:
         bad("`attest` does not check the artifact names before it attests")
+
+    # 6b. The job of release.yml is a caller: the attestation of the signatures is in the reusable it calls.
+    out += signature_attestation_problems(jobs, attest_spec, SIGS)
 
     # 7. The artifacts the builds upload, and the names the signers and the sealer read them under.
     uploads = {}
@@ -493,7 +521,7 @@ def problems(path):
     out += deb_sbom_problems("\n".join(str(s.get("run", "")) for s in sbom["steps"]), open(DEBIAN_RULES).read())
 
     # 9. Python is started with -I wherever the tag's own scripts run, and nothing is piped into a shell.
-    for label, group in (("release.yml", jobs), ("the reusable", rjobs), ("the rehearsal", hjobs)):
+    for label, group in (("release.yml", jobs), ("the reusable", rjobs), ("the rehearsal", hjobs), ("the signature attestation", ajobs)):
         for name, job in group.items():
             out += python_without_isolation(runs(job), f"{label} `{name}`")
             for s in runs(job):
@@ -508,7 +536,7 @@ def problems(path):
                 bad(f"`{name}`: the key of `{s.get('name')}` is not the secret in a real run and the throwaway key in a rehearsal")
     # 10b. A job that runs in a container is root in a workspace the runner's user owns: it trusts the workspace
     # before the first git command, or git stops on "dubious ownership", the check of the checkout included.
-    for label, group in (("the builds", rjobs), ("release.yml", jobs), ("the verification", vjobs), ("the rehearsal", hjobs)):
+    for label, group in (("the builds", rjobs), ("release.yml", jobs), ("the verification", vjobs), ("the rehearsal", hjobs), ("the signature attestation", ajobs)):
         for name, job in group.items():
             if "container" not in job:
                 continue
@@ -520,7 +548,7 @@ def problems(path):
 
     # 11. Nothing a release builds from or into is a cache shared with other runs: no cache action, no
     # setup action asked to cache, no restore keys, in any job of the release or of its reusables.
-    for label, group in (("release.yml", jobs), ("the builds", rjobs), ("the verification", vjobs), ("the rehearsal", hjobs)):
+    for label, group in (("release.yml", jobs), ("the builds", rjobs), ("the verification", vjobs), ("the rehearsal", hjobs), ("the signature attestation", ajobs)):
         for name, job in group.items():
             for s in job.get("steps") or []:
                 with_keys = {str(k) for k in (s.get("with") or {})}
