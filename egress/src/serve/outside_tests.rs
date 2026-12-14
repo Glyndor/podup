@@ -366,3 +366,25 @@ async fn a_lookup_that_panics_gives_an_error_and_its_slot_back() {
 		.expect("no timeout");
 	assert_eq!(again.expect("lookup"), 3);
 }
+
+#[tokio::test]
+async fn a_real_lookup_waits_for_a_slot() {
+	let held = tokio::time::timeout(
+		Duration::from_secs(5),
+		SLOTS.acquire_many(u32::try_from(LOOKUPS).expect("fits")),
+	)
+	.await
+	.expect("no timeout")
+	.expect("open");
+	let blocked =
+		tokio::time::timeout(Duration::from_millis(300), Network.resolve("localhost")).await;
+	assert!(blocked.is_err());
+	drop(held);
+	let finished = tokio::time::timeout(TEN_SECONDS, Network.resolve("localhost")).await;
+	assert!(finished.is_ok());
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+	while SLOTS.available_permits() != LOOKUPS && tokio::time::Instant::now() < deadline {
+		tokio::time::sleep(Duration::from_millis(10)).await;
+	}
+	assert_eq!(SLOTS.available_permits(), LOOKUPS);
+}
