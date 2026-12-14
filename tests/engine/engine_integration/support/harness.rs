@@ -18,14 +18,19 @@ use super::*;
 fn enable_tracing() {
 	static ONCE: std::sync::Once = std::sync::Once::new();
 	ONCE.call_once(|| {
-		use tracing_subscriber::{fmt, EnvFilter};
+		use podup::ui::log::{plain_line, LineSubscriber, LogFilter, Sink};
 		// `warn` covers the diagnostics without the per-request noise of `debug`.
 		// RUST_LOG still wins when someone wants more.
-		let filter =
-			EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("podup=warn"));
-		// `with_test_writer` routes through libtest's capture; a plain writer
-		// would bypass it and interleave across parallel tests.
-		let _ = fmt().with_env_filter(filter).with_test_writer().try_init();
+		let value = std::env::var("RUST_LOG").ok();
+		let filter = LogFilter::from_env_value(value.as_deref(), "podup=warn");
+		// The print macro goes through libtest's capture; a plain writer would
+		// bypass it and interleave across parallel tests. A second subscriber
+		// in the same process is not a failure.
+		let _ = tracing::subscriber::set_global_default(LineSubscriber::new(
+			filter,
+			plain_line,
+			Sink::Handler(|line| eprint!("{line}")),
+		));
 	});
 }
 

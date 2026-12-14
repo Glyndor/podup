@@ -15,6 +15,10 @@ pub use anstyle::{AnsiColor, Style};
 
 pub use anstream::ColorChoice;
 
+/// The log filter behind the command's diagnostics. Shared with the binary;
+/// not a supported library interface.
+#[doc(hidden)]
+pub mod log;
 pub mod print;
 pub mod progress;
 mod render;

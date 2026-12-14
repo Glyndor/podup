@@ -5,18 +5,6 @@ use std::sync::{Arc, Mutex};
 
 use crate::engine::Engine;
 
-struct Sink(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Sink {
-	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-		self.0.lock().unwrap().extend_from_slice(bytes);
-		Ok(bytes.len())
-	}
-	fn flush(&mut self) -> std::io::Result<()> {
-		Ok(())
-	}
-}
-
 /// Run `up` for a privileged service and return the log it wrote.
 async fn log_of_up(no_warn: bool) -> String {
 	let fake = crate::engine::fake_podman::start(|method, target| {
@@ -38,12 +26,7 @@ async fn log_of_up(no_warn: bool) -> String {
 		crate::parse_str("services:\n  web:\n    image: img\n    privileged: true\n").unwrap();
 
 	let bytes = Arc::new(Mutex::new(Vec::new()));
-	let writer = bytes.clone();
-	let subscriber = tracing_subscriber::fmt()
-		.without_time()
-		.with_ansi(false)
-		.with_writer(move || Sink(writer.clone()))
-		.finish();
+	let subscriber = crate::ui::log::capture(bytes.clone());
 	let _guard = tracing::subscriber::set_default(subscriber);
 	engine
 		.up_with_options(&file, false, &[], &[], false, false, false, false)

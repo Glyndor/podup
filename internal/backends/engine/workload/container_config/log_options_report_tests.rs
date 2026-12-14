@@ -5,19 +5,6 @@
 use super::*;
 use crate::compose::types::LoggingConfig;
 
-#[derive(Clone, Default)]
-struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Capture {
-	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-		self.0.lock().unwrap().extend_from_slice(bytes);
-		Ok(bytes.len())
-	}
-	fn flush(&mut self) -> std::io::Result<()> {
-		Ok(())
-	}
-}
-
 /// The warnings `build_log_config` gives for a `logging:` block.
 fn warnings(driver: Option<&str>, options: &[(&str, &str)]) -> String {
 	let logging = LoggingConfig {
@@ -27,18 +14,13 @@ fn warnings(driver: Option<&str>, options: &[(&str, &str)]) -> String {
 			.map(|(k, v)| ((*k).to_string(), (*v).to_string()))
 			.collect(),
 	};
-	let capture = Capture::default();
-	let writer = capture.clone();
-	let subscriber = tracing_subscriber::fmt()
-		.without_time()
-		.with_ansi(false)
-		.with_writer(move || writer.clone())
-		.finish();
+	let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let subscriber = crate::ui::log::capture(bytes.clone());
 	tracing::subscriber::with_default(subscriber, || {
 		build_log_config("web", Some(&logging)).unwrap();
 	});
-	let bytes = capture.0.lock().unwrap().clone();
-	String::from_utf8(bytes).unwrap()
+	let text = bytes.lock().unwrap().clone();
+	String::from_utf8(text).unwrap()
 }
 
 #[test]
