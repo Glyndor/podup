@@ -151,7 +151,7 @@ fn ipv6_teredo_is_reserved() {
 #[test]
 fn ipv6_private_is_refused() {
 	assert_eq!(why("fc00::1"), Some(Refused::Private));
-	assert_eq!(why("fd00:ec2::254"), Some(Refused::Private));
+	assert_eq!(why("fd00:ec2::1"), Some(Refused::Private));
 	assert_eq!(why("fdff:ffff::1"), Some(Refused::Private));
 	assert_eq!(why("fec0::1"), Some(Refused::Private));
 	assert_eq!(why("feff::1"), Some(Refused::Private));
@@ -191,6 +191,7 @@ fn every_reason_has_its_word() {
 	assert_eq!(Refused::Multicast.as_str(), "multicast");
 	assert_eq!(Refused::Reserved.as_str(), "reserved");
 	assert_eq!(Refused::Translated.as_str(), "translated");
+	assert_eq!(Refused::Metadata.as_str(), "metadata");
 }
 
 /// An IPv4-mapped address is judged by the IPv4 address it carries, whatever the reason.

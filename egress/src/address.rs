@@ -21,6 +21,8 @@ pub enum Refused {
 	Reserved,
 	/// The address carries another address inside it, which the network translates.
 	Translated,
+	/// The address is where a cloud serves the credentials and settings of the machine.
+	Metadata,
 }
 
 impl Refused {
@@ -35,6 +37,7 @@ impl Refused {
 			Refused::Multicast => "multicast",
 			Refused::Reserved => "reserved",
 			Refused::Translated => "translated",
+			Refused::Metadata => "metadata",
 		}
 	}
 }
@@ -46,6 +49,21 @@ pub fn refusal(address: IpAddr) -> Option<Refused> {
 		IpAddr::V6(v6) => refusal_v6(v6),
 	}
 }
+
+/// The cloud metadata addresses that sit in a private, shared or public range, where the range
+/// alone would let a private destination reach them or would not refuse them at all. The ones on
+/// the link are refused with it.
+const METADATA_V4: [Ipv4Addr; 2] = [
+	Ipv4Addr::new(100, 100, 100, 200),
+	Ipv4Addr::new(168, 63, 129, 16),
+];
+
+/// The cloud metadata addresses of their own in IPv6, which sit in the unique local range.
+const METADATA_V6: [Ipv6Addr; 3] = [
+	Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254),
+	Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023),
+	Ipv6Addr::new(0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254),
+];
 
 /// The most addresses kept for one destination.
 pub const MAX_ADDRESSES: usize = 16;
@@ -100,6 +118,9 @@ pub fn admit(resolved: &[IpAddr], private: bool) -> Result<Vec<IpAddr>, Denied> 
 
 /// The reason the proxy refuses an IPv4 address.
 fn refusal_v4(address: Ipv4Addr) -> Option<Refused> {
+	if METADATA_V4.contains(&address) {
+		return Some(Refused::Metadata);
+	}
 	let octets = address.octets();
 	match octets[0] {
 		0 => Some(Refused::Unspecified),
@@ -141,6 +162,9 @@ fn refusal_v6(address: Ipv6Addr) -> Option<Refused> {
 	}
 	if address.is_loopback() {
 		return Some(Refused::Loopback);
+	}
+	if METADATA_V6.contains(&address) {
+		return Some(Refused::Metadata);
 	}
 	if zero_head(&segments, 5) && segments[5] == 0xffff {
 		return refusal_v4(embedded_v4(&octets, 12));
@@ -198,7 +222,8 @@ fn unmap(address: IpAddr) -> IpAddr {
 /// True when a rule that marks its destination private lifts this reason.
 ///
 /// Private means a private network and nothing wider: the machine itself, the link (where a
-/// cloud keeps its metadata address), the reserved and the translated ranges stay refused.
+/// cloud keeps its metadata address), the other metadata addresses, the reserved and the translated
+/// ranges stay refused.
 fn lifted_for_private(reason: Refused) -> bool {
 	matches!(reason, Refused::Private | Refused::Shared)
 }
