@@ -608,6 +608,11 @@ jobs:
           gen_sbom "podup_${VERSION}_amd64.deb" x86_64-unknown-linux-musl  --no-default-features --features watch,completions
           gen_sbom "podup_${VERSION}_arm64.deb" aarch64-unknown-linux-musl --no-default-features --features watch,completions
 
+          # cargo-cyclonedx writes one file per workspace member, and `egress` ships
+          # in no artifact of this release. Only its SBOMs go: the next step still
+          # refuses any other file.
+          rm -f egress/*.cdx.json
+
           cargo about generate about.hbs > NOTICES.html
 
       - name: Nothing of the source changed and only the SBOMs were written
