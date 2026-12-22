@@ -70,6 +70,7 @@
 .github/workflows/dco.yml	lint-shell
 .github/workflows/debian-build.yml	debian-build
 .github/workflows/dependabot-security-watch.yml	dependabot-security-watch,lint-shell
+.github/workflows/egress-image.yml	egress-image
 .github/workflows/fuzz.yml	fuzz
 .github/workflows/line-limit.yml	lint-shell
 .github/workflows/lint-powershell.yml	lint-powershell
@@ -109,8 +110,8 @@
 .github/workflows/windows-arm64.yml	windows-arm64
 .github/workflows/workflow-lint.yml	lint-shell
 .gitignore	-
-Cargo.lock	binary-budget,debian-build,fuzz,linux-hardening,supply-chain,windows-arm64
-Cargo.toml	binary-budget,debian-build,fuzz,lint-powershell,lint-shell,linux-hardening,supply-chain,windows-arm64
+Cargo.lock	binary-budget,debian-build,egress-image,fuzz,linux-hardening,supply-chain,windows-arm64
+Cargo.toml	binary-budget,debian-build,egress-image,fuzz,lint-powershell,lint-shell,linux-hardening,supply-chain,windows-arm64
 LICENSE	-
 about.hbs	supply-chain
 about.toml	supply-chain
@@ -129,7 +130,7 @@ deny.toml	-
 docs/assets/bench.svg	-
 docs/assets/demo.sh	lint-shell
 docs/assets/podup-demo.gif	-
-egress/*	fuzz
+egress/*	egress-image,fuzz
 fuzz/*	fuzz
 install.ps1	asset-contract,debian-build,lint-powershell
 install.sh	asset-contract,debian-build,lint-shell

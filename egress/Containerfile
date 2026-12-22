@@ -1,0 +1,6 @@
+# The egress proxy: the static binary and nothing else. The build context holds
+# that binary alone, so no file of the source tree can reach the image.
+FROM scratch
+COPY podup-egress /podup-egress
+USER 65534:65534
+ENTRYPOINT ["/podup-egress"]
