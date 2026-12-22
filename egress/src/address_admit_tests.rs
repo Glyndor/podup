@@ -360,3 +360,57 @@ fn translated_and_mapped_forms_of_one_address_are_two_addresses() {
 		Ok(ips(&["::ffff:0:cb00:7107", "203.0.113.7"]))
 	);
 }
+
+/// A private destination does not reach a cloud metadata address, in any form that carries it.
+#[test]
+fn private_does_not_reach_a_metadata_address() {
+	for text in [
+		"fd00:ec2::254",
+		"fd00:ec2::23",
+		"fd20:ce::254",
+		"100.100.100.200",
+		"::ffff:100.100.100.200",
+		"::ffff:0:6464:64c8",
+		"64:ff9b::6464:64c8",
+		"2002:6464:64c8::1",
+		"168.63.129.16",
+		"::ffff:168.63.129.16",
+		"::ffff:0:a83f:8110",
+		"64:ff9b::a83f:8110",
+		"2002:a83f:8110::1",
+	] {
+		assert_eq!(why(text), Some(Refused::Metadata), "{text}");
+		for private in [true, false] {
+			assert_eq!(
+				admit(&ips(&["10.0.0.5", text]), private),
+				Err(Denied::Address(if private {
+					Refused::Metadata
+				} else {
+					Refused::Private
+				})),
+				"{text}"
+			);
+			assert_eq!(
+				admit(&ips(&[text]), private),
+				Err(Denied::Address(Refused::Metadata)),
+				"{text}"
+			);
+		}
+	}
+}
+
+/// The addresses next to the metadata ones are still lifted for a private destination.
+#[test]
+fn private_still_reaches_the_neighbours_of_a_metadata_address() {
+	let neighbours = [
+		"10.0.0.5",
+		"100.100.100.199",
+		"100.100.100.201",
+		"fd00:ec2::24",
+		"fd00:ec2::253",
+		"fd20:ce::255",
+	];
+	assert_eq!(admit(&ips(&neighbours), true), Ok(ips(&neighbours)));
+	assert_eq!(why("168.63.129.15"), None);
+	assert_eq!(why("168.63.129.17"), None);
+}
