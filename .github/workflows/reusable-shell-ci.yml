@@ -171,9 +171,9 @@ jobs:
     name: test
     if: inputs.test-command != ''
     runs-on: ubuntu-latest
-    # Bound: worst of the last three successful runs on 2026-09-02 was 7s. Ten times that, rounded up, never under ten
-    # minutes; the six-hour default is what a hang would otherwise cost.
-    timeout-minutes: 10
+    # Bound: the 13 successful runs up to 2026-12-22 took between 7.0 and 9.8 minutes, and one was cancelled at the
+    # former limit of ten. About three times the worst; the six-hour default is what a hang would otherwise cost.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
