@@ -52,6 +52,40 @@ check "the features changed in the rules are reported, for both" 2 "$(rules_say 
 check "an architecture added to the rules without an SBOM is reported" 1 "$(rules_say 's/^RUST_TARGET_arm64 = .*/&\nRUST_TARGET_riscv64 = riscv64gc-unknown-linux-musl/' | grep -c 'SBOM of the riscv64 .deb is not made')"
 check "a rules file the check cannot read is reported and not passed" 1 "$(rules_say 's/RUST_TARGET_/XX_/' | grep -c 'no RUST_TARGET_<arch>')"
 
+# The two steps of the sbom job, as they ship, run on an empty repository with a stand-in cargo that does what
+# cargo-cyclonedx does in a workspace: one SBOM in the root and one in the folder of each member.
+sbom_job() { # <directory> [extra file the stand-in writes] -> exit status of the two steps
+	local repo="$1/repo" tools="$1/runner/tools"
+	mkdir -p "$repo/.github/scripts/release" "$repo/egress" "$tools"
+	cp "$HERE/.github/scripts/release/expected-assets.py" "$repo/.github/scripts/release/"
+	git -C "$repo" init -q
+	git -C "$repo" add .github
+	git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm scripts
+	cat >"$tools/cargo" <<'SH'
+#!/usr/bin/env bash
+[ "$1" = cyclonedx ] || { echo '<html></html>'; exit 0; }
+while [ "$1" != --override-filename ]; do shift; done
+: >"$2.json"
+: >"egress/$2.json"
+[ -z "${STRAY:-}" ] || : >"$STRAY"
+SH
+	: >"$tools/cargo-cyclonedx"
+	: >"$tools/cargo-about"
+	chmod +x "$tools/cargo"
+	python3 - "$HERE/.github/workflows/reusable-release-build.yml" >"$1/steps.sh" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["sbom"]["steps"]
+names = ("Generate per-target SBOMs and license attribution", "Nothing of the source changed and only the SBOMs were written")
+for name in names:
+    print("(\n" + next(s["run"] for s in steps if s.get("name") == name) + ")")
+PY
+	(cd "$repo" && STRAY="${2:-}" VERSION=6.0.0 RUNNER_TEMP="$1/runner" bash -eo pipefail "$1/steps.sh" >/dev/null 2>&1)
+	echo "$?"
+}
+check "the SBOMs cargo-cyclonedx writes for egress do not fail the sbom job" 0 "$(sbom_job "$WORK/sbom")"
+check "another file in egress still fails it" 1 "$(sbom_job "$WORK/sbom-egress" egress/stray.txt)"
+check "another SBOM outside egress still fails it" 1 "$(sbom_job "$WORK/sbom-root" stray.cdx.json)"
+
 # The harness itself: a wiring problem that is really there must make this
 # script exit non-zero, not only print FAIL. A copy of the assertions with one
 # problem planted is run in a child that must not do the same again.
