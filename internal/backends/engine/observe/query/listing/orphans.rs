@@ -1,5 +1,5 @@
 //! The orphan-container surface: `Engine::remove_orphans`,
-//! `Engine::warn_orphans` and the predicate the membership filter reduces to.
+//! `Engine::warn_orphans` and the name filter for unlabelled containers.
 //! `Engine::orphan_container_names` reads the project's labelled containers the
 //! compose file no longer defines; both entry points share it.
 
@@ -68,9 +68,18 @@ impl Engine {
 			.await
 			.map_err(ComposeError::Podman)?;
 
-		// A job's container is the project's too: a job that depends on another
-		// job starts it as a container named for it, and `--remove-orphans`
-		// must not reap that as a service the file no longer defines.
+		// A container that says which service it belongs to is an orphan only
+		// when the file declares neither a service nor a job of that name. Its
+		// own name does not decide it: `--scale` and `scale` create replicas
+		// beyond the count in the file, and `run` names one-off containers.
+		let declared: std::collections::HashSet<&str> = file
+			.services
+			.keys()
+			.chain(file.jobs.keys())
+			.map(String::as_str)
+			.collect();
+
+		// Containers without that label can only be told apart by name.
 		let jobs = file.jobs.iter().map(|(n, job)| (n, &job.service));
 		let known: std::collections::HashSet<String> = file
 			.services
@@ -81,58 +90,28 @@ impl Engine {
 
 		// A pod's infra container carries the project label and belongs to no
 		// service; it lives and dies with the pod, never as an orphan.
-		// A one-off `run` of a declared service or job is the declared thing's
-		// own container, not one the file forgot: it is told apart by the
-		// project's identity labels, not by guessing its name.
-		let declared: std::collections::HashSet<&str> = file
-			.services
-			.keys()
-			.chain(file.jobs.keys())
-			.map(String::as_str)
-			.collect();
-		let names: Vec<String> = running
+		let (labelled, unlabelled): (Vec<_>, Vec<_>) = running
 			.iter()
 			.filter(|c| !c.is_infra)
-			.filter(|c| !self.is_one_off_of(c, &declared))
-			.flat_map(|c| c.names.iter())
-			.map(|raw| raw.trim_start_matches('/').to_string())
+			.partition(|c| c.labels.contains_key("podup.service"));
+		let trimmed = |raw: &String| raw.trim_start_matches('/').to_string();
+		let mut orphans: Vec<String> = labelled
+			.iter()
+			.filter(|c| !declared.contains(c.labels["podup.service"].as_str()))
+			.flat_map(|c| c.names.iter().map(trimmed))
 			.collect();
-		Ok(filter_orphans(names, &known))
+		let by_name = unlabelled
+			.iter()
+			.flat_map(|c| c.names.iter().map(trimmed))
+			.collect();
+		orphans.extend(filter_orphans(by_name, &known));
+		Ok(orphans)
 	}
 }
 
-impl Engine {
-	/// Whether `container` is a one-off `run` of a service or job in `declared`.
-	///
-	/// A `run` container carries `podup.service` (whose it is) and
-	/// `podup.oneoff=true`. Ones created before that label existed are named
-	/// `<project>-<service>-run-<number>`, which is also accepted, but only
-	/// together with a `podup.service` that is declared.
-	fn is_one_off_of(
-		&self,
-		container: &crate::libpod::types::container::ContainerListEntry,
-		declared: &std::collections::HashSet<&str>,
-	) -> bool {
-		let Some(service) = container.labels.get("podup.service") else {
-			return false;
-		};
-		if !declared.contains(service.as_str()) {
-			return false;
-		}
-		if container.labels.get("podup.oneoff").map(String::as_str) == Some("true") {
-			return true;
-		}
-		let prefix = format!("{}-{service}-run-", self.project);
-		container.names.iter().any(|name| {
-			name.trim_start_matches('/')
-				.strip_prefix(&prefix)
-				.is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
-		})
-	}
-}
-
-/// The subset of `names` not present in `known` (the orphan containers). Pure so
-/// the membership logic is unit-tested without a live Podman socket.
+/// The subset of `names` not present in `known`: the orphans among containers
+/// without a `podup.service` label. Pure so the membership logic is unit-tested
+/// without a live Podman socket.
 fn filter_orphans(names: Vec<String>, known: &std::collections::HashSet<String>) -> Vec<String> {
 	names.into_iter().filter(|n| !known.contains(n)).collect()
 }
