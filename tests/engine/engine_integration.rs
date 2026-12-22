@@ -259,6 +259,8 @@ mod cli_restart_stop_kill;
 mod cli_rm_live_containers;
 #[path = "engine_integration/cli/lifecycle/cli_run.rs"]
 mod cli_run;
+#[path = "engine_integration/cli/lifecycle/cli_run_rm.rs"]
+mod cli_run_rm;
 #[path = "engine_integration/cli/lifecycle/cli_service_ops.rs"]
 mod cli_service_ops;
 #[path = "engine_integration/cli/inspect/cli_stats.rs"]
