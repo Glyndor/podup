@@ -246,6 +246,16 @@ given bad a.yml.schedule
 go bad a.yml:again
 check "an unknown mode is an error" "1" "$(cat "$WORK/bad/rc")"
 
+# A history long enough that `cut` is still writing when `grep` has matched the first line. A
+# pipeline into `grep -q` under pipefail then fails with SIGPIPE and the run is written again.
+second bigcomments
+issue bigcomments open "$BOT" $OLD 1
+jq -n --arg a "$BOT" --arg c "$OLD" --arg m "$MARK" \
+	'[range(0; 20000) | {user: {login: $a}, created_at: $c, updated_at: $c, body: (if . == 0 then $m + "5 -->" else $m + "r\(.) -->" end)}]' \
+	>"$WORK/bigcomments/comments.7.json"
+go bigcomments a.yml:rerun
+check "a long history whose first line matches is still already reported" "0" "$(did bigcomments)"
+
 # The job's `if:` is read from the real workflow file and pinned: the whole expression, and each
 # condition on its own, so that a change to one of them names the condition it moved.
 WF="$HERE/.github/workflows/scheduled-retry.yml"

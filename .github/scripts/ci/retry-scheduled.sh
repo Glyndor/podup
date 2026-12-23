@@ -83,7 +83,7 @@ report() { # <workflow> <run url> <what happened>
 	# An edited comment is no longer only the bot's text.
 	history="$(gh api --paginate "repos/${REPO}/issues/$number/comments?per_page=100" \
 		--jq ".[] | select(.user.login == \"$BOT\" and .updated_at == .created_at) | .created_at as \$c | $marked | \"\(\$c) \(.)\"")"
-	if cut -d' ' -f2- <<<"$history" | grep -qxF -- "$line"; then
+	if grep -qxF -- "$line" < <(cut -d' ' -f2- <<<"$history"); then
 		say "$1: $2 is already reported"
 		return 0
 	fi
