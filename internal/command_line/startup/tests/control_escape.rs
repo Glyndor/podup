@@ -91,3 +91,39 @@ fn yaml_bidi_and_zero_width_are_written_as_escapes_and_read_back_the_same() {
 		original
 	);
 }
+
+fn marked_round_trip(text: &str) -> (String, serde_yaml::Value) {
+	let mut value = serde_yaml::Value::String(text.to_owned());
+	let original = value.clone();
+	mark_yaml_unsafe(&mut value);
+	let yaml = unmark_yaml(&serde_yaml::to_string(&value).unwrap());
+	(yaml, original)
+}
+
+#[test]
+fn yaml_line_separators_are_written_as_escapes_and_read_back_the_same() {
+	for (c, escape) in [
+		('\u{2028}', "\\u2028"),
+		('\u{2029}', "\\u2029"),
+		('\u{85}', "\\u0085"),
+	] {
+		let (yaml, original) = marked_round_trip(&format!("a{c}b"));
+		assert!(!yaml.contains(c), "raw character in {yaml:?}");
+		assert!(yaml.contains(escape), "{yaml:?}");
+		assert_eq!(
+			serde_yaml::from_str::<serde_yaml::Value>(&yaml).unwrap(),
+			original
+		);
+	}
+}
+
+#[test]
+fn yaml_line_separator_next_to_a_newline_stays_one_escaped_scalar() {
+	let (yaml, original) = marked_round_trip("one\ntwo\u{2028}three");
+	assert!(!yaml.contains('\u{2028}'), "{yaml:?}");
+	assert!(yaml.contains("\\u2028"), "{yaml:?}");
+	assert_eq!(
+		serde_yaml::from_str::<serde_yaml::Value>(&yaml).unwrap(),
+		original
+	);
+}

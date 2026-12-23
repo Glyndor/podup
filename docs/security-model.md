@@ -22,6 +22,10 @@ Runtime privileges, trust boundaries and validation. The [threat model](threat-m
 
 A compose file is treated like a Makefile: running podup on one is equivalent to trusting its author. Path-valued keys the spec resolves relative to the compose file (`extends.file`, `env_file`, `label_file`, `include`) may reference paths outside the project directory, including `../`. Do not run podup on a compose file from an untrusted source. `include` accepts an absolute path and uses it as given; there is no containment to rely on.
 
+## Line breaks in a compose file
+
+podup refuses a compose file that has U+0085, U+2028 or U+2029 outside a quoted string. The YAML reader treats them as line breaks, so text that looks like part of a comment or of a value would be read as new lines of the file. Inside single or double quotes they are accepted, and in double quotes they can be written as `\N`, `\L` and `\P`. One quoted case is refused as well: a double-quoted value that uses one of the characters as a line continuation and is converted to a typed value (for example `!!bool`). Write the character as an escape instead, or remove it.
+
 ## Container hardening (compose security keys)
 
 The compose keys that constrain a container are translated onto Podman's `SpecGenerator` and take effect on the running container. Everything below remains bounded by the rootless ceiling: a key can only tighten, never widen, what the launching user already has.

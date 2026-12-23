@@ -11,10 +11,12 @@ use std::collections::{HashMap, HashSet};
 mod guards;
 mod interpolation;
 mod keys;
+mod line_breaks;
 
 use guards::{guard_alias_expansion, guard_flow_depth};
 use interpolation::interpolate_value;
 use keys::apply_merge_keys;
+use line_breaks::guard_line_breaks;
 
 #[cfg(test)]
 use guards::{count_alias_refs, MAX_ALIAS_DOC_BYTES, MAX_ALIAS_REFS, MAX_FLOW_DEPTH};
@@ -121,6 +123,8 @@ pub(in super::super) fn interpolated_value(
 	let mut value: serde_yaml::Value = serde_yaml::from_str(content).map_err(|error| {
 		super::super::types::service::umask::number_error(content).unwrap_or(error.into())
 	})?;
+	// After the parse, so a syntax error is still reported as one.
+	guard_line_breaks(content)?;
 	// Merge keys first: a service built from `<<: *base` has its keys only after
 	// they are resolved, and the typing of an interpolated value depends on the
 	// key being a direct key of the service.
