@@ -105,24 +105,120 @@ services:
 	);
 }
 
-/// Container-only short form (`"5432"` with 0 colons) is the
-/// short-form mirror of `expose:`: not published on the host, no
-/// warning. The audit must stay silent for the same reason.
+/// Container-only short form (`"5432"`, no colon): the engine picks the host
+/// port, so the container port is published on every interface and the audit
+/// must flag it with the engine-assigned label.
 #[test]
-fn audit_port_published_on_all_interfaces_passes_short_container_only() {
+fn audit_port_published_on_all_interfaces_flags_short_container_only() {
 	let yaml = r#"
 services:
   db:
     image: postgres
     ports:
-      - "5432"
+      - "9000"
+"#;
+	let findings = report_for(yaml);
+	let reasons: Vec<&str> = findings
+		.iter()
+		.filter(|f| f.check == "port_published_on_all_interfaces")
+		.map(|f| f.reason.as_str())
+		.collect();
+	assert_eq!(
+		reasons.len(),
+		1,
+		"container-only must fire once: {findings:#?}"
+	);
+	assert!(
+		reasons[0].contains("an engine-assigned host port"),
+		"reason must name the engine-assigned host port: {}",
+		reasons[0]
+	);
+	assert!(
+		!reasons[0].contains("port  "),
+		"an empty port value must never reach the reason: {}",
+		reasons[0]
+	);
+}
+
+/// Short form with an empty host (`":9000"`): the same publication as
+/// `"9000"`, with the host side written out as empty.
+#[test]
+fn audit_port_published_on_all_interfaces_flags_short_empty_host() {
+	let yaml = r#"
+services:
+  db:
+    image: postgres
+    ports:
+      - ":9000"
+"#;
+	let findings = report_for(yaml);
+	assert!(
+		findings
+			.iter()
+			.any(|f| f.check == "port_published_on_all_interfaces"
+				&& f.reason.contains("an engine-assigned host port")),
+		"`:9000` must fire with the engine-assigned label: {findings:#?}"
+	);
+}
+
+/// A bare `":"` is malformed: it names no container port and no host port,
+/// so no finding and no empty label may appear.
+#[test]
+fn audit_port_published_on_all_interfaces_ignores_bare_colon() {
+	let yaml = r#"
+services:
+  db:
+    image: postgres
+    ports:
+      - ":"
 "#;
 	let findings = report_for(yaml);
 	assert!(
 		!findings
 			.iter()
 			.any(|f| f.check == "port_published_on_all_interfaces"),
-		"container-only must not fire: {findings:#?}"
+		"a bare colon must not fire: {findings:#?}"
+	);
+}
+
+/// `expose:` is a different field from `ports:`: an exposed port is not
+/// published on the host, so no publication finding may fire.
+#[test]
+fn audit_port_published_on_all_interfaces_ignores_expose() {
+	let yaml = r#"
+services:
+  db:
+    image: postgres
+    expose:
+      - "9000"
+"#;
+	let findings = report_for(yaml);
+	assert!(
+		!findings
+			.iter()
+			.any(|f| f.check == "port_published_on_all_interfaces"),
+		"`expose:` must not fire: {findings:#?}"
+	);
+}
+
+/// Long form with no `published` (`{target: 9000}`): the engine assigns the
+/// host port, so it is published on every interface.
+#[test]
+fn audit_port_published_on_all_interfaces_flags_long_without_published() {
+	let yaml = r#"
+services:
+  db:
+    image: postgres
+    ports:
+      - target: 9000
+"#;
+	let findings = report_for(yaml);
+	assert!(
+		findings
+			.iter()
+			.any(|f| f.check == "port_published_on_all_interfaces"
+				&& f.reason.contains("an engine-assigned host port")),
+		"long form without `published` must fire: {findings:#?}"
 	);
 }
 

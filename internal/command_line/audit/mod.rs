@@ -17,6 +17,12 @@ use podup::compose::types::{ComposeFile, Service};
 
 mod checks;
 
+/// How serious a finding is. The registry in [`checks`] owns the value and
+/// `run_checks` copies it onto every finding, so the report, the JSON output
+/// and the listing all read one scale. Re-exported here so a finding can
+/// name the type without reaching into the private `checks` module.
+pub use checks::Severity;
+
 /// One detected hardening finding: a service that did something the spec
 /// asked us to flag, identified by a stable snake_case id the caller can grep
 /// (`podup audit --format json` is machine-readable specifically so this id
@@ -32,6 +38,10 @@ pub struct Finding {
 	/// One-line human-readable explanation. Printed after the table row and
 	/// emitted as the `reason` field in `--format json`.
 	pub reason: String,
+	/// How serious the finding is, taken from the registry entry of the
+	/// check that raised it. Emitted as the `severity` field in
+	/// `--format json` and shown in the `SEVERITY` column of the table.
+	pub severity: Severity,
 }
 
 /// One container the audit walked: a service, or one of its init steps.
@@ -192,11 +202,13 @@ pub fn output_complete(result: io::Result<()>) -> podup::Result<bool> {
 
 /// Render `report` for `containers` in `table` form to stdout.
 ///
-/// Layout: header `SERVICE FINDINGS`, one row per service with the check ids
-/// joined by single spaces (or `-` when there are none), then one line per
-/// finding with `  <service>: <check>: <reason>` indented two spaces. When
-/// nothing was found, only the line `no findings` is printed, the table is
-/// suppressed so a CI log without any findings is minimal.
+/// Layout: header `SERVICE SEVERITY FINDINGS`, one row per service with the
+/// check ids joined by single spaces (or `-` when there are none) and the
+/// worst severity among that service's findings (or `-` when there are none),
+/// then one line per finding with `  <service>: <check>: <reason>` indented
+/// two spaces. When nothing was found, only the line `no findings` is
+/// printed, the table is suppressed so a CI log without any findings is
+/// minimal.
 ///
 /// Service names and reasons are user-controlled (compose YAML), so the
 /// detail lines route them through `sanitize_cell` before printing; the
@@ -220,14 +232,22 @@ pub fn render_table_to<W: Write>(
 	containers: &[AuditedContainer],
 	report: &AuditReport,
 ) -> io::Result<()> {
-	let mut table = podup::ui::Table::new(&["SERVICE", "FINDINGS"]);
+	let mut table = podup::ui::Table::new(&["SERVICE", "SEVERITY", "FINDINGS"]);
 	for (name, mine) in report.by_service(containers) {
 		let findings = if mine.is_empty() {
 			"-".to_string()
 		} else {
 			mine.iter().map(|f| f.check).collect::<Vec<_>>().join(" ")
 		};
-		table.push(vec![(*name).to_string(), findings]);
+		// One word per service: the worst severity among its findings. A
+		// service can raise findings of different severities, and the
+		// column that says how urgent the row is is the worst of them.
+		let severity = mine
+			.iter()
+			.map(|f| f.severity)
+			.max()
+			.map_or("-".to_string(), |s| s.as_str().to_string());
+		table.push(vec![(*name).to_string(), severity, findings]);
 	}
 	if report.findings.is_empty() {
 		writeln!(w, "no findings")?;
@@ -252,7 +272,8 @@ pub fn render_table_to<W: Write>(
 
 /// Render `report` as a single JSON line to stdout. `serde_json` orders the
 /// object keys alphabetically (`findings`, then per-finding `check`, `reason`,
-/// `service`), which gives the stable shape CI scripts can rely on.
+/// `service`, `severity`), which gives the stable shape CI scripts can rely
+/// on.
 ///
 /// Empty finding lists emit `{"findings":[]}`, never `null`, so an empty
 /// body is still valid JSON without the consumer having to special-case it.
@@ -278,6 +299,7 @@ pub fn render_json_to<W: Write>(w: &mut W, report: &AuditReport) -> io::Result<(
 				"check": f.check,
 				"reason": f.reason,
 				"service": f.service,
+				"severity": f.severity.as_str(),
 			})
 		})
 		.collect();
@@ -285,9 +307,10 @@ pub fn render_json_to<W: Write>(w: &mut W, report: &AuditReport) -> io::Result<(
 	writeln!(w, "{out}")
 }
 
-/// Render every check the audit carries as one `<id>\t<description>` line per
-/// entry. The id is the same `&'static str` a finding would carry; the
-/// description is the prose summary drift detection diffs between releases.
+/// Render every check the audit carries as one `<id>\t<description>\t<severity>`
+/// line per entry. The id is the same `&'static str` a finding would carry;
+/// the description is the prose summary drift detection diffs between
+/// releases; the severity is the one the findings of that check carry.
 /// `--list-checks` runs without a compose file, so the listing comes straight
 /// from the registry rather than from any parsed input.
 pub fn render_list_checks_table() -> io::Result<()> {
@@ -302,16 +325,33 @@ pub fn render_list_checks_table() -> io::Result<()> {
 /// registry carries), so no sanitisation runs here; nothing the registry
 /// holds is user-controlled. The `opt_in` column carries the flag name
 /// for opt-in checks and `-` for always-on checks, so an integrator
-/// reading the listing sees the toggle next to the id (`#1881`).
+/// reading the listing sees the toggle next to the id (`#1881`). The
+/// severity column carries the severity the findings of this check
+/// carry, so the listing says how serious a check is without reading a
+/// compose file.
 pub fn render_list_checks_table_to<W: Write>(w: &mut W) -> io::Result<()> {
 	// `id<TAB>description` is the shape integrators already parse
 	// (`cut -f2` for the description), so it stays exactly that for every
-	// check. An opt-in check appends its enabling flag as a third column
-	// at the end, where no existing reader looks.
+	// check. The severity follows the description, and an opt-in check
+	// appends its enabling flag as the last column, where no existing
+	// reader looks.
 	for check in checks::CHECK_REGISTRY {
 		match check.opt_in {
-			Some(flag) => writeln!(w, "{}\t{}\topt-in: {}", check.id, check.description, flag)?,
-			None => writeln!(w, "{}\t{}", check.id, check.description)?,
+			Some(flag) => writeln!(
+				w,
+				"{}\t{}\t{}\topt-in: {}",
+				check.id,
+				check.description,
+				check.severity.as_str(),
+				flag
+			)?,
+			None => writeln!(
+				w,
+				"{}\t{}\t{}",
+				check.id,
+				check.description,
+				check.severity.as_str()
+			)?,
 		}
 	}
 	Ok(())
@@ -331,10 +371,11 @@ pub fn render_list_checks_json() -> io::Result<()> {
 
 /// [`render_list_checks_json`] writing to `w`. `serde_json` orders the
 /// per-entry keys alphabetically (`description`, then `id`, then
-/// `opt_in`), giving the stable shape a diff between releases can rely
-/// on. The `opt_in` field carries the flag name for opt-in checks and
-/// `null` for always-on checks; a consumer can read it without
-/// branching on the absent/present distinction (`#1881`).
+/// `opt_in`, then `severity`), giving the stable shape a diff between
+/// releases can rely on. The `opt_in` field carries the flag name for
+/// opt-in checks and `null` for always-on checks; a consumer can read it without
+/// branching on the absent/present distinction (`#1881`). The `severity`
+/// field carries the severity the findings of this check carry.
 pub fn render_list_checks_json_to<W: Write>(w: &mut W) -> io::Result<()> {
 	let entries: Vec<serde_json::Value> = checks::CHECK_REGISTRY
 		.iter()
@@ -343,6 +384,7 @@ pub fn render_list_checks_json_to<W: Write>(w: &mut W) -> io::Result<()> {
 				"id": c.id,
 				"description": c.description,
 				"opt_in": c.opt_in,
+				"severity": c.severity.as_str(),
 			})
 		})
 		.collect();

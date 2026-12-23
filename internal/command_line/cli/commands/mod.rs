@@ -385,6 +385,22 @@ pub(crate) enum Commands {
 		/// `port_published_on_wildcard` row in `audit --list-checks`.
 		#[arg(long, conflicts_with = "list_checks")]
 		wildcard_binds: bool,
+		/// Exit 1 when any finding is at or above this severity (`low`,
+		/// `medium`, `high` or `critical`; the threshold is inclusive).
+		#[arg(long, value_enum, value_name = "LEVEL", conflicts_with = "list_checks")]
+		fail_on: Option<crate::audit::Severity>,
+		/// Enable the `default_network` opt-in check: a service that names no
+		/// network, or `default`, joins the project default network.
+		#[arg(long, conflicts_with = "list_checks")]
+		default_network: bool,
+		/// Enable the `network_not_internal` opt-in check: a service attached to a
+		/// network without `internal: true`.
+		#[arg(long, conflicts_with = "list_checks")]
+		network_not_internal: bool,
+		/// Enable the `external_network_unknown` opt-in check: a service attached
+		/// to an external network whose definition is not in the file.
+		#[arg(long, conflicts_with = "list_checks")]
+		external_network_unknown: bool,
 	},
 	/// Generate declarative artifacts from the compose file.
 	#[command(

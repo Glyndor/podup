@@ -10,6 +10,19 @@ use podup::ports_published_on_all_interfaces_in;
 // what `0.0.0.0` or `[::]` in a `ports:` string actually means (#1881).
 use podup::ports_published_on_wildcard_in;
 
+/// The host label the engine-assigned ports carry in the predicates.
+const ENGINE_ASSIGNED: &str = "engine-assigned";
+
+/// The reason text for a published port: the number the operator wrote, or
+/// the words that say the engine picks the host port.
+fn published_port(host: &str) -> String {
+	if host == ENGINE_ASSIGNED {
+		"an engine-assigned host port".to_string()
+	} else {
+		format!("port {host}")
+	}
+}
+
 /// One [`Finding`] per port the container publishes without a host IP, so
 /// the bind falls on every host interface. The check delegates to
 /// [`podup::ports_published_on_all_interfaces_in`] so its notion of
@@ -27,14 +40,15 @@ use podup::ports_published_on_wildcard_in;
 ///   a decision taken; flagging it would only train the reader to
 ///   ignore the check, the same argument the diagnostic's own comment
 ///   makes.
-/// - Short form with 0 colons (`"80"`): NOT flagged. Container-only
-///   is the short-form mirror of `expose:`, not a publish.
+/// - Short form with 0 colons (`"80"`) or an empty host (`":80"`): flagged.
+///   The engine assigns the host port, so the port is published on every
+///   interface. `expose:` is never read here.
 /// - Short form `[::1]:5432:5432`: NOT flagged. IPv6 carries its own
 ///   host-IP marker.
 /// - Long form with `published` but no `host_ip`: flagged.
 /// - Long form with `host_ip` set (any non-empty value): NOT flagged.
-/// - Long form with no `published`: NOT flagged. The port is exposed,
-///   not published on the host.
+/// - Long form with no `published` and no `host_ip`: flagged, with the
+///   engine-assigned host port in the reason.
 ///
 /// Port range (`published: "8080-8090"`): one finding for the mapping,
 /// not one per port in the range. The label carried in the reason is
@@ -53,7 +67,8 @@ pub fn check_port_published_on_all_interfaces(
 			service_name,
 			"port_published_on_all_interfaces",
 			&format!(
-				"port {host} is published on every interface; bind to 127.0.0.1 (or another host IP) to keep it off the network"
+				"{} is published on every interface; bind to 127.0.0.1 (or another host IP) to keep it off the network",
+				published_port(&host)
 			),
 		));
 	}
@@ -101,7 +116,8 @@ pub fn check_port_published_on_wildcard(
 			service_name,
 			"port_published_on_wildcard",
 			&format!(
-				"port {host} is bound to a wildcard address; bind to 127.0.0.1 (or another host IP) to keep it off the network"
+				"{} is bound to a wildcard address; bind to 127.0.0.1 (or another host IP) to keep it off the network",
+				published_port(&host)
 			),
 		));
 	}

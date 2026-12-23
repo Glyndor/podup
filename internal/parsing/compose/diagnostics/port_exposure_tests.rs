@@ -120,16 +120,19 @@ fn does_not_warn_on_long_port_with_explicit_all_interfaces_host_ip() {
 	);
 }
 
-/// Long form with `target` but no `published` is the long-form mirror of
-/// `expose:`: the port is exposed to peers but not published on the host,
-/// so the warning has nothing to attach to.
+/// Long form with `target` but no `published`: the engine assigns the host
+/// port, so the warning fires. `expose:` is a different field and is never
+/// read here.
 #[test]
-fn does_not_warn_on_long_port_without_published() {
+fn warns_on_long_port_without_published() {
+	// Long form with no `published`: the engine assigns the host port, so the
+	// container port is published on every interface.
 	let msgs = diagnostics_for(
 		"services:\n  db:\n    image: postgres\n    ports:\n      - target: 5432\n",
 	);
 	assert!(
-		!msgs.iter().any(|m| m.contains("every interface")),
+		msgs.iter()
+			.any(|m| m.contains("every interface") && m.contains("an engine-assigned host port")),
 		"got: {msgs:?}"
 	);
 }
@@ -148,14 +151,15 @@ fn warns_on_short_port_with_protocol_suffix() {
 	);
 }
 
-/// Short form with just a container port (`"80"`) is the short-form mirror
-/// of `expose:`: not published on the host, so no warning.
+/// Short form with just a container port (`"80"`): the engine picks the host
+/// port, so the port is published on every interface.
 #[test]
-fn does_not_warn_on_short_container_only_port() {
+fn warns_on_short_container_only_port() {
 	let msgs =
 		diagnostics_for("services:\n  db:\n    image: postgres\n    ports:\n      - \"80\"\n");
 	assert!(
-		!msgs.iter().any(|m| m.contains("every interface")),
+		msgs.iter()
+			.any(|m| m.contains("every interface") && m.contains("engine-assigned")),
 		"got: {msgs:?}"
 	);
 }
@@ -196,17 +200,31 @@ fn warns_only_for_ip_less_port_in_mixed_list() {
 	);
 }
 
-/// Short form whose host side is empty (`":5432"`): no warning. The
-/// previous shape built the message from `parts.next().unwrap_or("")`
-/// and emitted `port  is published on every interface` with the port
-/// label missing, which named nothing the operator could act on. A
-/// malformed mapping is a parse concern, not an exposure one. Pinned
-/// here because nothing else asserts the empty-host branch, and the
-/// symptom of losing it is a warning that reads as a podup defect.
+/// Short form with an empty host (`":9000"`): the engine assigns the host
+/// port, so it is published on every interface, and the message names the
+/// container port without printing an empty label.
 #[test]
-fn does_not_warn_on_short_port_with_empty_host() {
+fn warns_on_short_port_with_empty_host() {
 	let msgs =
-		diagnostics_for("services:\n  db:\n    image: postgres\n    ports:\n      - \":5432\"\n");
+		diagnostics_for("services:\n  db:\n    image: postgres\n    ports:\n      - \":9000\"\n");
+	assert!(
+		msgs.iter().any(|m| m.contains("every interface")
+			&& m.contains("container port 9000")
+			&& m.contains("\"127.0.0.1::9000\"")),
+		"got: {msgs:?}"
+	);
+	assert!(
+		!msgs.iter().any(|m| m.contains("port  is")),
+		"an empty host label must never reach the message; got: {msgs:?}"
+	);
+}
+
+/// A bare `":"` names no port at all: a parse concern, not an exposure one,
+/// and the message must never carry an empty label.
+#[test]
+fn does_not_warn_on_bare_colon_port() {
+	let msgs =
+		diagnostics_for("services:\n  db:\n    image: postgres\n    ports:\n      - \":\"\n");
 	assert!(
 		!msgs.iter().any(|m| m.contains("every interface")),
 		"got: {msgs:?}"

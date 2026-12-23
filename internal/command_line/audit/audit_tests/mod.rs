@@ -28,3 +28,4 @@ mod hardened;
 mod hostile;
 mod jobs;
 mod report;
+mod severity;
