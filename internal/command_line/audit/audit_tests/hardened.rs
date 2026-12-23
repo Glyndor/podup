@@ -81,3 +81,61 @@ services:
 	assert!(svc.healthcheck.is_some(), "sanity: healthcheck must be set");
 	assert!(svc.userns_mode.is_some(), "sanity: userns_mode must be set");
 }
+
+#[test]
+fn a_profiled_service_is_reported_for_what_it_leaves_out() {
+	let yaml = "services:\n  web:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\nnetworks:\n  front: {}\n";
+	let report = report_for_file(yaml);
+	assert!(
+		report.findings.iter().any(|f| f.check == "profile_no_user"),
+		"{:#?}",
+		report.findings
+	);
+	assert!(
+		report
+			.findings
+			.iter()
+			.any(|f| f.check == "profile_no_healthcheck"),
+		"{:#?}",
+		report.findings
+	);
+}
+
+#[test]
+fn a_service_outside_the_profile_is_not_reported_for_the_profile() {
+	let yaml = "services:\n  web:\n    image: alpine\n";
+	let report = report_for_file(yaml);
+	assert!(
+		!report
+			.findings
+			.iter()
+			.any(|f| f.check.starts_with("profile_")),
+		"{:#?}",
+		report.findings
+	);
+}
+
+#[test]
+fn the_profile_satisfies_the_checks_it_fills() {
+	// The profile fills the keys the hardening checks look at, so a
+	// profiled service does not carry those findings.
+	let yaml = "services:\n  web:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\nnetworks:\n  front: {}\n";
+	let report = report_for_file(yaml);
+	for check in [
+		"writable_root",
+		"no_cap_drop_all",
+		"no_new_privileges_off",
+		"no_pids_limit",
+		"no_memory_limit",
+		"swap_unbounded",
+		"no_cpu_limit",
+		"no_init",
+		"no_restart_policy",
+	] {
+		assert!(
+			!report.findings.iter().any(|f| f.check == check),
+			"the profile fills what `{check}` looks at: {:#?}",
+			report.findings
+		);
+	}
+}

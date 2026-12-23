@@ -5,6 +5,7 @@
 //! conventional port numbers.
 
 use podup::compose::types::{ComposeFile, PortMapping, Service};
+use podup::ports::parse_ports;
 
 use super::{finding, Finding};
 
@@ -22,8 +23,13 @@ struct Declared {
 	text: String,
 }
 
+enum Publication {
+	Published(String),
+	Unreadable(String),
+}
+
 /// Parse `PORT/PROTOCOL`. Only digits for the port, from 1 to 65535, and the
-/// lowercase protocols `tcp` or `udp`; anything else is `None`.
+/// protocols `tcp` or `udp`, in any letter case; anything else is `None`.
 fn parse_declaration(text: &str) -> Option<Declared> {
 	let (port, protocol) = text.split_once('/')?;
 	if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
@@ -33,7 +39,9 @@ fn parse_declaration(text: &str) -> Option<Declared> {
 	if port == 0 {
 		return None;
 	}
-	let protocol = match protocol {
+	// The protocol is case-insensitive, as a port's protocol is elsewhere in
+	// the file (`9000/TCP` is `9000/tcp`).
+	let protocol = match protocol.to_ascii_lowercase().as_str() {
 		"tcp" => "tcp",
 		"udp" => "udp",
 		_ => return None,
@@ -61,39 +69,51 @@ fn shared_namespace(service: &Service) -> Option<&str> {
 	shared.then_some(mode)
 }
 
-/// Whether a short-form container spec (`9000` or `9000-9010`) covers `port`.
-fn covers(container: &str, port: u16) -> bool {
-	match container.split_once('-') {
-		Some((low, high)) => match (low.parse::<u16>(), high.parse::<u16>()) {
-			(Ok(low), Ok(high)) => low <= port && port <= high,
-			_ => false,
-		},
-		None => container.parse::<u16>() == Ok(port),
-	}
-}
-
 /// How one `ports:` entry publishes the declared port, when it does. Every
 /// entry under `ports:` is a publication on the host, whatever its host
 /// address; `expose:` is never read here.
-fn publication_of(port: &PortMapping, declared: &Declared) -> Option<String> {
-	match port {
-		PortMapping::Short(spec) => {
-			let (body, protocol) = match spec.split_once('/') {
-				Some((body, protocol)) => (body, protocol),
-				None => (spec.as_str(), "tcp"),
-			};
-			let container = body.rsplit(':').next().unwrap_or(body);
-			(protocol == declared.protocol && covers(container, declared.port))
-				.then(|| format!("the `ports` entry \"{spec}\""))
-		}
-		PortMapping::Long {
-			target, protocol, ..
-		} => {
-			let protocol = protocol.as_deref().unwrap_or("tcp");
-			(protocol == declared.protocol && *target == declared.port)
-				.then(|| format!("the long-form `ports` entry with target {target}"))
-		}
+fn publication_of(port: &PortMapping, declared: &Declared) -> Option<Publication> {
+	// The long form's protocol is case-insensitive too, as the declaration's is:
+	// `protocol: TCP` is read as `tcp` before the port is parsed.
+	let mut port = port.clone();
+	if let PortMapping::Long {
+		protocol: Some(protocol),
+		..
+	} = &mut port
+	{
+		*protocol = protocol.to_ascii_lowercase();
 	}
+	let port = &port;
+	let parsed = match parse_ports(std::slice::from_ref(port)) {
+		Ok(parsed) => parsed,
+		Err(_) => {
+			return Some(Publication::Unreadable(format!(
+				"the `ports` entry {}",
+				match port {
+					PortMapping::Short(spec) => format!("\"{}\"", podup::ui::sanitize_cell(spec)),
+					PortMapping::Long { target, .. } => format!("with target {target}"),
+				}
+			)))
+		}
+	};
+	let matched = parsed.iter().find(|parsed| {
+		parsed.container_port == declared.port
+			&& parsed.protocol.eq_ignore_ascii_case(declared.protocol)
+	})?;
+	let entry = match port {
+		PortMapping::Short(spec) => {
+			format!("the `ports` entry \"{}\"", podup::ui::sanitize_cell(spec))
+		}
+		PortMapping::Long { target, .. } => {
+			format!("the long-form `ports` entry with target {target}")
+		}
+	};
+	// Without a host port the engine picks one, so the finding says so: the
+	// container port is published, on a host port the operator did not choose.
+	Some(Publication::Published(match matched.host_port {
+		Some(_) => entry,
+		None => format!("{entry}, whose host port the engine assigns"),
+	}))
 }
 
 /// The describing text of one extension entry, for an invalid-entry finding.
@@ -208,15 +228,18 @@ pub fn check_private_port_published(
 			continue;
 		}
 		for port in &service.ports {
-			if let Some(how) = publication_of(port, declared_port) {
-				out.push(finding(
-					service_name,
-					CHECK,
-					&format!(
-						"declared private port {} is published on the host by {how}",
+			if let Some(publication) = publication_of(port, declared_port) {
+				let reason = match publication {
+					Publication::Published(text) => format!(
+						"declared private port {} is published on the host by {text}",
 						declared_port.text
 					),
-				));
+					Publication::Unreadable(entry) => format!(
+						"declared private port {}: {entry} cannot be read, so whether it is published is unknown",
+						declared_port.text
+					),
+				};
+				out.push(finding(service_name, CHECK, &reason));
 			}
 		}
 	}

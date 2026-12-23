@@ -401,6 +401,10 @@ pub(crate) enum Commands {
 		/// to an external network whose definition is not in the file.
 		#[arg(long, conflicts_with = "list_checks")]
 		external_network_unknown: bool,
+		/// Enable the opt-in checks on tmpfs sizes, mount flags, confinement values,
+		/// resolver, sysctls and ulimits. Several report a choice without judging it.
+		#[arg(long, conflicts_with = "list_checks")]
+		extended_hardening: bool,
 	},
 	/// Generate declarative artifacts from the compose file.
 	#[command(

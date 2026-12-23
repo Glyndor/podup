@@ -219,6 +219,7 @@ tests/cli/*	debian-build
 tests/compose/*	debian-build
 tests/engine/*	debian-build
 tests/fixtures/interpolation/*	debian-build
+tests/fixtures/php-deployment/*	debian-build
 tests/fixtures/releases/NOTICES.html	asset-contract,debian-build
 tests/fixtures/releases/SHA256SUMS	asset-contract,debian-build
 tests/fixtures/releases/generate.py	asset-contract,debian-build

@@ -85,6 +85,13 @@ fn display_covers_all_variants() {
 			},
 		),
 		(
+			"container 'web' exited with code 137 (killed by SIGKILL, cause unknown) while waiting for it to be ready",
+			ComposeError::WaitServiceExited {
+				container: "web".into(),
+				code: 137,
+			},
+		),
+		(
 			"service 'web' requests 100000 replicas, which exceeds the limit of 256",
 			ComposeError::ReplicaLimitExceeded {
 				service: "web".into(),
@@ -146,6 +153,59 @@ fn display_covers_all_variants() {
 			"Display for {:?}: got {msg:?}, expected prefix {expected_prefix:?}",
 			std::mem::discriminant(err),
 		);
+	}
+	let code_7 = ComposeError::WaitServiceExited {
+		container: "web".into(),
+		code: 7,
+	}
+	.to_string();
+	assert_eq!(
+		code_7,
+		"container 'web' exited with code 7 while waiting for it to be ready"
+	);
+	let code_137 = ComposeError::WaitServiceExited {
+		container: "web".into(),
+		code: 137,
+	}
+	.to_string();
+	assert_eq!(code_137, "container 'web' exited with code 137 (killed by SIGKILL, cause unknown) while waiting for it to be ready");
+	assert!(!code_137.contains("OOM"));
+	assert!(!code_137.contains("memory"));
+	let error = ComposeError::WaitServiceOutOfMemory {
+		container: "proj-web-1\u{1b}[2J".into(),
+		code: 137,
+		limit: None,
+	};
+	let msg = error.to_string();
+	assert!(!msg.as_bytes().contains(&0x1b), "raw ESC in {msg:?}");
+	assert!(
+		msg.contains("proj-web-1\\u{1b}[2J"),
+		"escaped ESC in {msg:?}"
+	);
+}
+
+#[test]
+fn wait_service_out_of_memory_display_formats_limit() {
+	let cases = [
+		(Some(536_870_912), "at its limit of 512 MiB"),
+		(Some(33_554_433), "at its limit of 33554433 bytes"),
+		(Some(0), "ran out of memory and the kernel killed it"),
+		(Some(-1), "ran out of memory and the kernel killed it"),
+		(None, "ran out of memory and the kernel killed it"),
+	];
+	for (limit, expected) in cases {
+		let msg = ComposeError::WaitServiceOutOfMemory {
+			container: "proj-web-1".into(),
+			code: 137,
+			limit,
+		}
+		.to_string();
+		assert!(msg.contains("container 'proj-web-1'"), "{msg:?}");
+		assert!(msg.contains(expected), "{msg:?}");
+		assert!(msg.contains("exit code 137"), "{msg:?}");
+		if limit.is_none() || limit.is_some_and(|value| value <= 0) {
+			assert!(!msg.contains("limit of"), "{msg:?}");
+		}
 	}
 }
 

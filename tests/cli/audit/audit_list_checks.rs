@@ -245,6 +245,14 @@ fn audit_list_checks_json_emits_object_per_entry_in_a_directory_with_no_compose(
 		("default_network", "--default-network"),
 		("network_not_internal", "--network-not-internal"),
 		("external_network_unknown", "--external-network-unknown"),
+		("tmpfs_unbounded", "--extended-hardening"),
+		("mount_missing_hardening", "--extended-hardening"),
+		("custom_confinement_profile", "--extended-hardening"),
+		("custom_selinux_label", "--extended-hardening"),
+		("unmasked_system_paths", "--extended-hardening"),
+		("custom_dns", "--extended-hardening"),
+		("sysctl_override", "--extended-hardening"),
+		("ulimit_unbounded", "--extended-hardening"),
 	];
 	for entry in arr {
 		let id = entry.get("id").and_then(|s| s.as_str()).unwrap_or_default();
@@ -363,13 +371,14 @@ services:
     cap_add: [SYS_ADMIN]
     read_only: false
     cap_drop: []
-    security_opt: [seccomp=unconfined]
+    security_opt: [seccomp=unconfined, unmask=/proc/kcore]
     devices: [/dev/kvm]
     device_cgroup_rules: [\"c 1:3 mr\"]
     secrets: [shadow]
     pids_limit: null
     mem_limit: 256m
     memswap_limit: \"-1\"
+    oom_kill_disable: true
     init: false
     cpus: not-a-number
     userns_mode: null
@@ -385,8 +394,25 @@ services:
     volumes:
       - /run/user/1000/podman/podman.sock:/sock
       - ../outside:/outside
+    tmpfs: [\"/run\"]
+    dns: [1.1.1.1]
+    sysctls: {net.ipv4.ip_forward: \"1\"}
+    ulimits: {nofile: -1}
+  dev_server:
+    image: node
+    command: [\"next\", \"dev\"]
+    ports: [\"3000:3000\", \"127.0.0.1:3001:3001\"]
+  unknown_dev_script:
+    image: node
+    command: [\"npm\", \"run\", \"dev\"]
+    ports: [\"3002:3000\"]
+  profiled:
+    image: alpine
+    x-podup-profile: hardened
+    networks: [shared]
   naked:
     image: alpine
+    security_opt: [apparmor=my-profile, label=type:my_t]
 secrets:
   shadow:
     file: /etc/shadow
@@ -409,6 +435,7 @@ x-podup-private-ports:
 			"--default-network",
 			"--network-not-internal",
 			"--external-network-unknown",
+			"--extended-hardening",
 		])
 		.env_remove("COMPOSE_FILE")
 		.env_remove("NO_COLOR")
@@ -442,6 +469,57 @@ x-podup-private-ports:
 		 listing: {:?}\nfindings: {:?}",
 		listing_ids, findings_ids,
 	);
+}
+
+#[test]
+fn extended_hardening_is_opt_in_and_list_checks_rejects_it() {
+	let body = "services:\n  web:\n    image: nginx:1.27@sha256:0e7bb5afc7e5e22ee46c4f2cd4a8b3fa63ad3f5d5e5e5e5e5e5e5e5e5e5e5e5e\n    read_only: true\n    cap_drop: [ALL]\n    security_opt: [no-new-privileges:true, apparmor=my-profile, label=type:spc_t, unmask=/proc/kcore]\n    pids_limit: 200\n    mem_limit: 512m\n    memswap_limit: 512m\n    init: true\n    restart: unless-stopped\n    cpus: \"1\"\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      x-podman-on-failure: restart\n    userns_mode: auto\n    tmpfs: [\"/run\"]\n    volumes: [data:/data]\n    dns: [1.1.1.1]\n    sysctls: {net.ipv4.ip_forward: \"1\"}\n    ulimits: {nofile: -1}\nvolumes:\n  data: {}\n";
+	let path = write_compose(body);
+	let p = path.to_str().unwrap();
+	let without_flag = Command::new(bin())
+		.args(["-f", p, "audit", "--strict"])
+		.output()
+		.expect("audit without extended flag");
+	assert_eq!(without_flag.status.code(), Some(0));
+	let with_flag = Command::new(bin())
+		.args([
+			"-f",
+			p,
+			"audit",
+			"--strict",
+			"--extended-hardening",
+			"--format",
+			"json",
+		])
+		.output()
+		.expect("audit with extended flag");
+	assert_eq!(with_flag.status.code(), Some(1));
+	let json: serde_json::Value = serde_json::from_slice(&with_flag.stdout).expect("audit JSON");
+	let ids: std::collections::BTreeSet<&str> = json["findings"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.filter_map(|f| f["check"].as_str())
+		.collect();
+	assert_eq!(
+		ids,
+		[
+			"custom_confinement_profile",
+			"custom_dns",
+			"custom_selinux_label",
+			"mount_missing_hardening",
+			"sysctl_override",
+			"tmpfs_unbounded",
+			"ulimit_unbounded",
+			"unmasked_system_paths"
+		]
+		.into_iter()
+		.collect()
+	);
+	let _ = fs::remove_file(path);
+	let dir = empty_dir();
+	let usage = run_in(&dir, &["audit", "--extended-hardening", "--list-checks"]);
+	assert_eq!(usage.status.code(), Some(2));
 }
 
 // `--wildcard-binds` only affects an audit run, so combining it with

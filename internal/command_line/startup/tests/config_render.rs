@@ -435,3 +435,139 @@ fn a_value_with_a_newline_and_a_line_separator_reloads_from_config() {
 		}
 	}
 }
+
+#[test]
+fn a_file_without_the_profile_renders_the_same_bytes() {
+	// The golden pins what `config` prints for a file that does not use the
+	// profile: a change in that output is a change the profile must not make.
+	let mut rendered = Vec::new();
+	render_config_to(
+		&mut rendered,
+		&podup::parse_str(
+			"services:\n  web:\n    image: nginx\n    command: [\"nginx\", \"-g\", \"daemon off;\"]\n",
+		)
+		.unwrap(),
+		&ConfigFormat::Yaml,
+		&ConfigOutput::default(),
+		"proj",
+		Path::new("/proj"),
+	)
+	.unwrap();
+	assert_eq!(
+		String::from_utf8(rendered).unwrap(),
+		"name: proj\nservices:\n  web:\n    image: nginx\n    command:\n    - nginx\n    - -g\n    - daemon off;\n\n",
+		"the rendered document changed for a file that does not use the profile"
+	);
+}
+
+#[test]
+fn a_profiled_service_renders_its_values_and_names_them_on_stderr() {
+	let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let _guard = tracing::subscriber::set_default(podup::ui::log::capture(bytes.clone()));
+	let file = podup::parse_str(
+		"services:\n  web:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\nnetworks:\n  front:\n",
+	)
+	.unwrap();
+	let mut rendered = Vec::new();
+	render_config_to(
+		&mut rendered,
+		&file,
+		&ConfigFormat::Yaml,
+		&ConfigOutput::default(),
+		"proj",
+		Path::new("/proj"),
+	)
+	.unwrap();
+	let document = String::from_utf8(rendered).unwrap();
+	assert!(document.contains("read_only: true"), "{document}");
+	let log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+	assert!(
+		log.contains("x-podup-profile filled read_only: true"),
+		"{log}"
+	);
+}
+
+/// Renders `yaml` and returns the stderr lines the profile printed.
+fn profile_log(yaml: &str) -> String {
+	let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let _guard = tracing::subscriber::set_default(podup::ui::log::capture(bytes.clone()));
+	let file = podup::parse_str(yaml).expect("the fixture must parse");
+	let mut rendered = Vec::new();
+	render_config_to(
+		&mut rendered,
+		&file,
+		&ConfigFormat::Yaml,
+		&ConfigOutput::default(),
+		"proj",
+		Path::new("/proj"),
+	)
+	.unwrap();
+	let log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+	log
+}
+
+#[test]
+fn a_profiled_job_names_its_filled_keys_on_stderr() {
+	let log = profile_log(
+		"services:\n  app:\n    image: alpine\n    networks: [front]\njobs:\n  migrate:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\n    triggers:\n      manual: true\nnetworks:\n  front:\n",
+	);
+	assert!(
+		log.contains("service 'migrate': x-podup-profile filled cap_drop: [ALL]"),
+		"{log}"
+	);
+	assert!(!log.contains("service 'app'"), "{log}");
+}
+
+#[test]
+fn a_profiled_and_an_unprofiled_service_name_only_the_profiled_one() {
+	let log = profile_log(
+		"services:\n  app:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\n  plain:\n    image: alpine\n    networks: [front]\nnetworks:\n  front:\n",
+	);
+	assert!(
+		log.contains("service 'app': x-podup-profile filled read_only: true"),
+		"{log}"
+	);
+	assert!(!log.contains("service 'plain'"), "{log}");
+}
+
+#[test]
+fn a_minimal_profiled_service_prints_exactly_its_ten_filled_keys() {
+	let log = profile_log(
+		"services:\n  web:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\nnetworks:\n  front:\n",
+	);
+	let lines: Vec<&str> = log
+		.lines()
+		.filter(|line| line.contains("x-podup-profile filled"))
+		.collect();
+	let expected = [
+		"service 'web': x-podup-profile filled cap_drop: [ALL]",
+		"service 'web': x-podup-profile filled security_opt: [no-new-privileges:true]",
+		"service 'web': x-podup-profile filled read_only: true",
+		"service 'web': x-podup-profile filled init: true",
+		"service 'web': x-podup-profile filled tmpfs: /tmp:size=64m,nosuid,nodev",
+		"service 'web': x-podup-profile filled pids_limit: 256",
+		"service 'web': x-podup-profile filled mem_limit: 512m",
+		"service 'web': x-podup-profile filled memswap_limit: 512m",
+		"service 'web': x-podup-profile filled cpus: 1",
+		"service 'web': x-podup-profile filled restart: on-failure:3",
+	];
+	assert_eq!(lines.len(), 10, "{log}");
+	for (line, want) in lines.iter().zip(expected) {
+		assert!(line.contains(want), "{line} does not carry {want}");
+	}
+}
+
+#[test]
+fn a_control_character_in_a_profiled_name_is_refused_before_it_reaches_stderr() {
+	// Config-time validation refuses a service or job name outside ASCII
+	// letters, digits, `.`, `_` and `-` before anything is rendered, so no
+	// terminal control character reaches the warning.
+	for yaml in [
+		"services:\n  \"we\\u001bb\":\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\nnetworks:\n  front:\n",
+		"services:\n  app:\n    image: alpine\n    networks: [front]\njobs:\n  \"j\\u0007\":\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\n    triggers:\n      manual: true\nnetworks:\n  front:\n",
+	] {
+		let file = podup::parse_str(yaml).expect("the document parses");
+		let err = podup::validate_config(&file).expect_err("a control character in a name is refused");
+		assert!(err.to_string().contains("is invalid"), "{err}");
+	}
+}

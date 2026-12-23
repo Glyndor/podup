@@ -69,6 +69,8 @@ mod external_resources;
 mod long_form_refs;
 #[path = "engine_integration/workload/recreate/orphan_sweep.rs"]
 mod orphan_sweep;
+#[path = "engine_integration/workload/lifecycle/out_of_memory.rs"]
+mod out_of_memory;
 #[path = "engine_integration/workload/lifecycle/pause_resume.rs"]
 mod pause_resume;
 #[path = "engine_integration/observe/inspect/port_query.rs"]
@@ -138,6 +140,8 @@ mod lifecycle;
 mod lifecycle_hooks;
 #[path = "engine_integration/observe/logs/logs_attach.rs"]
 mod logs_attach;
+#[path = "engine_integration/workload/hardened/profile.rs"]
+mod profile;
 #[path = "engine_integration/observe/logs/ps_and_logs.rs"]
 mod ps_and_logs;
 #[path = "engine_integration/observe/inspect/ps_query.rs"]
@@ -348,3 +352,6 @@ mod userns_pod;
 #[cfg(unix)]
 #[path = "engine_integration/workload/userns/keep_id_replicas.rs"]
 mod keep_id_replicas;
+
+#[path = "engine_integration/php_deployment.rs"]
+mod php_deployment;

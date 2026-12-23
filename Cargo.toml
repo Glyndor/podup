@@ -127,6 +127,10 @@ name = "config_contract"
 path = "tests/cli/output/config_contract.rs"
 
 [[test]]
+name = "profile_parity"
+path = "tests/cli/profile/parity.rs"
+
+[[test]]
 name = "host_binding_warnings"
 path = "tests/cli/warnings/host_binding_warnings.rs"
 

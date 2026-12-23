@@ -109,11 +109,25 @@ fn health_starting_with_healthcheck_pends() {
 }
 
 #[test]
+fn running_oom_with_starting_healthcheck_stays_pending() {
+	let info = inspect(
+		r#"{"State":{"Status":"running","ExitCode":137,"OOMKilled":true,"Health":{"Status":"starting"}},"Config":{"Healthcheck":{"Test":["CMD","true"]}}}"#,
+	);
+	assert!(matches!(classify_health(&info), HealthVerdict::Pending));
+}
+
+#[test]
 fn health_exited_nonzero_fails() {
 	// A no-healthcheck service that crashed during the wait must fail, not be
 	// reported satisfied (the `up --wait` masking bug).
 	let info = inspect(r#"{"State":{"Status":"exited","ExitCode":7}}"#);
-	assert!(matches!(classify_health(&info), HealthVerdict::Failed(7)));
+	assert!(matches!(
+		classify_health(&info),
+		HealthVerdict::Failed {
+			code: 7,
+			oom_killed: None
+		}
+	));
 }
 
 #[test]
@@ -124,7 +138,85 @@ fn an_earlier_health_does_not_hide_a_failed_exit() {
 	// masked the failure the wait exists to catch.
 	let info =
 		inspect(r#"{"State":{"Status":"exited","ExitCode":7,"Health":{"Status":"healthy"}}}"#);
-	assert!(matches!(classify_health(&info), HealthVerdict::Failed(7)));
+	assert!(matches!(
+		classify_health(&info),
+		HealthVerdict::Failed {
+			code: 7,
+			oom_killed: None
+		}
+	));
+}
+
+#[test]
+fn exited_oom_with_stale_healthy_state_fails_with_oom_details() {
+	let info = inspect(
+		r#"{"State":{"Status":"exited","ExitCode":137,"OOMKilled":true,"Health":{"Status":"healthy"}}}"#,
+	);
+	assert!(matches!(
+		classify_health(&info),
+		HealthVerdict::Failed {
+			code: 137,
+			oom_killed: Some(true)
+		}
+	));
+}
+
+#[test]
+fn classify_health_preserves_oom_killed_on_exited_state() {
+	for (state_field, expected) in [
+		(r#""OOMKilled":true,"#, Some(true)),
+		(r#""OOMKilled":false,"#, Some(false)),
+		("", None),
+	] {
+		let json = format!(r#"{{"State":{{{state_field}"Status":"exited","ExitCode":137}}}}"#);
+		let info = inspect(&json);
+		assert!(matches!(
+			classify_health(&info),
+			HealthVerdict::Failed { code: 137, oom_killed } if oom_killed == expected
+		));
+	}
+	let info = inspect(r#"{"State":{"Status":"exited","ExitCode":0,"OOMKilled":true}}"#);
+	assert!(!matches!(
+		classify_health(&info),
+		HealthVerdict::Failed { .. }
+	));
+}
+
+#[test]
+fn exited_error_reports_memory_only_for_confirmed_oom() {
+	let error = exited_error("proj-web-1", 137, Some(true), None);
+	assert!(
+		matches!(error, crate::error::ComposeError::WaitServiceOutOfMemory { ref container, code: 137, .. } if container == "proj-web-1")
+	);
+	for (code, oom_killed, limit) in [
+		(137, Some(false), Some(536870912)),
+		(137, None, None),
+		(1, None, None),
+	] {
+		let error = exited_error("proj-web-1", code, oom_killed, limit);
+		assert!(
+			matches!(error, crate::error::ComposeError::WaitServiceExited { code: actual, .. } if actual == code)
+		);
+		assert!(!error.to_string().to_lowercase().contains("memory"));
+	}
+	let info = inspect(r#"{"State":{"Status":"exited","ExitCode":9,"OOMKilled":true}}"#);
+	let error = exited_error(
+		"proj-web-1",
+		info.state
+			.as_ref()
+			.and_then(|state| state.exit_code)
+			.unwrap(),
+		info.state.as_ref().and_then(|state| state.oom_killed),
+		memory_limit(&info),
+	);
+	assert!(matches!(
+		error,
+		crate::error::ComposeError::WaitServiceOutOfMemory {
+			code: 9,
+			limit: None,
+			..
+		}
+	));
 }
 
 #[test]
@@ -195,6 +287,9 @@ mod failed_run {
 	const EXITED_0: &str = r#"{"State":{"Status":"exited","ExitCode":0},"Config":{"Healthcheck":{"Test":["CMD","true"]}}}"#;
 	const EXITED_7_STALE_HEALTHY: &str =
 		r#"{"State":{"Status":"exited","ExitCode":7,"Health":{"Status":"healthy"}}}"#;
+	const EXITED_137_OOM: &str = r#"{"State":{"Status":"exited","ExitCode":137,"OOMKilled":true},"HostConfig":{"Memory":536870912}}"#;
+	const EXITED_137_OOM_WITH_LIMIT: &str = EXITED_137_OOM;
+	const EXITED_137_OOM_WITHOUT_LIMIT: &str = r#"{"State":{"Status":"exited","ExitCode":137,"OOMKilled":true},"HostConfig":{"Memory":0}}"#;
 
 	/// A fake where every healthcheck run fails with a 500, and the inspect of
 	/// `proj-web-1` answers `first` for its first `first_reads` reads and `later`
@@ -337,6 +432,112 @@ mod failed_run {
 					if container == "proj-web-1" && *code == 7
 			),
 			"the exit code 7 must be reported, got {error:?}"
+		);
+	}
+
+	#[tokio::test]
+	async fn an_oom_exit_returns_the_memory_error() {
+		let fake = host(1, STARTING, EXITED_137_OOM_WITH_LIMIT);
+		let error = engine(&fake)
+			.wait_services_healthy(&web_file(3), &[])
+			.await
+			.expect_err("confirmed OOM must fail the wait");
+		assert!(
+			matches!(error, ComposeError::WaitServiceOutOfMemory { container, code: 137, limit: Some(536870912) } if container == "proj-web-1")
+		);
+	}
+
+	#[tokio::test]
+	async fn an_oom_without_a_memory_limit_omits_limit_text() {
+		let fake = host(1, STARTING, EXITED_137_OOM_WITHOUT_LIMIT);
+		let error = engine(&fake)
+			.wait_services_healthy(&web_file(3), &[])
+			.await
+			.expect_err("confirmed OOM must fail the wait");
+		assert!(matches!(
+			error,
+			ComposeError::WaitServiceOutOfMemory {
+				code: 137,
+				limit: None,
+				..
+			}
+		));
+		assert!(!error.to_string().contains("limit of"));
+	}
+
+	#[tokio::test]
+	async fn already_exited_oom_skips_healthcheck_run() {
+		let healthcheck_runs = std::sync::Arc::new(AtomicUsize::new(0));
+		let run_counter = std::sync::Arc::clone(&healthcheck_runs);
+		let fake = fake_podman::start(move |method, target| {
+			if method == "GET" && target.contains("/containers/proj-web-1/healthcheck") {
+				run_counter.fetch_add(1, Ordering::SeqCst);
+				return (500, r#"{"message":"healthcheck run failed"}"#.to_string());
+			}
+			if method == "GET" && target.contains("/containers/proj-web-1/json") {
+				return (200, EXITED_137_OOM.to_string());
+			}
+			(404, r#"{"message":"not found"}"#.to_string())
+		});
+		let error = engine(&fake)
+			.wait_services_healthy(&web_file(3), &[])
+			.await
+			.expect_err("an already exited OOM container must fail immediately");
+		assert!(matches!(
+			error,
+			ComposeError::WaitServiceOutOfMemory { container, code: 137, .. }
+				if container == "proj-web-1"
+		));
+		assert_eq!(healthcheck_runs.load(Ordering::SeqCst), 0);
+	}
+
+	/// A fake whose healthcheck run answers 200 with `run`, and whose inspect
+	/// answers `first` for the first read and `later` after that.
+	fn host_answering_run(
+		first: &'static str,
+		later: &'static str,
+		run: &'static str,
+	) -> FakePodman {
+		let reads = AtomicUsize::new(0);
+		fake_podman::start(move |method, target| {
+			if method == "GET" && target.contains("/containers/proj-web-1/healthcheck") {
+				return (200, run.to_string());
+			}
+			if method == "GET" && target.contains("/containers/proj-web-1/json") {
+				let read = reads.fetch_add(1, Ordering::SeqCst);
+				return (200, if read == 0 { first } else { later }.to_string());
+			}
+			(404, r#"{"message":"not found"}"#.to_string())
+		})
+	}
+
+	/// The status-read branch of the poll loop: the run answers `starting`, and
+	/// the container then turns out to be OOM-killed. The wait fails with that
+	/// cause at once, not as a timeout, and the limit is the one the container
+	/// was created with.
+	#[tokio::test]
+	async fn an_oom_found_by_the_status_read_fails_the_wait_with_its_limit() {
+		let fake = host_answering_run(
+			STARTING,
+			EXITED_137_OOM_WITH_LIMIT,
+			r#"{"Status":"starting"}"#,
+		);
+		// No `interval:`, so the wait relies on the status reads alone.
+		let file = crate::parse_str(
+			"services:\n  web:\n    image: x\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      retries: 3\n",
+		)
+		.expect("the fixture parses");
+		let error = engine(&fake)
+			.wait_services_healthy(&file, &[])
+			.await
+			.expect_err("an OOM kill must fail the wait");
+		assert!(
+			matches!(
+				error,
+				ComposeError::WaitServiceOutOfMemory { ref container, code: 137, limit: Some(536870912) }
+					if container == "proj-web-1"
+			),
+			"{error:?}"
 		);
 	}
 }

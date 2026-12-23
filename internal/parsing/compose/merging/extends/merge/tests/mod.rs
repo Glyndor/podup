@@ -5,6 +5,7 @@
 use crate::parse_str;
 
 mod block_lists;
+mod declared_keys;
 mod dedupe;
 mod dependencies;
 mod directives;

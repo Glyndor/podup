@@ -1,0 +1,22 @@
+# Build stage: Composer runs here only. The final image has no Composer,
+# no build tools and no credentials. A private registry credential, if a
+# dependency ever needs one, goes in with `RUN --mount=type=secret`, never ARG or ENV.
+FROM docker.io/library/composer:2@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS deps
+WORKDIR /build
+COPY app/composer.json app/composer.lock ./
+RUN composer install --no-dev --no-scripts --no-plugins --prefer-dist --optimize-autoloader --no-interaction
+
+# Runtime stage: code is root-owned and read-only for the runtime user.
+FROM docker.io/library/php:8.5-fpm-alpine@sha256:5773ad51c021843cfb14c27c52b65ac090eb246ff49e46431379dee1b4cefe9c
+
+COPY php.ini /usr/local/etc/php/php.ini
+COPY www.conf /usr/local/etc/php-fpm.d/www.conf
+
+COPY --from=deps /build/vendor /var/www/app/vendor
+COPY app/public /var/www/app/public
+RUN chmod -R a-w /var/www/app \
+ && install -d -o 82 -g 82 -m 0755 /var/lib/app/uploads \
+ && install -d -o 82 -g 82 -m 0700 /var/lib/php/sessions
+
+# www-data in the alpine image is uid/gid 82. Numeric, so no name lookup is needed.
+USER 82:82

@@ -304,6 +304,20 @@ pub(in crate::parsing::compose) fn merge_service(
 		isolation: override_svc.isolation.or(base.isolation),
 		provider: override_svc.provider.or(base.provider),
 		use_api_socket: override_svc.use_api_socket.or(base.use_api_socket),
+		profile: override_svc.profile.or(base.profile),
+		declared_keys: {
+			// The union: a key either file declared was declared, and an
+			// explicit empty list in the later file does not erase the
+			// earlier file's declaration.
+			let mut keys = base.declared_keys;
+			keys.extend(override_svc.declared_keys);
+			keys
+		},
+		profile_filled: {
+			let mut fills = base.profile_filled;
+			fills.extend(override_svc.profile_filled);
+			fills
+		},
 		unknown: {
 			// Keep unknown keys from both sides so a typo in either the base or
 			// the overriding service is still surfaced; the override wins on

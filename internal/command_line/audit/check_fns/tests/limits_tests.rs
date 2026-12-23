@@ -88,6 +88,89 @@ services:
 }
 
 // ---------------------------------------------------------------------------
+// oom_kill_disable
+// ---------------------------------------------------------------------------
+
+#[test]
+fn audit_oom_kill_disable_flags_when_true() {
+	let yaml = r#"
+services:
+  web:
+    image: alpine:3.20
+    oom_kill_disable: true
+"#;
+	let findings = report_for(yaml);
+	let hits: Vec<&str> = findings
+		.iter()
+		.filter(|f| f.check == "oom_kill_disable")
+		.map(|f| f.reason.as_str())
+		.collect();
+	assert_eq!(
+		hits.len(),
+		1,
+		"oom_kill_disable: true must fire exactly once: {findings:#?}"
+	);
+	// The reason names the cgroup version: the switch is inert on cgroups
+	// v2, so the operator has to know the protection is not there.
+	assert!(
+		hits[0].contains("cgroups v2"),
+		"the reason must name cgroups v2: {:?}",
+		hits[0]
+	);
+}
+
+#[test]
+fn audit_oom_kill_disable_passes_when_false() {
+	let yaml = r#"
+services:
+  web:
+    image: alpine:3.20
+    oom_kill_disable: false
+"#;
+	let findings = report_for(yaml);
+	assert!(
+		!findings.iter().any(|f| f.check == "oom_kill_disable"),
+		"oom_kill_disable: false must pass: {findings:#?}"
+	);
+}
+
+#[test]
+fn audit_oom_kill_disable_passes_when_absent() {
+	let yaml = r#"
+services:
+  web:
+    image: alpine:3.20
+"#;
+	let findings = report_for(yaml);
+	assert!(
+		!findings.iter().any(|f| f.check == "oom_kill_disable"),
+		"an absent oom_kill_disable must pass: {findings:#?}"
+	);
+}
+
+#[test]
+fn audit_oom_kill_disable_flags_only_true_service() {
+	let yaml = r#"
+services:
+  web:
+    image: alpine:3.20
+    oom_kill_disable: true
+  db:
+    image: alpine:3.20
+  job:
+    image: alpine:3.20
+    oom_kill_disable: false
+"#;
+	let findings = report_for(yaml);
+	let hits: Vec<_> = findings
+		.iter()
+		.filter(|f| f.check == "oom_kill_disable")
+		.collect();
+	assert_eq!(hits.len(), 1, "expected one finding: {findings:#?}");
+	assert_eq!(hits[0].service, "web");
+}
+
+// ---------------------------------------------------------------------------
 // #1743: audit must read the resolved value the engine will use
 // ---------------------------------------------------------------------------
 //
