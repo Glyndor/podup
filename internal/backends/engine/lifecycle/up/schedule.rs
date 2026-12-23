@@ -12,6 +12,7 @@ use crate::compose::types::ComposeFile;
 use crate::error::Result;
 
 use crate::engine::lifecycle::up::readiness::SharedReady;
+use crate::engine::lifecycle::up::restart_dependents::ServiceOutcome;
 use crate::engine::lifecycle::{Engine, ExistingContainer};
 
 impl Engine {
@@ -32,7 +33,7 @@ impl Engine {
 		force_recreate: bool,
 		start: bool,
 		readiness: &HashMap<String, SharedReady<'_>>,
-	) -> Result<()> {
+	) -> Result<HashMap<String, ServiceOutcome>> {
 		// Per-service scheduling, not level barriers. A service starts as soon
 		// as *its own* dependencies are up, rather than waiting for every
 		// service in the level ahead of it.
@@ -140,11 +141,11 @@ impl Engine {
 					)
 					.await;
 				match result {
-					Ok(()) => {
+					Ok(action) => {
 						if let Some(tx) = done.get(*name) {
 							let _ = tx.send(Some(true));
 						}
-						Ok(())
+						Ok((name.to_string(), action))
 					}
 					// Every dependent of this service declared it optional, so
 					// its failure is a warning and the dependents are released.
@@ -154,14 +155,14 @@ impl Engine {
 						if let Some(tx) = done.get(*name) {
 							let _ = tx.send(Some(false));
 						}
-						Ok(())
+						Ok((name.to_string(), ServiceOutcome::default()))
 					}
 					Err(e) => Err(e),
 				}
 			}
 		});
-		futures_util::future::try_join_all(started).await?;
-		Ok(())
+		let actions = futures_util::future::try_join_all(started).await?;
+		Ok(actions.into_iter().collect())
 	}
 }
 

@@ -68,3 +68,6 @@ mod up_dry_run;
 
 #[cfg(all(test, unix))]
 mod up_scale_down;
+
+#[cfg(all(test, unix))]
+mod restart;

@@ -7,6 +7,7 @@
 //! here (a row that never leaves `Working`, and a count that disagrees with the
 //! rows) are invisible in a screenshot.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// What kind of thing a row is about. The noun printed in the first column, and
@@ -152,10 +153,18 @@ impl Board {
 	/// be worse than a board that grows by one.
 	pub fn start(&mut self, kind: Kind, name: &str, verb: &str, now: Instant) -> InsertedAt {
 		if let Some(idx) = self.index_of(kind, name) {
-			let row = &mut self.rows[idx];
-			row.state = State::Working(verb.to_string());
-			row.started.get_or_insert(now);
-			return InsertedAt::Existing(idx);
+			// A row that already left the live region was printed as permanent
+			// history. Reusing it would make this second piece of work on the
+			// same resource invisible: the row is in neither the live region nor
+			// the next completed prefix, so the event is never drawn. The `up`
+			// cascade restarting a container the up walk already closed and
+			// flushed is exactly that case, so it gets a row of its own.
+			if idx >= self.flushed {
+				let row = &mut self.rows[idx];
+				row.state = State::Working(verb.to_string());
+				row.started.get_or_insert(now);
+				return InsertedAt::Existing(idx);
+			}
 		}
 		self.rows.push(Row {
 			kind,
@@ -186,7 +195,11 @@ impl Board {
 		let anchor_idx = self
 			.index_of(anchor_kind, anchor_name)
 			.unwrap_or(self.rows.len());
-		if let Some(idx) = self.index_of(kind, name) {
+		// A row that already left the live region is history: it is neither
+		// moved nor reused, and a fresh row is inserted instead. Insertions never
+		// go before `flushed`, or the new row would count as printed.
+		let live = self.index_of(kind, name).filter(|&idx| idx >= self.flushed);
+		if let Some(idx) = live {
 			// Already on the board. If it sits at or before the anchor, the
 			// order is already right and we only need to flip its state.
 			if idx <= anchor_idx {
@@ -199,7 +212,7 @@ impl Board {
 			// the image reads as the prerequisite of the container it lives
 			// for.
 			let row = self.rows.remove(idx);
-			let insert_at = anchor_idx.min(self.rows.len());
+			let insert_at = anchor_idx.min(self.rows.len()).max(self.flushed);
 			self.rows.insert(insert_at, row);
 			let row = &mut self.rows[insert_at];
 			row.state = State::Working(verb.to_string());
@@ -207,7 +220,7 @@ impl Board {
 			return InsertedAt::Existing(insert_at);
 		}
 		// Not on the board yet. Insert a fresh row just before the anchor.
-		let insert_at = anchor_idx.min(self.rows.len());
+		let insert_at = anchor_idx.min(self.rows.len()).max(self.flushed);
 		self.rows.insert(
 			insert_at,
 			Row {
@@ -225,16 +238,22 @@ impl Board {
 	/// seeded or started: most of the 21 existing call sites report only an
 	/// ending, so this has to work without a matching `start`.
 	pub fn finish(&mut self, kind: Kind, name: &str, verb: &str, now: Instant) {
-		let idx = self.index_of(kind, name).unwrap_or_else(|| {
-			self.rows.push(Row {
-				kind,
-				name: name.to_string(),
-				state: State::Pending,
-				started: None,
-				elapsed: None,
+		// A finish on a row that already left the live region (a closing verb with
+		// no `start`, as `progress_line` sends) gets a row of its own, the same rule
+		// `start` follows: a flushed row is history and cannot be rewritten.
+		let idx = self
+			.index_of(kind, name)
+			.filter(|&idx| idx >= self.flushed)
+			.unwrap_or_else(|| {
+				self.rows.push(Row {
+					kind,
+					name: name.to_string(),
+					state: State::Pending,
+					started: None,
+					elapsed: None,
+				});
+				self.rows.len() - 1
 			});
-			self.rows.len() - 1
-		});
 		let row = &mut self.rows[idx];
 		row.elapsed = row.started.map(|s| now.saturating_duration_since(s));
 		row.state = State::Done(verb.to_string());
@@ -268,22 +287,32 @@ impl Board {
 	/// How many resources have finished, and how many there are in total: the
 	/// `3/6` in the summary line.
 	pub fn tally(&self) -> (usize, usize) {
-		(
-			self.rows
-				.iter()
-				.filter(|r| matches!(r.state, State::Done(_)))
-				.count(),
-			self.rows.len(),
-		)
+		// A resource is counted once, however many rows it has left: a container
+		// restarted after it was printed has a row of its own, and the latest
+		// row of a resource decides whether it is finished.
+		let mut latest: HashMap<(Kind, &str), bool> = HashMap::new();
+		for row in &self.rows {
+			latest.insert(
+				(row.kind, row.name.as_str()),
+				matches!(row.state, State::Done(_)),
+			);
+		}
+		(latest.values().filter(|done| **done).count(), latest.len())
 	}
 
+	/// The last row for this resource, so `finish` closes the row the most
+	/// recent `start` opened, not an older one that was flushed before it.
 	fn index_of(&self, kind: Kind, name: &str) -> Option<usize> {
 		self.rows
 			.iter()
-			.position(|r| r.kind == kind && r.name == name)
+			.rposition(|r| r.kind == kind && r.name == name)
 	}
 }
 
 #[cfg(test)]
 #[path = "board_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "board_order_tests.rs"]
+mod order_tests;

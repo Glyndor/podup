@@ -8,12 +8,16 @@ mod left_created;
 mod prefetch;
 mod preflight;
 mod readiness;
+mod restart_dependents;
 mod schedule;
 mod up_one;
 
 // The fake Podman it talks to is a Unix socket server.
 #[cfg(all(test, unix))]
 mod option_tests;
+
+#[cfg(test)]
+mod restart_dependents_tests;
 
 use std::collections::HashMap;
 
@@ -326,7 +330,8 @@ impl Engine {
 			// dependents in a level don't each run the same container's healthcheck.
 			let readiness = self.build_readiness_map(file, &enabled, &target_set, start);
 
-			self.start_services_by_dependency(
+			let actions = self
+				.start_services_by_dependency(
 				&levels,
 				file,
 				&enabled,
@@ -368,6 +373,14 @@ impl Engine {
 				// service turns a 10-service reconciliation into one rather
 				// than 11 GETs.
 				self.remove_surplus_replicas(svc, service, target, &existing)
+					.await?;
+			}
+
+			// The dependencies are up and settled, so a dependent that declares
+			// `restart: true` on a container this run replaced is restarted now,
+			// as `restart` would. Only `up` (not `create`) starts anything.
+			if start {
+				self.restart_replaced_dependents(file, &actions, &enabled, no_deps)
 					.await?;
 			}
 

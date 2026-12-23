@@ -149,3 +149,6 @@ mod tests;
 
 #[cfg(all(test, unix))]
 mod pre_stop_tests;
+
+#[cfg(all(test, unix))]
+mod pre_stop_budget_tests;

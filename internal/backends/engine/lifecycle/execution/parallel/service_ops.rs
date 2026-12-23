@@ -40,8 +40,13 @@ impl Engine {
 				Some(id) => ContainerTarget::Id(id),
 				None => ContainerTarget::Name(&container_name),
 			};
-			self.run_pre_stop(&container_name, target.as_str(), pre_stop)
-				.await;
+			self.run_pre_stop(
+				&container_name,
+				target.as_str(),
+				pre_stop,
+				crate::engine::lifecycle::targets::stop_deadline(grace),
+			)
+			.await;
 			match self
 				.stop_container_target(&container_name, target, grace)
 				.await
@@ -95,9 +100,12 @@ impl Engine {
 		done: &str,
 		acted: &std::sync::atomic::AtomicBool,
 	) -> Result<()> {
+		// One budget for the hooks and the restart request of this service: the
+		// `restart` deadline, which also bounds a hook whose output never ends.
+		let deadline = restart_deadline(grace)?;
 		let mut first_err: Option<ComposeError> = None;
 		for container_name in container_names {
-			self.run_pre_stop(&container_name, &container_name, pre_stop)
+			self.run_pre_stop(&container_name, &container_name, pre_stop, deadline)
 				.await;
 			// Single atomic restart (no visible stopped window) instead of a
 			// stop+start round-trip.
@@ -118,7 +126,7 @@ impl Engine {
 					&container_name,
 					done,
 					LifecycleGoal::Running,
-					restart_deadline(grace)?,
+					deadline,
 				)
 				.await
 			{

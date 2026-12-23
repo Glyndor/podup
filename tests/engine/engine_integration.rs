@@ -127,6 +127,7 @@ mod exec_query;
 mod host_limits;
 #[path = "engine_integration/workload/dependencies/implicit_dependencies.rs"]
 mod implicit_dependencies;
+
 #[path = "engine_integration/compose_files/include_extends.rs"]
 mod include_extends;
 #[path = "engine_integration/compose_files/label_file_safety.rs"]
@@ -151,6 +152,8 @@ mod service_selection;
 mod target_services;
 #[path = "engine_integration/workload/recreate/up_recreate_policy.rs"]
 mod up_recreate_policy;
+#[path = "engine_integration/workload/dependencies/up_restart_dependents.rs"]
+mod up_restart_dependents;
 
 #[cfg(all(unix, feature = "test-helpers"))]
 #[path = "engine_integration/libpod_origin/libpod_origin_form_helpers.rs"]
