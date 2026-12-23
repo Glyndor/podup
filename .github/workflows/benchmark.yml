@@ -1,41 +1,32 @@
-# Compose-tool benchmark.
+# Compose-tool benchmark: harness check.
 #
-# The published numbers must come from a controlled runner (a self-hosted runner
-# or the maintainer's machine), never a shared GitHub runner; shared runners are
-# too noisy to be trustworthy. So this workflow has two jobs:
+# The published numbers are measured by hand on the maintainer's machine, with
+# the command documented under "Producing the published numbers" in
+# bench/README.md. They are never produced by this workflow. No shared GitHub
+# runner and no runner attached to this public repository may run them: shared
+# runners are too noisy, and a runner attached to a public repository would let a
+# pull request run its code on the maintainer's machine.
 #
-#   smoke      runs on a shared GitHub runner and validates the harness itself:
-#                shell syntax, Python syntax, and the aggregation stats path run
-#                against inline sample rows. It does NOT install Podman or drive
-#                podup: ubuntu-latest ships a Podman older than podup's floor
-#                (Podman >= 6.2.0), so a shared-runner engine run would either fail
-#                or exercise an unsupported configuration. It produces NO
-#                published numbers and proves nothing about podup on real Podman.
-#   benchmark  runs on a self-hosted runner (manual dispatch) over the full suite
-#                and uploads the report artifact.
+# This workflow only checks the harness itself: shell syntax, Python syntax, the
+# aggregation stats path against inline sample rows, and that the timer resolves
+# below 10 ms. It does NOT install Podman or drive podup: ubuntu-latest ships a
+# Podman older than podup's floor (Podman >= 6.2.0), so a shared-runner engine run
+# would either fail or exercise an unsupported configuration. It produces NO
+# published numbers and proves nothing about podup on real Podman.
 name: benchmark
 
 # Three triggers, three questions:
 # pull_request (with paths): did this PR break the harness code itself?
-# workflow_dispatch: starts the engine job on the self-hosted runner; the
-#                    `version` input picks which GitHub release asset to download.
-# monthly schedule: reruns only the smoke job, which the freshness watcher in
-#                   ci.yml reads to see that the schedule is alive. It starts
-#                   no engine run and produces no measurement.
+# workflow_dispatch: reruns the harness check by hand, without a pull request.
+# monthly schedule: reruns the harness check, which the freshness watcher reads
+#                   to see that the schedule is alive. It produces no measurement.
 on:
   # The harness checks only guard anything if they run when the harness changes.
-  # The engine job below stays dispatch-only: it needs the bench runner.
   pull_request:
     paths:
       - "bench/**"
       - ".github/workflows/benchmark.yml"
   workflow_dispatch:
-    inputs:
-      version:
-        description: "podup release tag to download (e.g. v5.10.3), or 'latest'"
-        required: false
-        default: "latest"
-        type: string
   schedule:
     - cron: "0 4 1 * *" # monthly
 
@@ -81,49 +72,3 @@ jobs:
             if ($2 <= 0 || $2 > 4096) { print "max RSS implausible for /bin/true (KB): " $2; exit 1 }
             if ($4 != 0) { print "exit code should be 0, got " $4; exit 1 }
           }'
-
-  benchmark:
-    runs-on: [self-hosted, bench]
-    # Bound: no successful scheduled run in the last three to measure; bounded generously and to be tightened from the first. Ten times that, rounded up, never under ten
-    # minutes; the six-hour default is what a hang would otherwise cost.
-    timeout-minutes: 90
-    if: github.event_name == 'workflow_dispatch'
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Download the published podup release asset
-        # The published numbers must come from the binary users install, not
-        # from `cargo build --release` on the runner: on a glibc host the local
-        # build links dynamically and reports about twice the RSS of the
-        # static release asset. Downloading the asset, verifying it against
-        # SHA256SUMS and chmod-ing it gives the same bytes the published
-        # numbers describe.
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version || 'latest' }}
-        run: |
-          mkdir -p dist
-          # `latest` is the default selection in `gh release download` when no
-          # tag is passed; passing it as an argument makes gh look for a
-          # release literally tagged `latest`, which does not exist.
-          if [ "$VERSION" = "latest" ]; then
-            gh release download --repo "$GITHUB_REPOSITORY" \
-              -p podup-linux-x86_64 -p SHA256SUMS -D dist
-          else
-            gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" \
-              -p podup-linux-x86_64 -p SHA256SUMS -D dist
-          fi
-          cd dist && sha256sum -c --ignore-missing SHA256SUMS
-          chmod +x podup-linux-x86_64
-      - name: Run the full suite
-        run: PODUP_BIN=dist/podup-linux-x86_64 bash bench/run.sh --iters 12 --warmup 2 --cores 2-9
-      - name: Aggregate
-        run: python3 bench/report/aggregate.py
-      - name: Upload report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: benchmark-report
-          path: bench/results/

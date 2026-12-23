@@ -40,9 +40,9 @@ A podup loss is published exactly like a podup win.
   is annotated `[F failed of N]` and the aggregator exits 1 unless
   `--allow-failures` is passed. The report and `summary.json` are still written
   so the evidence is kept.
-- **Controlled environment.** The real run happens on a dedicated/self-hosted
-  runner or the maintainer's machine, with the CPU governor pinned and the tool
-  process taskset-pinned to reduce variance. **Shared CI runners are too noisy for
+- **Controlled environment.** The real run happens on the maintainer's machine,
+  by hand, with the CPU governor pinned and the tool process taskset-pinned to
+  reduce variance (see "Producing the published numbers" below). **Shared CI runners are too noisy for
   published numbers**: CI only checks the harness (`bash -n`, a Python
   compile, `aggregate.py --self-test` on fixture rows, and a build of `timeit`
   with an assertion that it resolves `/bin/true` below 10 ms), never running the
@@ -178,6 +178,35 @@ Two report tables, by intent:
   docker-compose against the Docker daemon (rootful). This is what a user of
   each stack sees, and the engines differ, so it is not a pure tool
   comparison. Only rendered when `docker-compose-docker` has rows.
+
+## Producing the published numbers
+
+The published numbers come from the maintainer's machine, never from a CI
+runner. CI does not run the scenarios, and no runner attached to this public
+repository may run them. The run is made by hand from a checkout of the
+repository, in this order:
+
+```
+# 1. Fetch the release asset that users install and check it against SHA256SUMS
+#    (use a tag such as v5.10.3, or `latest`).
+mkdir -p dist
+gh release download <tag-or-latest> --repo Glyndor/podup \
+  -p podup-linux-x86_64 -p SHA256SUMS -D dist
+(cd dist && sha256sum -c --ignore-missing SHA256SUMS && chmod +x podup-linux-x86_64)
+
+# 2. Run every scenario: 12 iterations per cell, the first 2 discarded as warm-up,
+#    tool processes pinned to cores 2-9.
+PODUP_BIN=dist/podup-linux-x86_64 bash bench/run.sh --iters 12 --warmup 2 --cores 2-9
+
+# 3. Aggregate the raw rows into the report. This fails on any failed cell
+#    unless --allow-failures is passed; review those cells before publishing.
+python3 bench/report/aggregate.py
+```
+
+The report lands in `bench/results/` (`report.md`, `summary.json`, `raw.csv` and
+`env.txt`). Nothing there is committed. The numbers copied into
+`docs/benchmarks.md` come from that report, together with the host details and
+the method that produced them.
 
 ## Budgets
 
