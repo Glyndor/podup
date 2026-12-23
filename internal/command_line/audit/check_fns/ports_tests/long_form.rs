@@ -79,12 +79,11 @@ services:
 	);
 }
 
-/// Long form with `target` but no `published` is the long-form
-/// mirror of `expose:`: the port is exposed to peers but not
-/// published on the host, so neither the warning nor the audit
-/// finding fires.
+/// Long form with `target` but no `published`: the engine assigns the host
+/// port, so the port is published on every interface and the audit flags it
+/// with the engine-assigned label.
 #[test]
-fn audit_port_published_on_all_interfaces_passes_long_without_published() {
+fn audit_port_published_on_all_interfaces_flags_long_without_published() {
 	let yaml = r#"
 services:
   db:
@@ -94,9 +93,10 @@ services:
 "#;
 	let findings = report_for(yaml);
 	assert!(
-		!findings
+		findings
 			.iter()
-			.any(|f| f.check == "port_published_on_all_interfaces"),
-		"long form without published must not fire: {findings:#?}"
+			.any(|f| f.check == "port_published_on_all_interfaces"
+				&& f.reason.contains("an engine-assigned host port")),
+		"long form without published must fire with the engine-assigned label: {findings:#?}"
 	);
 }

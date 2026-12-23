@@ -1,5 +1,12 @@
 use crate::compose::types::{ComposeFile, PortMapping, Service};
 
+/// The host label of a port whose host side the engine picks: a `ports:`
+/// entry with no host port (`"9000"`, `":9000"`, long form without
+/// `published`). Podman and Docker bind such a port on the host with a port
+/// of their own choosing, so it is published, just not to a number the
+/// operator wrote down.
+pub(crate) const ENGINE_ASSIGNED: &str = "engine-assigned";
+
 /// One port the parse-time port-exposure warning flags. Returned by
 /// [`ports_published_on_all_interfaces`] so the audit module can build
 /// its findings from the same notion of "published on every interface"
@@ -37,22 +44,34 @@ pub(crate) struct PortExposure {
 ///   flagging it would only train the reader to ignore the warning,
 ///   the same argument the diagnostic comment above
 ///   [`port_published_on_all_interfaces`] makes.
-/// - Short form with 0 colons (`"5432"`): not flagged. Container-only
-///   is the short-form mirror of `expose:`, not a publish.
+/// - Short form with 0 colons (`"5432"`) or an empty host (`":5432"`):
+///   flagged with the host label [`ENGINE_ASSIGNED`]. The engine picks the
+///   host port, so the container port is published on every interface.
+///   `expose:` is a different field and is never read here.
 /// - Short form `[::1]:5432:5432`: not flagged. IPv6 carries its own
 ///   host-IP detection; the `[` is the marker.
 /// - Long form with `published` but no `host_ip`: flagged.
 /// - Long form with `host_ip` set (any non-empty value, including
 ///   `0.0.0.0` or a private LAN address like `192.168.1.10`): not
 ///   flagged. Same argument: an explicit bind is a decision.
-/// - Long form with no `published`: not flagged. The port is exposed,
-///   not published on the host.
+/// - Long form with no `published` and no `host_ip`: flagged with the host
+///   label [`ENGINE_ASSIGNED`], for the same reason as the short forms.
+/// - A bare `":"` or an empty long-form target is malformed: not flagged.
 pub(crate) fn ports_published_on_all_interfaces(file: &ComposeFile) -> Vec<PortExposure> {
 	let mut out = Vec::new();
 	for (service, def) in &file.services {
 		out.extend(ports_published_on_all_interfaces_in(service, def));
 	}
 	out
+}
+
+/// A container port the engine publishes on a host port of its own choosing.
+fn engine_assigned(service: &str, cont: &str) -> PortExposure {
+	PortExposure {
+		service: service.to_string(),
+		host: ENGINE_ASSIGNED.to_string(),
+		cont: Some(cont.to_string()),
+	}
 }
 
 /// The same predicate, scoped to one container.
@@ -74,44 +93,50 @@ pub(crate) fn ports_published_on_all_interfaces_in(
 				if no_proto.starts_with('[') {
 					continue;
 				}
-				let colon_count = no_proto.chars().filter(|&c| c == ':').count();
-				// 0 colons = container-only (expose, not publish).
-				// 2+ colons = ip:host:container (has IP).
-				// 1 colon = host:container without IP.
-				if colon_count == 1 {
-					let mut parts = no_proto.split(':');
-					let host = parts.next().unwrap_or("").to_string();
-					let cont = parts.next().unwrap_or("").to_string();
-					if host.is_empty() {
-						// Malformed port string; skip rather than emit a
-						// finding with an empty label.
-						continue;
+				// 2+ colons = ip:host:container (has IP): not flagged.
+				if no_proto.chars().filter(|&c| c == ':').count() >= 2 {
+					continue;
+				}
+				let mut parts = no_proto.split(':');
+				let first = parts.next().unwrap_or("");
+				match parts.next() {
+					// `"9000"`: container port only; the engine picks the host port.
+					None => {
+						if !first.is_empty() {
+							out.push(engine_assigned(service, first));
+						}
 					}
-					out.push(PortExposure {
+					// `":9000"`: the same, with the host side left empty.
+					Some(cont) if first.is_empty() => {
+						if !cont.is_empty() {
+							out.push(engine_assigned(service, cont));
+						}
+					}
+					// `host:container` with no IP: flagged. A bare `":"` falls
+					// through the empty-host arm above and is skipped.
+					Some(cont) => out.push(PortExposure {
 						service: service.to_string(),
-						host,
-						cont: Some(cont),
-					});
+						host: first.to_string(),
+						cont: Some(cont.to_string()),
+					}),
 				}
 			}
 			PortMapping::Long {
-				published: Some(p),
-				host_ip,
-				..
+				published, host_ip, ..
 			} => {
 				let explicit = host_ip.as_deref().is_some_and(|s| !s.trim().is_empty());
-				if !explicit {
-					out.push(PortExposure {
-						service: service.to_string(),
-						host: p.as_str_val(),
-						cont: None,
-					});
+				if explicit {
+					continue;
 				}
-			}
-			PortMapping::Long {
-				published: None, ..
-			} => {
-				// No `published` = port is exposed, not published on host.
+				let host = match published {
+					Some(p) => p.as_str_val(),
+					None => ENGINE_ASSIGNED.to_string(),
+				};
+				out.push(PortExposure {
+					service: service.to_string(),
+					host,
+					cont: None,
+				});
 			}
 		}
 	}
@@ -139,7 +164,10 @@ pub(crate) fn ports_published_on_all_interfaces_in(
 /// - Short form with 1 colon (`"5432:5432"`): not flagged here. No IP,
 ///   so no wildcard to match; the all-interfaces check covers it.
 /// - Short form with 0 colons (`"5432"`): not flagged. Container-only.
-/// - Long form with `host_ip` exactly `0.0.0.0` or `::`: flagged.
+/// - Short form `0.0.0.0::9000` (wildcard IP, empty host port): flagged
+///   with the host label [`ENGINE_ASSIGNED`].
+/// - Long form with `host_ip` exactly `0.0.0.0` or `::`: flagged; with no
+///   `published` the host label is [`ENGINE_ASSIGNED`].
 /// - Long form with `host_ip` set to any other value: not flagged.
 /// - Long form with no `host_ip` or empty `host_ip`: not flagged here.
 ///   The all-interfaces check covers "no IP".
@@ -165,11 +193,18 @@ pub(crate) fn ports_published_on_wildcard_in(service: &str, def: &Service) -> Ve
 				let Some((host, cont)) = wildcard_short_port(no_proto) else {
 					continue;
 				};
-				if host.is_empty() {
+				if cont.is_empty() {
 					// Malformed port string; skip rather than emit a
 					// finding with an empty label.
 					continue;
 				}
+				// An empty host port under an explicit wildcard is still a
+				// wildcard publication: the engine picks the host port.
+				let host = if host.is_empty() {
+					ENGINE_ASSIGNED.to_string()
+				} else {
+					host
+				};
 				out.push(PortExposure {
 					service: service.to_string(),
 					host,
@@ -177,14 +212,18 @@ pub(crate) fn ports_published_on_wildcard_in(service: &str, def: &Service) -> Ve
 				});
 			}
 			PortMapping::Long {
-				published: Some(p),
+				published,
 				host_ip: Some(ip),
 				..
 			} => {
 				if is_wildcard_long(ip) {
+					let host = match published {
+						Some(p) => p.as_str_val(),
+						None => ENGINE_ASSIGNED.to_string(),
+					};
 					out.push(PortExposure {
 						service: service.to_string(),
-						host: p.as_str_val(),
+						host,
 						cont: None,
 					});
 				}
@@ -269,14 +308,23 @@ pub(super) fn port_published_on_all_interfaces(
 	for (name, service) in units {
 		for exposure in ports_published_on_all_interfaces_in(name, service) {
 			let fix = match &exposure.cont {
+				Some(cont) if exposure.host == ENGINE_ASSIGNED => {
+					format!("\"127.0.0.1::{cont}\"")
+				}
 				Some(cont) => format!("\"127.0.0.1:{host}:{cont}\"", host = exposure.host),
 				None => "host_ip: \"127.0.0.1\"".to_string(),
 			};
+			let what = match (exposure.host.as_str(), &exposure.cont) {
+				(ENGINE_ASSIGNED, Some(cont)) => {
+					format!("container port {cont} with an engine-assigned host port")
+				}
+				(ENGINE_ASSIGNED, None) => "an engine-assigned host port".to_string(),
+				(host, _) => format!("port {host}"),
+			};
 			out.push(format!(
-				"service '{service}': port {host} is published on every \
+				"service '{service}': {what} is published on every \
 				 interface; use {fix} to keep it on the host",
 				service = exposure.service,
-				host = exposure.host,
 			));
 		}
 	}

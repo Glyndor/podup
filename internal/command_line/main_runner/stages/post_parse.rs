@@ -110,6 +110,10 @@ pub(crate) fn render_audit(
 		strict,
 		format,
 		wildcard_binds,
+		default_network,
+		network_not_internal,
+		external_network_unknown,
+		fail_on,
 		..
 	} = &cli.command
 	else {
@@ -131,6 +135,15 @@ pub(crate) fn render_audit(
 	if *wildcard_binds {
 		opt_in.push("--wildcard-binds");
 	}
+	if *default_network {
+		opt_in.push("--default-network");
+	}
+	if *network_not_internal {
+		opt_in.push("--network-not-internal");
+	}
+	if *external_network_unknown {
+		opt_in.push("--external-network-unknown");
+	}
 	let report = audit::audit_containers(&resolved, &base_dir, &containers, &opt_in);
 	let output = match format {
 		AuditFormat::Table => audit::render_table(&containers, &report),
@@ -139,7 +152,15 @@ pub(crate) fn render_audit(
 	if !audit::output_complete(output)? {
 		return Ok(());
 	}
-	if *strict && report.has_findings() {
+	// `--fail-on LEVEL` exits 1 when a finding reaches LEVEL (inclusive);
+	// `--strict` exits 1 on any finding. Either condition is enough.
+	let reached_level = fail_on.is_some_and(|level| {
+		report
+			.findings
+			.iter()
+			.any(|finding| finding.severity >= level)
+	});
+	if (*strict && report.has_findings()) || reached_level {
 		std::process::exit(1);
 	}
 	Ok(())

@@ -96,10 +96,11 @@ services:
 	);
 }
 
-/// Long form with `target` but no `published`: the port is exposed,
-/// not published on the host. Neither check fires.
+/// No `published` but an explicit wildcard `host_ip`: the engine assigns the
+/// host port and the bind is still a wildcard, so the wildcard check fires
+/// with the engine-assigned label.
 #[test]
-fn audit_port_published_on_wildcard_passes_long_without_published() {
+fn audit_port_published_on_wildcard_flags_long_wildcard_without_published() {
 	let yaml = r#"
 services:
   db:
@@ -109,8 +110,15 @@ services:
         host_ip: 0.0.0.0
 "#;
 	let findings = report_for(yaml);
+	let reasons = wildcard_reasons(&findings);
+	assert_eq!(
+		reasons.len(),
+		1,
+		"one wildcard finding expected: {findings:#?}"
+	);
 	assert!(
-		wildcard_reasons(&findings).is_empty(),
-		"long form without published must not fire: {findings:#?}"
+		reasons[0].contains("an engine-assigned host port"),
+		"reason must name the engine-assigned host port: {}",
+		reasons[0]
 	);
 }

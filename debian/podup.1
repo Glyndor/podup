@@ -303,9 +303,16 @@ environment variables, unpinned images and similar) and print one row per
 service. Read-only: it never contacts Podman and changes nothing that \fBup\fR
 does. \fB\-\-format\fR selects \fItable\fR or \fIjson\fR, \fB\-\-strict\fR exits 1
 when any finding is present so it can fail CI, \fB\-\-wildcard\-binds\fR enables
-the opt-in \fBport_published_on_wildcard\fR check, and \fB\-\-list\-checks\fR
-prints the checks this build carries and exits without reading a compose file
-(it conflicts with \fB\-\-strict\fR and \fB\-\-wildcard\-binds\fR).
+the opt-in \fBport_published_on_wildcard\fR check. \fB\-\-fail\-on\fR \fILEVEL\fR exits 1 when any finding is at or above \fIlow\fR,
+\fImedium\fR, \fIhigh\fR or \fIcritical\fR. \fB\-\-default\-network\fR,
+\fB\-\-network\-not\-internal\fR and \fB\-\-external\-network\-unknown\fR enable
+the opt-in checks of the same names, which report a service that joins the
+project default network, one attached to a network without \fBinternal: true\fR,
+and one attached to an external network whose definition is not in the file.
+\fB\-\-list\-checks\fR prints the checks this build carries and exits without
+reading a compose file (it conflicts with \fB\-\-wildcard\-binds\fR,
+\fB\-\-fail\-on\fR, \fB\-\-default\-network\fR,
+\fB\-\-network\-not\-internal\fR and \fB\-\-external\-network\-unknown\fR).
 .TP
 .B generate quadlet \fR[\fB\-o\fR \fIDIR\fR]
 Translate the compose file into Podman Quadlet unit files (one \fB.container\fR

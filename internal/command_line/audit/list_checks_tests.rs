@@ -7,11 +7,15 @@
 //! carries. The contract ("the listing prints ids a finding can emit, and
 //! vice versa") reads from a single source: `CHECK_REGISTRY`. These tests
 //! pin it without coupling to the listing renderer's bytes.
+//!
+//! The severity of a check is pinned the same way: the registry's
+//! (id, severity) pairs, the severity the listing prints, and the severity
+//! every finding carries are all read from the one registry entry.
 
 use podup::parse_str;
 
 #[allow(unused_imports)]
-use super::checks::CHECK_REGISTRY;
+use super::checks::{Severity, CHECK_REGISTRY};
 use super::{audit_file, render_list_checks_json_to, render_list_checks_table_to};
 
 /// Every opt-in flag the registry declares. Building this list by
@@ -22,7 +26,65 @@ use super::{audit_file, render_list_checks_json_to, render_list_checks_table_to}
 /// finding set. Hand-edited here on purpose: the in-binary drift
 /// test is the only gate that catches a registry whose opt-in marker
 /// is set but whose flag never reaches `audit_file` (`#1881`).
-const ALL_OPT_IN: &[&str] = &["--wildcard-binds"];
+const ALL_OPT_IN: &[&str] = &[
+	"--wildcard-binds",
+	"--default-network",
+	"--network-not-internal",
+	"--external-network-unknown",
+];
+
+/// Every check the registry carries with the severity it assigns it, sorted
+/// by id. The registry is the source of truth at runtime; this table is the
+/// pin that catches a change to an id or to a severity before it reaches the
+/// binary. A check added to the registry without a line here fails the
+/// equality below, and a severity raised or lowered is a visible diff in
+/// this file rather than a silent change in the report.
+const EXPECTED_ID_SEVERITIES: &[(&str, Severity)] = &[
+	("bind_outside_project", Severity::High),
+	("dangerous_capability", Severity::Critical),
+	("default_network", Severity::Low),
+	("device_cgroup_rule", Severity::Critical),
+	("external_network_unknown", Severity::Low),
+	("host_device", Severity::Critical),
+	("host_namespace", Severity::Critical),
+	("network_not_internal", Severity::Medium),
+	("no_cap_drop_all", Severity::High),
+	("no_cpu_limit", Severity::Low),
+	("no_health_action", Severity::Low),
+	("no_init", Severity::Low),
+	("no_memory_limit", Severity::Medium),
+	("no_new_privileges_off", Severity::High),
+	("no_pids_limit", Severity::Medium),
+	("no_restart_policy", Severity::Low),
+	("no_userns", Severity::High),
+	("port_published_on_all_interfaces", Severity::High),
+	("port_published_on_wildcard", Severity::High),
+	("private_port_published", Severity::High),
+	("privileged", Severity::Critical),
+	("secret_in_environment", Severity::High),
+	("sensitive_bind_mount", Severity::Critical),
+	("sensitive_host_source", Severity::High),
+	("swap_unbounded", Severity::Medium),
+	("unconfined_security_opt", Severity::Critical),
+	("unpinned_image", Severity::Medium),
+	("writable_root", Severity::Medium),
+];
+
+/// The registry must carry exactly the pinned (id, severity) pairs: a check
+/// added to the registry without a line in the table, a check renamed, or a
+/// severity changed on one side only, fails here.
+#[test]
+fn registry_severities_match_the_pinned_table() {
+	let mut actual: Vec<(&str, Severity)> =
+		CHECK_REGISTRY.iter().map(|c| (c.id, c.severity)).collect();
+	actual.sort_by_key(|entry| entry.0);
+	assert_eq!(
+		actual.as_slice(),
+		EXPECTED_ID_SEVERITIES,
+		"the registry's (id, severity) pairs drifted from the pinned table; a \
+		 check added or a severity changed must change the table too"
+	);
+}
 
 /// One compose file that simultaneously fails every check the registry
 /// carries. Each check fires on its known-bad input; the union of
@@ -60,6 +122,7 @@ services:
       interval: 30s
     environment:
       - DB_PASSWORD=hunter2
+    networks: [shared]
     ports:
       - \"5432:5432\"
       - \"0.0.0.0:6379:6379\"
@@ -71,6 +134,11 @@ services:
 secrets:
   shadow:
     file: /etc/shadow
+networks:
+  shared:
+    external: true
+x-podup-private-ports:
+  web: [\"5432/tcp\"]
 ";
 
 #[test]
@@ -110,8 +178,8 @@ fn check_registry_contains_an_entry_for_every_finding_id_the_audit_emits() {
 
 /// An opt-in check that is not enabled on this run must not appear in
 /// the findings list, even when its bad-shape input is present in the
-/// compose file. The wildcard check is the only opt-in check the
-/// registry carries today; `&[]` says the CLI has not enabled it, so
+/// compose file. The wildcard check is one of the opt-in checks; `&[]`
+/// says the CLI has not enabled it, so
 /// `port_published_on_wildcard` must be silent on the same
 /// `0.0.0.0:6379:6379` mapping the drift test fires (`#1881`).
 #[test]
@@ -181,10 +249,11 @@ fn opt_in_check_fires_when_its_flag_is_present() {
 	);
 }
 
-/// `render_list_checks_table_to` writes one `<id>\t<opt_in>\t<description>`
+/// `render_list_checks_table_to` writes one `<id>\t<description>\t<severity>`
 /// line per registry entry, in registry order. The id is the `&'static
 /// str` the run function emits; the description is the prose the
-/// listing prints; the opt_in column carries the flag name for opt-in
+/// listing prints; the severity is the one the findings of that check
+/// carry; the opt_in column carries the flag name for opt-in
 /// checks and `-` for always-on checks (`#1881`).
 #[test]
 fn list_checks_table_renders_one_id_opt_in_and_description_per_registry_entry() {
@@ -199,12 +268,23 @@ fn list_checks_table_renders_one_id_opt_in_and_description_per_registry_entry() 
 	);
 	for (line, entry) in lines.iter().zip(CHECK_REGISTRY.iter()) {
 		let expected = match entry.opt_in {
-			None => format!("{}\t{}", entry.id, entry.description),
-			Some(flag) => format!("{}\t{}\topt-in: {}", entry.id, entry.description, flag),
+			None => format!(
+				"{}\t{}\t{}",
+				entry.id,
+				entry.description,
+				entry.severity.as_str()
+			),
+			Some(flag) => format!(
+				"{}\t{}\t{}\topt-in: {}",
+				entry.id,
+				entry.description,
+				entry.severity.as_str(),
+				flag
+			),
 		};
 		assert_eq!(
 			*line, expected,
-			"an always-on row is `id<TAB>description`; an opt-in row appends `<TAB>opt-in: <flag>`"
+			"an always-on row is `id<TAB>description<TAB>severity`; an opt-in row appends `<TAB>opt-in: <flag>`"
 		);
 	}
 }
@@ -230,10 +310,10 @@ fn list_checks_table_opt_in_column_names_the_wildcard_flag() {
 }
 
 /// `render_list_checks_json_to` returns a `{"checks":[...]}` envelope with
-/// one `{id, description, opt_in}` object per registry entry, in
+/// one `{id, description, opt_in, severity}` object per registry entry, in
 /// registry order. The keys are stable (`description` before `id`
-/// before `opt_in` alphabetically) so a CI diff between releases sees
-/// byte-exact lines on unchanged entries.
+/// before `opt_in` before `severity` alphabetically) so a CI diff between
+/// releases sees byte-exact lines on unchanged entries.
 #[test]
 fn list_checks_json_emits_object_per_entry_with_stable_keys() {
 	let mut buf: Vec<u8> = Vec::new();
@@ -276,12 +356,25 @@ fn list_checks_json_emits_object_per_entry_with_stable_keys() {
 			&serde_json::Value::from(registry.opt_in),
 			"`opt_in` field on `{id}` must mirror the registry: {entry:?}"
 		);
+		// The `severity` field carries the severity the findings of this
+		// check carry, in the same lowercase word the table prints.
+		let severity = entry
+			.get("severity")
+			.and_then(|s| s.as_str())
+			.unwrap_or_else(|| panic!("missing `severity` field on `{id}`: {entry:?}"));
+		assert_eq!(
+			severity,
+			registry.severity.as_str(),
+			"`severity` field on `{id}` must mirror the registry: {entry:?}"
+		);
 	}
 	// Every object must carry the same shape: never the registry-id list
 	// reordered, never a field dropped. The drift detector reads both
 	// halves of every entry.
 	let wanted_keys: std::collections::BTreeSet<&'static str> =
-		["description", "id", "opt_in"].into_iter().collect();
+		["description", "id", "opt_in", "severity"]
+			.into_iter()
+			.collect();
 	for entry in arr {
 		let keys: std::collections::BTreeSet<&str> = entry
 			.as_object()
