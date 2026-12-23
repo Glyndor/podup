@@ -103,6 +103,7 @@
 .github/workflows/reusable-rust-fuzz.yml	fuzz
 .github/workflows/reusable-rust-supply-chain.yml	supply-chain
 .github/workflows/reusable-schedule-freshness.yml	lint-shell
+.github/workflows/scheduled-retry.yml	lint-shell
 .github/workflows/reusable-shell-ci.yml	lint-shell
 .github/workflows/reusable-stop-on-failure.yml	lint-shell
 .github/workflows/reusable-workflow-lint.yml	lint-shell

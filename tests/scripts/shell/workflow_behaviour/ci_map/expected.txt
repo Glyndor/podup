@@ -79,6 +79,7 @@
 .github/workflows/reusable-rust-fuzz.yml	C N N R N
 .github/workflows/reusable-rust-supply-chain.yml	C N N R N
 .github/workflows/reusable-schedule-freshness.yml	C N N R N
+.github/workflows/scheduled-retry.yml	C N N R N
 .github/workflows/reusable-shell-ci.yml	C B N R N
 .github/workflows/reusable-stop-on-failure.yml	C B N R N
 .github/workflows/reusable-workflow-lint.yml	C N N R N
