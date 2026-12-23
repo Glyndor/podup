@@ -312,6 +312,10 @@ podup validates a schedule and does not fire it. `run`, `up` and `config` print 
 - `down` removes the containers a job left (a `run` of it, or one started for a job that depends on it), and `down --rmi` removes the images of jobs.
 - Variable interpolation, `include`, several `-f` files and `!override`/`!reset` treat a job like a service. Across `-f` files a later non-empty `schedule` replaces the earlier list; `schedule: !reset []` empties it, `schedule: !override [...]` and `triggers: !override {...}` replace the list or the whole block, and `triggers: !reset` clears it. A job left with no trigger is an error.
 
+### `pre_stop` hooks
+
+A `pre_stop` hook runs inside the container before it is stopped, restarted or torn down. Its output stream is bounded by the deadline of the command that follows it: the stop deadline (the service's grace, `stop_grace_period` or `-t`, plus a buffer) for `stop` and `down`, and the restart deadline (the same, but never less than `PODUP_SOCKET_TIMEOUT`) for `restart` and for the cascade of `up`. A grace of `-1` leaves the hook uncapped. A hook that runs past its deadline is abandoned with a warning that names the container and the deadline, and the stop, restart or removal goes on.
+
 ## Environment
 
 ### Compose and connection

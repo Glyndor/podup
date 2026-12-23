@@ -48,6 +48,8 @@ Create and start all services (or only the named ones, plus their transitive `de
 
 A container that already exists is left in place when two facts both hold: its recorded config hash equals what the compose file renders now, and the image it is bound to is still the image its service resolves to. Either changing replaces it. `--no-recreate` keeps an existing container regardless; `--force-recreate` replaces it regardless.
 
+When `up` replaces an existing container, the services that declare `depends_on.<service>.restart: true` on it are restarted once it is up again, as `restart` does; `--no-deps` turns that off.
+
 | Flag | Description | Default |
 |---|---|---|
 | `-d, --detach` | Run containers in the background. | off |

@@ -31,8 +31,13 @@ impl Engine {
 		remove_volumes: bool,
 	) -> Result<()> {
 		crate::ui::progress::start("Container", container_name, "Stopping");
+		// The hooks share the stop's budget, so a hook that never returns cannot
+		// hold `down` past the grace the container was given.
 		for hook in pre_stop {
-			if let Err(e) = self.run_lifecycle_hook(container_name, hook).await {
+			if let Err(e) = self
+				.run_lifecycle_hook_within(container_name, hook, stop_deadline(grace))
+				.await
+			{
 				tracing::debug!("pre_stop hook {container_name}: {e}");
 			}
 		}

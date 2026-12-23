@@ -11,6 +11,7 @@ use crate::compose::types::{ComposeFile, ServiceCondition};
 use crate::error::{ComposeError, Result};
 
 use crate::engine::lifecycle::up::readiness::SharedReady;
+use crate::engine::lifecycle::up::restart_dependents::{Replica, ServiceOutcome};
 
 use crate::engine::container::config_hash;
 use crate::engine::Engine;
@@ -35,17 +36,17 @@ impl Engine {
 		force_recreate: bool,
 		start: bool,
 		readiness: &HashMap<String, SharedReady<'_>>,
-	) -> Result<()> {
+	) -> Result<ServiceOutcome> {
 		if let Some(set) = target_set {
 			if !set.contains(name) {
-				return Ok(());
+				return Ok(ServiceOutcome::default());
 			}
 		}
 		let service = &file.services[name];
 
 		if !enabled.contains(name) {
 			tracing::debug!("skipping {name}: no active profile match");
-			return Ok(());
+			return Ok(ServiceOutcome::default());
 		}
 
 		// `create` (start = false) only builds the containers, so there is nothing
@@ -192,13 +193,25 @@ impl Engine {
 					&env,
 				)
 			});
-		if let Some(e) = crate::engine::lifecycle::parallel::first_error(
-			crate::engine::lifecycle::parallel::join_bounded(futs).await,
-		) {
-			return Err(e);
+		// The service's outcome is the largest one over its replicas, and the
+		// first error in replica order wins, as `first_error` picks it.
+		// Every replica is awaited, and an error from any of them is returned
+		// whatever the others gave; the outcomes of the rest are kept only when
+		// nothing failed.
+		let mut outcome = ServiceOutcome::default();
+		let mut first_err: Option<ComposeError> = None;
+		for result in crate::engine::lifecycle::parallel::join_bounded(futs).await {
+			match result {
+				Ok(replica) => outcome.absorb(replica),
+				Err(e) => {
+					first_err.get_or_insert(e);
+				}
+			}
 		}
-
-		Ok(())
+		match first_err {
+			Some(e) => Err(e),
+			None => Ok(outcome),
+		}
 	}
 
 	/// Bring up one replica container of `service`: honor the `no_recreate`/
@@ -223,7 +236,7 @@ impl Engine {
 		force_recreate: bool,
 		start: bool,
 		env: &std::collections::BTreeMap<String, String>,
-	) -> Result<()> {
+	) -> Result<Replica> {
 		// A name is a replica of this service only when the container carrying it
 		// is one. Another service of the project can hold the name of a replica
 		// that is missing (`container_name: proj-web-2` on a worker), and a
@@ -271,7 +284,7 @@ impl Engine {
 					&container_name,
 					if start { "Running" } else { "Exists" },
 				);
-				return Ok(());
+				return Ok(Replica::Kept(container_name.clone()));
 			}
 			if self
 				.unchanged(&container_name, name, service, existing, new_hash, resolved)
@@ -287,7 +300,7 @@ impl Engine {
 					&container_name,
 					if start { "Running" } else { "Exists" },
 				);
-				return Ok(());
+				return Ok(Replica::Kept(container_name.clone()));
 			}
 		}
 		// Replacing a container destroys its writable layer, and creating one
@@ -315,6 +328,10 @@ impl Engine {
 			self.run_post_start_hooks(&container_name, service).await?;
 		}
 
-		Ok(())
+		Ok(if present {
+			Replica::Replaced
+		} else {
+			Replica::Created
+		})
 	}
 }

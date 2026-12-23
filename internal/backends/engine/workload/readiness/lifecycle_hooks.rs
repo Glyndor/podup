@@ -39,6 +39,24 @@ impl Engine {
 		container_name: &str,
 		hook: &LifecycleHook,
 	) -> Result<()> {
+		self.run_lifecycle_hook_within(container_name, hook, None)
+			.await
+	}
+
+	/// As [`Self::run_lifecycle_hook`], but the hook's output stream is bounded by
+	/// `budget`. The client's read timeout bounds the wait for the response head
+	/// only: a stream's body is not cut by it, so the hook's own command is what
+	/// ends the read. `budget` is the ceiling that stops a hook that never returns
+	/// from holding the caller forever. `None` leaves the stream uncapped, which
+	/// is what a `-1` grace asks for. A hook that runs past its budget is
+	/// abandoned with a warning, and the error it returns is for the caller to
+	/// ignore, as the `pre_stop` callers do.
+	pub(in crate::backends::engine) async fn run_lifecycle_hook_within(
+		&self,
+		container_name: &str,
+		hook: &LifecycleHook,
+		budget: Option<std::time::Duration>,
+	) -> Result<()> {
 		let cmd = hook.command.to_exec();
 		let env: Vec<String> = {
 			let m = hook.environment.to_map();
@@ -91,19 +109,40 @@ impl Engine {
 		// whole stream, which serialised the hook behind any other writer for
 		// its entire lifetime (#1369). Flush after each frame so output
 		// stays prompt.
-		while let Some(msg) = stream.next().await {
-			match msg.map_err(ComposeError::Podman)? {
-				LogOutput::StdOut { message } => {
-					let mut out = std::io::stdout().lock();
-					let _ = write_frame(&mut out, &message);
-					let _ = out.flush();
-				}
-				LogOutput::StdErr { message } => {
-					let mut err = std::io::stderr().lock();
-					let _ = write_frame(&mut err, &message);
-					let _ = err.flush();
+		// The loop ends only when the hook's command ends, so it is raced against
+		// the budget: a hook that never returns is abandoned instead of holding
+		// the caller forever.
+		let drained = async {
+			while let Some(msg) = stream.next().await {
+				match msg.map_err(ComposeError::Podman)? {
+					LogOutput::StdOut { message } => {
+						let mut out = std::io::stdout().lock();
+						let _ = write_frame(&mut out, &message);
+						let _ = out.flush();
+					}
+					LogOutput::StdErr { message } => {
+						let mut err = std::io::stderr().lock();
+						let _ = write_frame(&mut err, &message);
+						let _ = err.flush();
+					}
 				}
 			}
+			Ok::<(), ComposeError>(())
+		};
+		match budget {
+			Some(limit) => {
+				if tokio::time::timeout(limit, drained).await.is_err() {
+					tracing::warn!(
+						"lifecycle hook in {container_name} did not finish within {:.1}s; abandoned",
+						limit.as_secs_f64()
+					);
+					return Err(ComposeError::Build(format!(
+						"lifecycle hook in {container_name} did not finish within {:.1}s",
+						limit.as_secs_f64()
+					)));
+				}
+			}
+			None => drained.await?,
 		}
 
 		// A hook that exits non-zero must surface as an error (matching
@@ -130,3 +169,7 @@ impl Engine {
 		Ok(())
 	}
 }
+
+#[cfg(test)]
+#[path = "lifecycle_hooks_tests.rs"]
+mod tests;
