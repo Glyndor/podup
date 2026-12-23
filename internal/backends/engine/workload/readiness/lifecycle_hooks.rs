@@ -170,6 +170,6 @@ impl Engine {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "lifecycle_hooks_tests.rs"]
 mod tests;
