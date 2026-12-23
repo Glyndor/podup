@@ -37,7 +37,8 @@ while IFS= read -r path; do
 		.github/workflows/line-limit.yml | .github/workflows/main-guard.yml | \
 		.github/workflows/pin-watch.yml | .github/workflows/podman-lane.yml | \
 		.github/workflows/podman-lane-develop-nightly.yml | \
-		.github/workflows/podman-watch.yml | .github/workflows/supply-chain.yml | \
+		.github/workflows/podman-watch.yml | .github/workflows/scheduled-retry.yml | \
+		.github/workflows/supply-chain.yml | \
 		.github/workflows/workflow-lint.yml | \
 		.github/workflows/reusable-branch-health.yml | .github/workflows/reusable-cancel-others.yml | \
 		.github/workflows/reusable-dco.yml | \

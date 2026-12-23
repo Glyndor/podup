@@ -75,6 +75,15 @@ KNOWN = {
         "8d1e0086950fb5bdd28b01835d1157576df62250495783fcf7f2581aa596a254",
         ["27fe53f615eac1599ff272f97abbd2910e2674afd28d0287d5b77a2ecd12e1b6"],
     ),
+    # The retry of failed scheduled runs: the checkout pinned by hash and the script of main. It runs
+    # after a scheduled run, on the clock or by hand, never on a pull request.
+    ("scheduled-retry.yml", "retry"): (
+        "c58e46bd3d54af68894abe234cf7a63bc17a7ead913b90b632645d4724e55d96",
+        [
+            "3939c41a8960de90db61cfd1e8f8f2785f0ef705d68488173c57514490e17270",
+            "022759d0213b52839ea755951375782b4bda021132a2868eb12dfc1b55f9d580",
+        ],
+    ),
 }
 
 SHA_RE = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
