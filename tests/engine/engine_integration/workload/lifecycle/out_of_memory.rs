@@ -11,7 +11,7 @@ async fn wait_reports_out_of_memory() {
 	let project = proj("oomwait");
 	let engine = Engine::new(client, project);
 	let file = parse_str(
-		"services:\n  s:\n    image: alpine:latest\n    command: [\"sh\", \"-c\", \"sleep 1; tail /dev/zero\"]\n    restart: \"no\"\n    mem_limit: 32m\n    memswap_limit: 32m\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      start_period: 30s\n",
+		"services:\n  s:\n    image: alpine:latest\n    command: [\"sh\", \"-c\", \"sleep 1; tail /dev/zero\"]\n    restart: \"no\"\n    mem_limit: 32m\n    memswap_limit: 32m\n    healthcheck:\n      test: [\"CMD\", \"false\"]\n      start_period: 30s\n",
 	)
 	.unwrap();
 
@@ -36,7 +36,7 @@ async fn an_exit_code_of_137_alone_is_not_reported_as_out_of_memory() {
 	let project = proj("sigwait");
 	let engine = Engine::new(client, project);
 	let file = parse_str(
-		"services:\n  s:\n    image: alpine:latest\n    command: [\"sh\", \"-c\", \"sleep 1; exit 137\"]\n    restart: \"no\"\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      start_period: 30s\n",
+		"services:\n  s:\n    image: alpine:latest\n    command: [\"sh\", \"-c\", \"sleep 1; exit 137\"]\n    restart: \"no\"\n    healthcheck:\n      test: [\"CMD\", \"false\"]\n      start_period: 30s\n",
 	)
 	.unwrap();
 
