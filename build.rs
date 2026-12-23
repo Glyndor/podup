@@ -1,22 +1,24 @@
-//! Links the aarch64 musl target as a static PIE.
-//!
-//! rustc links `x86_64-unknown-linux-musl` as a static PIE by itself. For
-//! `aarch64-unknown-linux-musl` its target description lacks that flag (as of
-//! 1.98), so the same build there is a static executable at a fixed address:
-//! `podup-linux-arm64` and the arm64 `.deb` shipped without ASLR through
-//! 5.7.0. Asking the linker for `-pie` on its own is not enough, since rustc
-//! still starts the binary with `crt1.o`, which does not relocate itself, and
-//! the result faults before `main` (measured on the arm64 runner, podup#1645).
-//!
-//! So for that target `.cargo/config.toml` hands the link to `rust-lld`
-//! without rustc's own CRT objects, and this script supplies the static-PIE
-//! set rustc ships beside the target: `rcrt1.o`, which relocates the image
-//! at start, the `crti`/`crtn` pair, the PIC `crtbegin`/`crtend`, the
-//! search path for `libc.a` and `libunwind.a`, and the flags rustc itself
-//! passes for a static PIE where it supports one. The release reads the
-//! outcome off the binary before signing it (`check-hardening.sh`), and the
-//! `linux-hardening` job runs the binary on an arm64 runner on every change
-//! to the build configuration.
+// Links the aarch64 musl target as a static PIE.
+//
+// rustc links `x86_64-unknown-linux-musl` as a static PIE by itself. For
+// `aarch64-unknown-linux-musl` its target description lacks that flag (as of
+// 1.98), so the same build there is a static executable at a fixed address:
+// `podup-linux-arm64` and the arm64 `.deb` shipped without ASLR through
+// 5.7.0. Asking the linker for `-pie` on its own is not enough, since rustc
+// still starts the binary with `crt1.o`, which does not relocate itself, and
+// the result faults before `main` (measured on the arm64 runner, podup#1645).
+//
+// So for that target `.cargo/config.toml` hands the link to `rust-lld`
+// without rustc's own CRT objects, and this script supplies the static-PIE
+// set rustc ships beside the target: `rcrt1.o`, which relocates the image
+// at start, the `crti`/`crtn` pair, the PIC `crtbegin`/`crtend`, the
+// search path for `libc.a` and `libunwind.a`, and the flags rustc itself
+// passes for a static PIE where it supports one. The release reads the
+// outcome off the binary before signing it (`check-hardening.sh`), and the
+// `linux-hardening` job runs the binary on an arm64 runner on every change
+// to the build configuration.
+//
+// egress/build.rs includes this file, so the proxy takes the same link arguments.
 use std::path::Path;
 use std::process::Command;
 
