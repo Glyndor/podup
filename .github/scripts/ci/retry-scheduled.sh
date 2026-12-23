@@ -122,8 +122,15 @@ rerun_once() { # <workflow> <mode> <runs json>
 		| if . == null then "- - - - - -" else "\(.id) \(.status) \(.conclusion) \(.run_attempt) \(.created_at) \(.html_url)" end' <<<"$list")
 	[ "$status" = completed ] && failed "$conclusion" || return 0
 	[ "$attempt" = 1 ] && recent "$created" || return 0
-	# The listing may be stale, so the run itself is asked before anything is started.
-	[ "$(gh api "repos/${REPO}/actions/runs/$id" --jq .run_attempt)" = 1 ] || return 0
+	# The listing may be stale, so the run itself is asked before anything is started. It must still
+	# be a first-attempt scheduled run of this repository on the default branch: the listing's filters
+	# are a convenience, this is the gate.
+	live="$(gh api "repos/${REPO}/actions/runs/$id" \
+		--jq '[(.run_attempt // 0), (.event // ""), (.head_branch // ""), (.head_repository.full_name // "")] | join(" ")')" || return 0
+	if [ "$live" != "1 schedule $BRANCH $REPO" ]; then
+		say "$wf: run $id no longer matches the scheduled run of $BRANCH; not started again"
+		return 0
+	fi
 	# The failed jobs and the jobs that depend on them run again; the others keep their result. A
 	# workflow that publishes is not started again at all (mode `report`).
 	if gh run rerun "$id" -R "$REPO" --failed; then

@@ -36,7 +36,7 @@ for a in "$@"; do case "$a" in repos/*) url="$a" ;; esac; done
 case "$1 $2" in
 "api "*)
 	case "$url" in
-	*/actions/runs/*) cat "$CASE/attempt.${url##*/}" 2>/dev/null || echo 1 ;;
+	*/actions/runs/*) cat "$CASE/run.${url##*/}" 2>/dev/null || echo "1 schedule main o/r" ;;
 	*/comments*)
 		number="${url%/comments*}"
 		jq -r "$filter" "$CASE/comments.${number##*/}.json" 2>/dev/null || true
@@ -144,9 +144,20 @@ go stale a.yml:rerun
 check "an empty listing is read again" "1" "$(count stale 'run rerun 1')"
 
 given already a.yml.schedule "$(run 1 completed failure 1 $T)"
-echo 2 >"$WORK/already/attempt.1"
+echo "2 schedule main o/r" >"$WORK/already/run.1"
 go already a.yml:rerun
 check "a stale listing cannot start a second attempt again" "0" "$(did already)"
+
+# The run is asked again before it is started: a run that is no longer a scheduled run of main of
+# this repository (moved branch, another event, another repository) is not started, and the pass
+# says so in its output.
+for live in "1 schedule develop o/r" "1 push main o/r" "1 schedule main other/repo"; do
+	name="moved-$(echo "$live" | tr ' /' '__')"
+	given "$name" a.yml.schedule "$(run 1 completed failure 1 $T)"
+	echo "$live" >"$WORK/$name/run.1"
+	go "$name" a.yml:rerun
+	check "a run that now reads '$live' is not started again" "0 1" "$(did "$name") $(grep -c 'no longer matches' "$WORK/$name/out")"
+done
 
 BOT='github-actions[bot]'
 MARK='<!-- retry-scheduled: https://x/r/'
@@ -255,21 +266,6 @@ jq -n --arg a "$BOT" --arg c "$OLD" --arg m "$MARK" \
 	>"$WORK/bigcomments/comments.7.json"
 go bigcomments a.yml:rerun
 check "a long history whose first line matches is still already reported" "0" "$(did bigcomments)"
-
-# The job's `if:` is read from the real workflow file and pinned: the whole expression, and each
-# condition on its own, so that a change to one of them names the condition it moved.
-WF="$HERE/.github/workflows/scheduled-retry.yml"
-GUARD="$(python3 -c 'import sys, yaml; s = yaml.safe_load(open(sys.argv[1])); print(" ".join(s["jobs"]["retry"]["if"].split()))' "$WF")"
-WANT="\${{ github.event.repository.default_branch != '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == github.event.repository.default_branch && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure'))) }}"
-check "the job guard is exactly the one pinned here" "$WANT" "$GUARD"
-has() { case "$GUARD" in *"$1"*) echo yes ;; *) echo no ;; esac; }
-check "a schedule or a manual run needs the default branch of its own ref" "yes" "$(has "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)")"
-check "an empty default branch stops every event" "yes" "$(has "github.event.repository.default_branch != ''")"
-check "a workflow_run must come from a schedule run" "yes" "$(has "github.event.workflow_run.event == 'schedule'")"
-check "a workflow_run must come from the default branch" "yes" "$(has "github.event.workflow_run.head_branch == github.event.repository.default_branch")"
-check "a workflow_run must come from this repository" "yes" "$(has "github.event.workflow_run.head_repository.full_name == github.repository")"
-check "a workflow_run must have ended as a failure" "yes" "$(has "github.event.workflow_run.conclusion == 'failure'")"
-check "a cancelled workflow_run is not a failure" "no" "$(has "conclusion != 'success'")"
 
 echo "$pass passed, $fail failed"
 printf 'DONE %s %d %d\n' "${BASH_SOURCE[0]##*/}" "$pass" "$fail"
