@@ -18,6 +18,16 @@ pub(super) fn loaded_declaration(yaml: &str) -> crate::compose::types::ComposeFi
 	file
 }
 
+/// Whether a request is a restart of `name`: the path without its `?timeout=` query.
+#[cfg(unix)]
+fn posted_restart(request: &str, name: &str) -> bool {
+	request.starts_with("POST")
+		&& request
+			.split('?')
+			.next()
+			.is_some_and(|path| path.ends_with(&format!("/containers/{name}/restart")))
+}
+
 /// A daemon that lists one existing container with a configuration hash that
 /// no longer matches the declaration, and refuses everything else.
 #[cfg(unix)]
@@ -87,6 +97,45 @@ async fn egress_refuses_no_recreate_over_an_old_application_container() {
 		"the application is not started: {seen:?}"
 	);
 	assert!(!seen.iter().any(|r| r.starts_with("DELETE")), "{seen:?}");
+}
+
+/// The refusal of an old application container removes nothing, so a dependent of
+/// that application, running with its current hash, is not restarted either.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_dependent_of_a_refused_application_is_not_restarted() {
+	let file = loaded_declaration(
+		"services:\n  app:\n    image: img\n    networks: [inside]\n    x-podup-egress:\n      - host: example.com\n  web:\n    image: img\n    depends_on:\n      app:\n        condition: service_started\n        restart: true\nnetworks:\n  inside:\n    internal: true\n",
+	);
+	let web_hash = hash_for(&file, "web");
+	let fake = listing_daemon(vec![
+		("proj-app-1".to_string(), "stale".to_string()),
+		("proj-web-1".to_string(), web_hash),
+	]);
+	let e = engine_with(fake.client(), "proj");
+	let err = e
+		.up_with_options(
+			&file,
+			false,
+			&[],
+			&["app".to_string()],
+			true,
+			false,
+			false,
+			false,
+		)
+		.await
+		.expect_err("an old application must not be kept under --no-recreate");
+	assert!(
+		err.to_string().contains("run up without --no-recreate"),
+		"{err}"
+	);
+	let seen = fake.requests.lock().unwrap();
+	assert!(!seen.iter().any(|r| r.starts_with("DELETE")), "{seen:?}");
+	assert!(
+		!seen.iter().any(|r| posted_restart(r, "proj-web-1")),
+		"nothing was removed, so the dependent is not restarted: {seen:?}"
+	);
 }
 
 /// The same refusal for an old generated proxy.
@@ -188,6 +237,10 @@ async fn an_existing_egress_container_with_the_current_hash_is_kept_under_no_rec
 	.expect("a container that carries the current configuration is kept");
 	let seen = fake.requests.lock().unwrap();
 	assert!(!seen.iter().any(|r| r.starts_with("DELETE")), "{seen:?}");
+	assert!(
+		!seen.iter().any(|r| posted_restart(r, "proj-app-1")),
+		"a kept proxy is not a cause, so its owner is not restarted: {seen:?}"
+	);
 }
 
 /// A daemon that lists each named container with its hash, and answers the
