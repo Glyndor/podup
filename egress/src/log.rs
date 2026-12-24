@@ -3,6 +3,14 @@
 /// The longest text, in bytes, a line carries for one key.
 pub const MAX_TEXT: usize = 253;
 
+/// The version of the line format. Every line starts with it, as `"v"`.
+///
+/// Adding a key or a new event kind keeps the version: a reader ignores keys it
+/// does not know and skips kinds it does not know. Removing a key, changing its
+/// type or changing what a value means raises the version. A reader skips and
+/// counts the lines of a version it does not know.
+pub const FORMAT_VERSION: u64 = 1;
+
 /// The hex digits, from zero to fifteen, in lower case.
 const HEX: [char; 16] = [
 	'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
@@ -15,9 +23,12 @@ pub struct Line {
 }
 
 impl Line {
-	/// Starts a line with the time, in whole seconds since the Unix epoch.
+	/// Starts a line with the format version and the time, in whole seconds
+	/// since the Unix epoch.
 	pub fn new(unix_secs: u64) -> Line {
-		let mut text = String::from("{\"time\":");
+		let mut text = String::from("{\"v\":");
+		text.push_str(&FORMAT_VERSION.to_string());
+		text.push_str(",\"time\":");
 		text.push_str(&unix_secs.to_string());
 		Line { text }
 	}

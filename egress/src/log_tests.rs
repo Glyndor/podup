@@ -33,8 +33,11 @@ fn well_formed(line: &str) -> bool {
 /// The line starts with the time in whole seconds.
 #[test]
 fn the_line_starts_with_the_time() {
-	assert_eq!(Line::new(0).finish(), "{\"time\":0}\n");
-	assert_eq!(Line::new(1797239092).finish(), "{\"time\":1797239092}\n");
+	assert_eq!(Line::new(0).finish(), "{\"v\":1,\"time\":0}\n");
+	assert_eq!(
+		Line::new(1797239092).finish(),
+		"{\"v\":1,\"time\":1797239092}\n"
+	);
 	assert!(Line::new(u64::MAX)
 		.finish()
 		.contains("18446744073709551615"));
@@ -50,7 +53,7 @@ fn the_keys_follow_the_time() {
 		.finish();
 	assert_eq!(
 		line,
-		"{\"time\":7,\"host\":\"api.example.org\",\"port\":443,\"verdict\":\"allow\"}\n"
+		"{\"v\":1,\"time\":7,\"host\":\"api.example.org\",\"port\":443,\"verdict\":\"allow\"}\n"
 	);
 }
 
@@ -104,9 +107,9 @@ fn the_other_text_passes_as_it_is() {
 fn a_long_value_is_cut_to_its_bytes() {
 	let kept = "a".repeat(MAX_TEXT);
 	let long = Line::new(1).text("k", &"a".repeat(300)).finish();
-	assert_eq!(long, format!("{{\"time\":1,\"k\":\"{kept}\"}}\n"));
+	assert_eq!(long, format!("{{\"v\":1,\"time\":1,\"k\":\"{kept}\"}}\n"));
 	let exact = Line::new(1).text("k", &kept).finish();
-	assert_eq!(exact, format!("{{\"time\":1,\"k\":\"{kept}\"}}\n"));
+	assert_eq!(exact, format!("{{\"v\":1,\"time\":1,\"k\":\"{kept}\"}}\n"));
 }
 
 /// The cut ends on a char boundary.
@@ -114,10 +117,10 @@ fn a_long_value_is_cut_to_its_bytes() {
 fn the_cut_ends_on_a_char_boundary() {
 	let cut_to = "a".repeat(252);
 	let line = Line::new(1).text("k", &format!("{cut_to}ü")).finish();
-	assert_eq!(line, format!("{{\"time\":1,\"k\":\"{cut_to}\"}}\n"));
+	assert_eq!(line, format!("{{\"v\":1,\"time\":1,\"k\":\"{cut_to}\"}}\n"));
 	let kept = "a".repeat(251);
 	let other = Line::new(1).text("k", &format!("{kept}ü")).finish();
-	assert_eq!(other, format!("{{\"time\":1,\"k\":\"{kept}ü\"}}\n"));
+	assert_eq!(other, format!("{{\"v\":1,\"time\":1,\"k\":\"{kept}ü\"}}\n"));
 }
 
 /// The cut comes before the escaping, so a long run of quotes fits in the line.
@@ -134,7 +137,7 @@ fn the_cut_comes_before_the_escaping() {
 #[test]
 fn an_empty_value_and_a_zero_number_are_written_out() {
 	let line = Line::new(1).text("k", "").number("n", 0).finish();
-	assert_eq!(line, "{\"time\":1,\"k\":\"\",\"n\":0}\n");
+	assert_eq!(line, "{\"v\":1,\"time\":1,\"k\":\"\",\"n\":0}\n");
 }
 
 /// The lines carry a balanced structure.
@@ -164,7 +167,7 @@ fn a_cut_inside_a_four_byte_character_steps_back() {
 	let line = Line::new(1).text("k", &value).finish();
 	assert_eq!(
 		line,
-		format!("{{\"time\":1,\"k\":\"{}\"}}\n", "a".repeat(250))
+		format!("{{\"v\":1,\"time\":1,\"k\":\"{}\"}}\n", "a".repeat(250))
 	);
 }
 
@@ -176,12 +179,15 @@ fn the_cut_counts_bytes_not_characters() {
 	let line = Line::new(1).text("k", &value).finish();
 	assert_eq!(
 		line,
-		format!("{{\"time\":1,\"k\":\"{}\"}}\n", "ü".repeat(126))
+		format!("{{\"v\":1,\"time\":1,\"k\":\"{}\"}}\n", "ü".repeat(126))
 	);
 	let whole = "ü".repeat(126) + "a";
 	assert_eq!(whole.len(), 253);
 	let line = Line::new(1).text("k", &whole).finish();
-	assert_eq!(line, format!("{{\"time\":1,\"k\":\"{}\"}}\n", whole));
+	assert_eq!(
+		line,
+		format!("{{\"v\":1,\"time\":1,\"k\":\"{}\"}}\n", whole)
+	);
 }
 
 /// A text of exactly the limit that ends in a three-byte character is kept whole.
@@ -190,7 +196,10 @@ fn a_text_of_the_limit_ending_in_a_three_byte_character_is_kept() {
 	let value = "a".repeat(250) + "€";
 	assert_eq!(value.len(), MAX_TEXT);
 	let line = Line::new(1).text("k", &value).finish();
-	assert_eq!(line, format!("{{\"time\":1,\"k\":\"{}\"}}\n", value));
+	assert_eq!(
+		line,
+		format!("{{\"v\":1,\"time\":1,\"k\":\"{}\"}}\n", value)
+	);
 }
 
 /// A cut that falls between a backslash and a quote still escapes the backslash.
@@ -201,7 +210,7 @@ fn a_cut_after_a_backslash_keeps_the_backslash_escaped() {
 	let line = Line::new(1).text("k", &value).finish();
 	assert_eq!(
 		line,
-		format!("{{\"time\":1,\"k\":\"{}\\\\\"}}\n", "a".repeat(252))
+		format!("{{\"v\":1,\"time\":1,\"k\":\"{}\\\\\"}}\n", "a".repeat(252))
 	);
 	assert!(well_formed(&line));
 }
@@ -210,25 +219,25 @@ fn a_cut_after_a_backslash_keeps_the_backslash_escaped() {
 #[test]
 fn the_vertical_tab_and_the_form_feed_are_escaped() {
 	let line = Line::new(1).text("k", "\u{b}\u{c}").finish();
-	assert_eq!(line, "{\"time\":1,\"k\":\"\\u000b\\u000c\"}\n");
+	assert_eq!(line, "{\"v\":1,\"time\":1,\"k\":\"\\u000b\\u000c\"}\n");
 }
 
 /// A space and a four-byte character pass as they are.
 #[test]
 fn a_space_and_a_four_byte_character_pass_as_they_are() {
 	let line = Line::new(1).text("k", "a b").finish();
-	assert_eq!(line, "{\"time\":1,\"k\":\"a b\"}\n");
+	assert_eq!(line, "{\"v\":1,\"time\":1,\"k\":\"a b\"}\n");
 	let line = Line::new(1).text("k", "😀").finish();
-	assert_eq!(line, "{\"time\":1,\"k\":\"😀\"}\n");
+	assert_eq!(line, "{\"v\":1,\"time\":1,\"k\":\"😀\"}\n");
 }
 
 /// The largest whole number is written out in full.
 #[test]
 fn the_largest_number_is_written_out() {
 	let line = Line::new(1).number("n", u64::MAX).finish();
-	assert_eq!(line, "{\"time\":1,\"n\":18446744073709551615}\n");
+	assert_eq!(line, "{\"v\":1,\"time\":1,\"n\":18446744073709551615}\n");
 	let line = Line::new(u64::MAX).finish();
-	assert_eq!(line, "{\"time\":18446744073709551615}\n");
+	assert_eq!(line, "{\"v\":1,\"time\":18446744073709551615}\n");
 }
 
 /// A value made only of control characters at the limit is still one well-formed line.
@@ -241,6 +250,16 @@ fn a_value_of_control_characters_at_the_limit_is_one_well_formed_line() {
 	assert!(line.ends_with('\n'));
 	assert_eq!(
 		line,
-		format!("{{\"time\":1,\"k\":\"{}\"}}\n", "\\u0001".repeat(MAX_TEXT))
+		format!(
+			"{{\"v\":1,\"time\":1,\"k\":\"{}\"}}\n",
+			"\\u0001".repeat(MAX_TEXT)
+		)
 	);
+}
+
+/// Every line starts with the format version, before the time.
+#[test]
+fn every_line_starts_with_the_format_version() {
+	assert_eq!(Line::new(5).finish(), "{\"v\":1,\"time\":5}\n");
+	assert_eq!(FORMAT_VERSION, 1);
 }
