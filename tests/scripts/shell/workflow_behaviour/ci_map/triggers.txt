@@ -69,6 +69,7 @@
 .github/workflows/commit-hygiene.yml	lint-shell
 .github/workflows/dco.yml	lint-shell
 .github/workflows/debian-build.yml	debian-build
+.github/workflows/dependabot-queue.yml	lint-shell
 .github/workflows/dependabot-security-watch.yml	dependabot-security-watch,lint-shell
 .github/workflows/egress-image.yml	egress-image
 .github/workflows/fuzz.yml	fuzz

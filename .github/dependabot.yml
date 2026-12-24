@@ -7,7 +7,7 @@ version: 2
 # requirements on Friday. Security updates ignore both the schedule and the
 # cooldown, so a vulnerable dependency is still proposed the day it is
 # published. The cooldown keeps a release from becoming a pull request until it
-# has been out a few days: a yanked or quickly superseded version never costs a
+# has been out seven days: a yanked or quickly superseded version never costs a
 # full CI run. For the cargo and pip entries a major waits longer than a patch;
 # Dependabot does not accept that split for actions and docker.
 #
@@ -29,11 +29,11 @@ updates:
     # No `semver-major-days` here: Dependabot accepts it only for ecosystems that
     # read semantic versions, and refuses it for `github-actions` and `docker`
     # (a refusal disables the whole file). The wait is the same for every update
-    # type, three days, which also keeps `reusable-dependabot-freshness.yml` (it
+    # type, seven days, which also keeps `reusable-dependabot-freshness.yml` (it
     # fails when the newest Dependabot pull request is over 15 days old and a pin
     # is behind) well clear of its line.
     cooldown:
-      default-days: 3
+      default-days: 7
     labels: ["type:deps", "type:ci", "area:ci", "prio:P3", "effort:XS"]
     open-pull-requests-limit: 10
     target-branch: "develop"
@@ -73,7 +73,7 @@ updates:
       time: "06:00"
       timezone: "UTC"
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 14
     labels: ["type:deps", "area:core", "prio:P3", "effort:XS"]
     open-pull-requests-limit: 10
@@ -154,7 +154,7 @@ updates:
       time: "06:00"
       timezone: "UTC"
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 14
     labels: ["type:deps", "type:ci", "area:ci", "prio:P3", "effort:XS"]
     open-pull-requests-limit: 5
@@ -180,7 +180,7 @@ updates:
       time: "06:00"
       timezone: "UTC"
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 14
     labels: ["type:deps", "type:ci", "area:ci", "prio:P3", "effort:XS"]
     open-pull-requests-limit: 5
@@ -209,7 +209,7 @@ updates:
       time: "06:00"
       timezone: "UTC"
     cooldown:
-      default-days: 3
+      default-days: 7
     labels: ["type:deps", "type:ci", "area:ci", "prio:P3", "effort:XS"]
     open-pull-requests-limit: 5
     target-branch: "develop"
@@ -232,7 +232,7 @@ updates:
       time: "09:00"
       timezone: "UTC"
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 14
     labels: ["type:deps", "type:ci", "area:ci", "prio:P3", "effort:XS"]
     open-pull-requests-limit: 10

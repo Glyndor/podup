@@ -81,6 +81,7 @@ CI is split by responsibility rather than gathered in one file:
 | `pin-watch.yml`, `podman-watch.yml` | a weekly report on the pinned tool versions; a daily look for a newer packaged Podman |
 | `dependabot-security-watch.yml` | fails while a Dependabot pull request into `main` is stuck |
 | `scheduled-retry.yml` | starts a failed scheduled run again once; opens an issue when the second attempt fails |
+| `dependabot-queue.yml` | retargets a Dependabot security update to develop and queues it when green and seven days have passed since the job first saw what it proposes (a comment on the pull request says so); one that cannot be shown to be a security update, a commit without Dependabot's sign-off, a major, what cannot be told, a title that would not make a clean commit subject, a change to what verifies release signatures and a conflict wait for a person |
 
 The checks behind these rules live in `.github/scripts/` (`checks/`, `hygiene/`, `release/`, `packaging/`, `podman_lane/`, `hardening/` and others). Package and semver checks are disabled in `ci.yml`. Reusable workflows are local files under `.github/workflows/`.
 
