@@ -25,12 +25,21 @@ fuzz_target!(|data: &[u8]| {
 	let Ok(verdict) = judge::judge(&policy, &request) else {
 		return;
 	};
-	let out = upstream::head(
+	let out = match upstream::head(
 		&policy,
 		&verdict,
 		&request,
 		std::net::Ipv4Addr::LOCALHOST.into(),
-	);
+	) {
+		Ok(out) => out,
+		Err(refusal) => {
+			// A refusal is a valid outcome for arbitrary bytes. The head writer refuses only a trusted peer's
+			// ambiguous `X-Forwarded-Proto`, as `core.malformed` (400); anything else is a bug.
+			assert_eq!(refusal.rule, "core.malformed");
+			assert_eq!(refusal.status, 400);
+			return;
+		}
+	};
 	assert!(out.ends_with(b"\r\n\r\n"));
 	for (at, byte) in out.iter().enumerate() {
 		if *byte == b'\n' {
