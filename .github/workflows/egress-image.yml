@@ -151,6 +151,8 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -212,9 +214,15 @@ jobs:
           fi
 
       - name: Log in to ghcr.io
+        # The credentials go to the Docker configuration of the home directory:
+        # podman reads it through --authfile, and the attestation step, which
+        # pushes the attestation next to the image, reads nothing else.
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: printf '%s' "$GHCR_TOKEN" | podman login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.docker"
+          printf '%s' "$GHCR_TOKEN" | podman login --authfile "$HOME/.docker/config.json" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
 
       - name: Push the manifest list
         # `--all` pushes each architecture's image by its digest, with no tag of
@@ -225,13 +233,16 @@ jobs:
           IMAGE: ${{ steps.image.outputs.image }}
         run: |
           set -euo pipefail
-          podman manifest push --all --digestfile "$RUNNER_TEMP/egress-digest" "$LIST" "docker://$IMAGE"
+          podman manifest push --all --authfile "$HOME/.docker/config.json" --digestfile "$RUNNER_TEMP/egress-digest" "$LIST" "docker://$IMAGE"
 
       - name: Read the digest of what was pushed
         # The digest file carries what the registry answered. The attestation
         # names the subject by that digest, so a subject that is not the one
-        # that was pushed would attest nothing.
+        # that was pushed would attest nothing. The digest is also written to
+        # the summary of the run, which is the record docs/egress.md points to.
         id: digest
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
         run: |
           set -euo pipefail
           digest="$(cat "$RUNNER_TEMP/egress-digest")"
@@ -240,6 +251,13 @@ jobs:
             *) digest="sha256:$digest" ;;
           esac
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "### podup-egress"
+            echo
+            echo "- image: \`$IMAGE\`"
+            echo "- digest: \`$digest\`"
+            echo "- by digest: \`${IMAGE%:*}@$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attest the provenance of the image
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
