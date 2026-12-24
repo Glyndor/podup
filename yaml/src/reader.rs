@@ -61,6 +61,7 @@ pub struct Reader<'a> {
 	unread: usize,
 	check: Check,
 	bom: fn(usize) -> usize,
+	bom_after_start: fn(Mark) -> Result<(), Error>,
 }
 
 impl<'a> Reader<'a> {
@@ -77,6 +78,7 @@ impl<'a> Reader<'a> {
 			unread: 0,
 			check: P::check_characters,
 			bom: P::column_after_byte_order_mark,
+			bom_after_start: P::byte_order_mark_after_start,
 		}
 	}
 
@@ -110,15 +112,17 @@ impl<'a> Reader<'a> {
 	}
 
 	/// Whether the validated input ends in a CR whose LF is not validated yet.
+	/// Both checks read one byte: CR and LF never occur inside a longer
+	/// character, so the byte at the cursor is the character there.
 	fn cr_awaits_lf(&self) -> bool {
+		let bytes = self.input.as_bytes();
 		let validated_ends_in_cr = self
-			.input
-			.get(..self.checked.index)
-			.is_some_and(|validated| validated.ends_with('\r'));
-		let next_is_lf = self
-			.input
-			.get(self.checked.index..)
-			.is_some_and(|rest| rest.starts_with('\n'));
+			.checked
+			.index
+			.checked_sub(1)
+			.and_then(|before| bytes.get(before))
+			== Some(&b'\r');
+		let next_is_lf = bytes.get(self.checked.index) == Some(&b'\n');
 		validated_ends_in_cr && next_is_lf
 	}
 
@@ -165,14 +169,20 @@ impl<'a> Reader<'a> {
 	}
 
 	/// Step over a byte order mark that starts a line of the input. Only a
-	/// validated mark at column zero is stepped over, and the column after it
-	/// is the one the policy gives. Anything else leaves the reader where it is.
-	pub fn skip_byte_order_mark(&mut self) {
+	/// validated mark at column zero is considered. At the start of the stream
+	/// it is an encoding signature and is stepped over; later the policy decides,
+	/// and the shipped one refuses it, leaving the reader where it is. Anything
+	/// else leaves the reader where it is.
+	pub fn skip_byte_order_mark(&mut self) -> Result<(), Error> {
 		if self.mark.column == 0 && self.peek(0) == Some('\u{feff}') {
+			if self.mark.index != 0 {
+				(self.bom_after_start)(self.mark)?;
+			}
 			let column = self.mark.column;
 			self.skip();
 			self.mark.column = (self.bom)(column);
 		}
+		Ok(())
 	}
 
 	/// Close the last line when the input stops in the middle of it, so that the

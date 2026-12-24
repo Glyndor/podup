@@ -301,7 +301,7 @@ impl Scanner<'_> {
 	fn scan_to_next_token(&mut self) -> Result<(), Error> {
 		loop {
 			self.require(1)?;
-			self.reader.skip_byte_order_mark();
+			self.reader.skip_byte_order_mark()?;
 			self.require(1)?;
 			loop {
 				let c = self.peek(0);
@@ -463,3 +463,7 @@ pub(crate) fn assert_old_library_agrees(input: &str) {
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "bom_tests.rs"]
+mod bom_tests;

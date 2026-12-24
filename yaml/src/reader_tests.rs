@@ -177,6 +177,11 @@ impl Policy for OneByte {
 	fn column_after_byte_order_mark(column: usize) -> usize {
 		<Shipped as Policy>::column_after_byte_order_mark(column)
 	}
+
+	// None of the tests that use this policy reaches a byte order mark.
+	fn byte_order_mark_after_start(_at: Mark) -> Result<(), Error> {
+		Ok(())
+	}
 }
 
 #[test]
@@ -276,7 +281,7 @@ fn consume(reader: &mut Reader<'_>, n: usize) {
 fn a_byte_order_mark_at_the_start_is_stepped_over() {
 	let mut reader = Reader::new("\u{feff}a");
 	reader.require(1).expect("valid");
-	reader.skip_byte_order_mark();
+	reader.skip_byte_order_mark().expect("valid");
 	// 0:0:3 as line:column:index.
 	assert_eq!(at(&reader), (3, 0, 0));
 	reader.require(1).expect("valid");
@@ -284,10 +289,19 @@ fn a_byte_order_mark_at_the_start_is_stepped_over() {
 }
 
 #[test]
+fn a_byte_order_mark_at_the_start_leaves_the_mark_at_column_zero() {
+	let mut reader = Reader::new("\u{feff}a");
+	reader.require(1).expect("valid");
+	assert!(reader.skip_byte_order_mark().is_ok());
+	// 0:0:3 as line:column:index: the shipped policy takes no column for it.
+	assert_eq!(at(&reader), (3, 0, 0));
+}
+
+#[test]
 fn legacy_counts_the_byte_order_mark_as_a_column() {
 	let mut reader = Reader::with_policy::<crate::legacy::Legacy>("\u{feff}a");
 	reader.require(1).expect("valid");
-	reader.skip_byte_order_mark();
+	reader.skip_byte_order_mark().expect("valid");
 	// 0:1:3 as line:column:index.
 	assert_eq!(at(&reader), (3, 0, 1));
 }
@@ -304,7 +318,7 @@ fn a_byte_order_mark_after_a_character_is_kept() {
 	let mut reader = Reader::new("a\u{feff}");
 	consume(&mut reader, 1);
 	reader.require(1).expect("valid");
-	reader.skip_byte_order_mark();
+	reader.skip_byte_order_mark().expect("valid");
 	// 0:1:1 as line:column:index.
 	assert_eq!(at(&reader), (1, 0, 1));
 }
@@ -313,56 +327,96 @@ fn a_byte_order_mark_after_a_character_is_kept() {
 fn no_byte_order_mark_leaves_the_reader_in_place() {
 	let mut reader = Reader::new("a");
 	reader.require(1).expect("valid");
-	reader.skip_byte_order_mark();
+	reader.skip_byte_order_mark().expect("valid");
 	// 0:0:0 as line:column:index.
 	assert_eq!(at(&reader), (0, 0, 0));
 	let mut empty = Reader::new("");
-	empty.skip_byte_order_mark();
+	empty.skip_byte_order_mark().expect("valid");
 	assert_eq!(at(&empty), (0, 0, 0));
 }
 
 #[test]
 fn a_byte_order_mark_is_stepped_over_only_when_it_is_validated() {
 	let mut reader = Reader::new("\u{feff}");
-	reader.skip_byte_order_mark();
+	reader.skip_byte_order_mark().expect("valid");
 	// 0:0:0 as line:column:index.
 	assert_eq!(at(&reader), (0, 0, 0));
 }
 
 #[test]
-fn a_second_byte_order_mark_is_stepped_over_only_by_shipped() {
+fn a_second_byte_order_mark_is_refused_by_shipped_and_stepped_over_by_legacy() {
 	let mut shipped = Reader::new("\u{feff}\u{feff}x");
 	shipped.require(1).expect("valid");
-	shipped.skip_byte_order_mark();
+	shipped
+		.skip_byte_order_mark()
+		.expect("the first mark is at the start");
 	shipped.require(1).expect("valid");
-	shipped.skip_byte_order_mark();
-	// 0:0:6 as line:column:index.
-	assert_eq!(at(&shipped), (6, 0, 0));
+	let error = shipped
+		.skip_byte_order_mark()
+		.expect_err("a second mark is refused");
+	// 0:0:3 as line:column:index. The mark is at column zero of line one, so the
+	// message gives no position of its own; the location is line 1, column 1.
+	assert_eq!(at(&shipped), (3, 0, 0));
+	assert_eq!(
+		error.to_string(),
+		"a byte order mark is only allowed at the start of the file"
+	);
+	let location = error.location().expect("location");
+	assert_eq!(
+		(location.index(), location.line(), location.column()),
+		(3, 1, 1)
+	);
 
 	let mut legacy = Reader::with_policy::<crate::legacy::Legacy>("\u{feff}\u{feff}x");
 	legacy.require(1).expect("valid");
-	legacy.skip_byte_order_mark();
+	legacy.skip_byte_order_mark().expect("valid");
 	legacy.require(1).expect("valid");
-	legacy.skip_byte_order_mark();
+	legacy
+		.skip_byte_order_mark()
+		.expect("the library in use steps over it");
 	// 0:1:3 as line:column:index.
 	assert_eq!(at(&legacy), (3, 0, 1));
 }
 
 #[test]
-fn a_byte_order_mark_after_a_line_break_is_stepped_over() {
+fn a_byte_order_mark_after_a_line_break_is_refused_by_shipped_and_counted_by_legacy() {
 	let mut shipped = Reader::new("x\n\u{feff}y");
 	consume(&mut shipped, 2);
 	shipped.require(1).expect("valid");
-	shipped.skip_byte_order_mark();
-	// 1:0:5 as line:column:index.
-	assert_eq!(at(&shipped), (5, 1, 0));
+	let error = shipped
+		.skip_byte_order_mark()
+		.expect_err("a mark that opens a line is refused");
+	// 1:0:2 as line:column:index: the reader has not moved.
+	assert_eq!(at(&shipped), (2, 1, 0));
+	assert_eq!(
+		error.to_string(),
+		"a byte order mark is only allowed at the start of the file at line 2 column 1"
+	);
+	let location = error.location().expect("location");
+	assert_eq!(
+		(location.index(), location.line(), location.column()),
+		(2, 2, 1)
+	);
 
 	let mut legacy = Reader::with_policy::<crate::legacy::Legacy>("x\n\u{feff}y");
 	consume(&mut legacy, 2);
 	legacy.require(1).expect("valid");
-	legacy.skip_byte_order_mark();
+	legacy
+		.skip_byte_order_mark()
+		.expect("the library in use steps over it");
 	// 1:1:5 as line:column:index.
 	assert_eq!(at(&legacy), (5, 1, 1));
+}
+
+#[test]
+fn a_refused_byte_order_mark_leaves_the_reader_before_it() {
+	let mut reader = Reader::new("x\n\u{feff}y");
+	consume(&mut reader, 2);
+	reader.require(1).expect("valid");
+	assert!(reader.skip_byte_order_mark().is_err());
+	// 1:0:2 as line:column:index: a caller that ignores the error still sees the mark.
+	assert_eq!(at(&reader), (2, 1, 0));
+	assert_eq!(reader.peek(0), Some('\u{feff}'));
 }
 
 #[test]
@@ -418,4 +472,51 @@ fn finish_last_line_after_a_crlf_pair_does_nothing() {
 	reader.finish_last_line();
 	// 1:0:2 as line:column:index.
 	assert_eq!(at(&reader), (2, 1, 0));
+}
+
+/// The marks after each of five steps of `require(1)` and `skip`, recorded
+/// from the reader before `cr_awaits_lf` read bytes instead of slicing.
+#[test]
+fn require_one_at_a_time_gives_the_same_marks_around_a_crlf_pair() {
+	type Marks = [(usize, usize, usize); 5];
+	let rows: &[(&str, Marks)] = &[
+		(
+			"\r\n",
+			[(2, 1, 0), (2, 1, 0), (2, 1, 0), (2, 1, 0), (2, 1, 0)],
+		),
+		(
+			"a\r\n",
+			[(1, 0, 1), (3, 1, 0), (3, 1, 0), (3, 1, 0), (3, 1, 0)],
+		),
+		(
+			"\r",
+			[(1, 1, 0), (1, 1, 0), (1, 1, 0), (1, 1, 0), (1, 1, 0)],
+		),
+		(
+			"\r\r\n",
+			[(1, 1, 0), (3, 2, 0), (3, 2, 0), (3, 2, 0), (3, 2, 0)],
+		),
+		(
+			"\n\r\n",
+			[(1, 1, 0), (3, 2, 0), (3, 2, 0), (3, 2, 0), (3, 2, 0)],
+		),
+		(
+			"\r\na",
+			[(2, 1, 0), (3, 1, 1), (3, 1, 1), (3, 1, 1), (3, 1, 1)],
+		),
+		(
+			"\u{e9}\r\n",
+			[(2, 0, 1), (4, 1, 0), (4, 1, 0), (4, 1, 0), (4, 1, 0)],
+		),
+	];
+	for (input, expected) in rows {
+		let mut reader = Reader::new(input);
+		let mut marks = [(0, 0, 0); 5];
+		for mark in &mut marks {
+			reader.require(1).expect("valid");
+			reader.skip();
+			*mark = at(&reader);
+		}
+		assert_eq!(&marks, expected, "{input:?}");
+	}
 }

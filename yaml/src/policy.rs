@@ -2,7 +2,7 @@
 //! ships always uses [`Shipped`]; a test build can put another implementation
 //! next to it.
 
-use crate::error::{Error, Mark, CONTROL_CHARACTERS};
+use crate::error::{Error, Mark, BYTE_ORDER_MARK_AFTER_START, CONTROL_CHARACTERS};
 use crate::reader::{is_printable, step};
 use crate::resolve::{digits_with_leading_zero, in_widths, Integer};
 
@@ -16,6 +16,10 @@ pub(crate) trait Policy {
 
 	/// The column after a byte order mark stepped over at column zero.
 	fn column_after_byte_order_mark(column: usize) -> usize;
+
+	/// What a byte order mark at column zero means when it is not the first
+	/// character of the stream.
+	fn byte_order_mark_after_start(at: Mark) -> Result<(), Error>;
 }
 
 pub(crate) struct Shipped;
@@ -52,5 +56,9 @@ impl Policy for Shipped {
 	/// A byte order mark takes no column of its own.
 	fn column_after_byte_order_mark(column: usize) -> usize {
 		column
+	}
+
+	fn byte_order_mark_after_start(at: Mark) -> Result<(), Error> {
+		Err(Error::syntax(BYTE_ORDER_MARK_AFTER_START, at, None))
 	}
 }
