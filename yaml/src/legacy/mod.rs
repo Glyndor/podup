@@ -43,6 +43,10 @@ impl Policy for Legacy {
 			.or_else(|| unsigned(text, u128::from_str_radix).map(Integer::Unsigned128))
 			.or_else(|| negative(text, i128::from_str_radix).map(Integer::Signed128))
 	}
+
+	fn column_after_byte_order_mark(column: usize) -> usize {
+		column.saturating_add(1)
+	}
 }
 
 type Parse<T> = fn(&str, u32) -> Result<T, ParseIntError>;

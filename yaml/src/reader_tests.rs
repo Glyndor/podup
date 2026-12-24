@@ -173,6 +173,10 @@ impl Policy for OneByte {
 	fn integer(text: &str) -> Option<crate::resolve::Integer> {
 		<Shipped as Policy>::integer(text)
 	}
+
+	fn column_after_byte_order_mark(column: usize) -> usize {
+		<Shipped as Policy>::column_after_byte_order_mark(column)
+	}
 }
 
 #[test]
@@ -258,4 +262,160 @@ fn skip_line_leaves_a_character_that_is_not_a_break() {
 	reader.require(1).expect("valid");
 	reader.skip_line();
 	assert_eq!(at(&reader), (0, 0, 0));
+}
+
+/// Require one character and consume it, `n` times.
+fn consume(reader: &mut Reader<'_>, n: usize) {
+	for _ in 0..n {
+		reader.require(1).expect("valid");
+		reader.skip();
+	}
+}
+
+#[test]
+fn a_byte_order_mark_at_the_start_is_stepped_over() {
+	let mut reader = Reader::new("\u{feff}a");
+	reader.require(1).expect("valid");
+	reader.skip_byte_order_mark();
+	// 0:0:3 as line:column:index.
+	assert_eq!(at(&reader), (3, 0, 0));
+	reader.require(1).expect("valid");
+	assert_eq!(reader.peek(0), Some('a'));
+}
+
+#[test]
+fn legacy_counts_the_byte_order_mark_as_a_column() {
+	let mut reader = Reader::with_policy::<crate::legacy::Legacy>("\u{feff}a");
+	reader.require(1).expect("valid");
+	reader.skip_byte_order_mark();
+	// 0:1:3 as line:column:index.
+	assert_eq!(at(&reader), (3, 0, 1));
+}
+
+#[test]
+fn a_legacy_reader_starts_at_the_origin_before_any_operation() {
+	let reader = Reader::with_policy::<crate::legacy::Legacy>("\u{feff}a");
+	// 0:0:0 as line:column:index.
+	assert_eq!(at(&reader), (0, 0, 0));
+}
+
+#[test]
+fn a_byte_order_mark_after_a_character_is_kept() {
+	let mut reader = Reader::new("a\u{feff}");
+	consume(&mut reader, 1);
+	reader.require(1).expect("valid");
+	reader.skip_byte_order_mark();
+	// 0:1:1 as line:column:index.
+	assert_eq!(at(&reader), (1, 0, 1));
+}
+
+#[test]
+fn no_byte_order_mark_leaves_the_reader_in_place() {
+	let mut reader = Reader::new("a");
+	reader.require(1).expect("valid");
+	reader.skip_byte_order_mark();
+	// 0:0:0 as line:column:index.
+	assert_eq!(at(&reader), (0, 0, 0));
+	let mut empty = Reader::new("");
+	empty.skip_byte_order_mark();
+	assert_eq!(at(&empty), (0, 0, 0));
+}
+
+#[test]
+fn a_byte_order_mark_is_stepped_over_only_when_it_is_validated() {
+	let mut reader = Reader::new("\u{feff}");
+	reader.skip_byte_order_mark();
+	// 0:0:0 as line:column:index.
+	assert_eq!(at(&reader), (0, 0, 0));
+}
+
+#[test]
+fn a_second_byte_order_mark_is_stepped_over_only_by_shipped() {
+	let mut shipped = Reader::new("\u{feff}\u{feff}x");
+	shipped.require(1).expect("valid");
+	shipped.skip_byte_order_mark();
+	shipped.require(1).expect("valid");
+	shipped.skip_byte_order_mark();
+	// 0:0:6 as line:column:index.
+	assert_eq!(at(&shipped), (6, 0, 0));
+
+	let mut legacy = Reader::with_policy::<crate::legacy::Legacy>("\u{feff}\u{feff}x");
+	legacy.require(1).expect("valid");
+	legacy.skip_byte_order_mark();
+	legacy.require(1).expect("valid");
+	legacy.skip_byte_order_mark();
+	// 0:1:3 as line:column:index.
+	assert_eq!(at(&legacy), (3, 0, 1));
+}
+
+#[test]
+fn a_byte_order_mark_after_a_line_break_is_stepped_over() {
+	let mut shipped = Reader::new("x\n\u{feff}y");
+	consume(&mut shipped, 2);
+	shipped.require(1).expect("valid");
+	shipped.skip_byte_order_mark();
+	// 1:0:5 as line:column:index.
+	assert_eq!(at(&shipped), (5, 1, 0));
+
+	let mut legacy = Reader::with_policy::<crate::legacy::Legacy>("x\n\u{feff}y");
+	consume(&mut legacy, 2);
+	legacy.require(1).expect("valid");
+	legacy.skip_byte_order_mark();
+	// 1:1:5 as line:column:index.
+	assert_eq!(at(&legacy), (5, 1, 1));
+}
+
+#[test]
+fn finish_last_line_on_an_empty_input_does_nothing() {
+	let mut reader = Reader::new("");
+	reader.finish_last_line();
+	// 0:0:0 as line:column:index.
+	assert_eq!(at(&reader), (0, 0, 0));
+}
+
+#[test]
+fn finish_last_line_closes_a_line_without_a_break() {
+	let mut reader = Reader::new("ab");
+	consume(&mut reader, 2);
+	reader.finish_last_line();
+	// 1:0:2 as line:column:index.
+	assert_eq!(at(&reader), (2, 1, 0));
+}
+
+#[test]
+fn finish_last_line_after_a_line_break_does_nothing() {
+	let mut reader = Reader::new("a\n");
+	consume(&mut reader, 2);
+	reader.finish_last_line();
+	// 1:0:2 as line:column:index.
+	assert_eq!(at(&reader), (2, 1, 0));
+}
+
+#[test]
+fn finish_last_line_twice_counts_one_line() {
+	let mut reader = Reader::new("a");
+	consume(&mut reader, 1);
+	reader.finish_last_line();
+	reader.finish_last_line();
+	// 1:0:1 as line:column:index.
+	assert_eq!(at(&reader), (1, 1, 0));
+}
+
+#[test]
+fn finish_last_line_counts_a_multibyte_character_by_its_bytes() {
+	let mut reader = Reader::new("\u{e9}");
+	consume(&mut reader, 1);
+	reader.finish_last_line();
+	// 1:0:2 as line:column:index.
+	assert_eq!(at(&reader), (2, 1, 0));
+}
+
+#[test]
+fn finish_last_line_after_a_crlf_pair_does_nothing() {
+	let mut reader = Reader::new("\r\n");
+	reader.require(2).expect("valid");
+	reader.skip_line();
+	reader.finish_last_line();
+	// 1:0:2 as line:column:index.
+	assert_eq!(at(&reader), (2, 1, 0));
 }

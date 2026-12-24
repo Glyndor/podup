@@ -60,6 +60,7 @@ pub struct Reader<'a> {
 	checked: Mark,
 	unread: usize,
 	check: Check,
+	bom: fn(usize) -> usize,
 }
 
 impl<'a> Reader<'a> {
@@ -75,6 +76,7 @@ impl<'a> Reader<'a> {
 			checked: Mark::default(),
 			unread: 0,
 			check: P::check_characters,
+			bom: P::column_after_byte_order_mark,
 		}
 	}
 
@@ -159,6 +161,26 @@ impl<'a> Reader<'a> {
 			let rest = self.rest();
 			let characters = step(&mut self.mark, rest);
 			self.unread = self.unread.saturating_sub(characters);
+		}
+	}
+
+	/// Step over a byte order mark that starts a line of the input. Only a
+	/// validated mark at column zero is stepped over, and the column after it
+	/// is the one the policy gives. Anything else leaves the reader where it is.
+	pub fn skip_byte_order_mark(&mut self) {
+		if self.mark.column == 0 && self.peek(0) == Some('\u{feff}') {
+			let column = self.mark.column;
+			self.skip();
+			self.mark.column = (self.bom)(column);
+		}
+	}
+
+	/// Close the last line when the input stops in the middle of it, so that the
+	/// mark is at the start of the next line. The index does not change.
+	pub fn finish_last_line(&mut self) {
+		if self.mark.column != 0 {
+			self.mark.column = 0;
+			self.mark.line = self.mark.line.saturating_add(1);
 		}
 	}
 }

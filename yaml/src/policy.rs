@@ -13,6 +13,9 @@ pub(crate) trait Policy {
 
 	/// The integer a plain or `!!int` scalar spells.
 	fn integer(text: &str) -> Option<Integer>;
+
+	/// The column after a byte order mark stepped over at column zero.
+	fn column_after_byte_order_mark(column: usize) -> usize;
 }
 
 pub(crate) struct Shipped;
@@ -44,5 +47,10 @@ impl Policy for Shipped {
 			return None;
 		}
 		in_widths(text, 10)
+	}
+
+	/// A byte order mark takes no column of its own.
+	fn column_after_byte_order_mark(column: usize) -> usize {
+		column
 	}
 }
