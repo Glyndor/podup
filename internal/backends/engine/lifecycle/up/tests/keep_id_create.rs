@@ -2,11 +2,16 @@
 //! concurrent. Measured against a fake libpod socket whose handlers hold each
 //! request open and record how many were in flight at once.
 //!
-//! The handlers block with `std::thread::sleep`, so the cases run on a
-//! multi-thread runtime: on the default single-thread one a blocked handler
-//! would stall every other request and the count could never exceed 1, with
-//! or without the lock. The control case is what shows the harness can see
-//! concurrency at all.
+//! The handlers block their thread (`std::thread::sleep` for creates, a
+//! condition variable for starts), so the cases run on a multi-thread
+//! runtime: on the default single-thread one a blocked handler would stall
+//! every other request and the count could never exceed 1, with or without
+//! the lock. The control case is what shows the harness can see concurrency
+//! at all.
+//!
+//! Creates are held for a fixed 100 ms. Starts are held until two have been
+//! in flight at once, or ten seconds pass, not for a fixed time, so the
+//! overlap check does not depend on how fast the machine is.
 
 #[cfg(unix)]
 use crate::engine::fake_podman;
@@ -15,7 +20,7 @@ use crate::engine::lifecycle::*;
 #[cfg(unix)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 #[cfg(unix)]
 use std::time::Duration;
 
@@ -25,6 +30,10 @@ use std::time::Duration;
 struct InFlight {
 	now: AtomicUsize,
 	max: AtomicUsize,
+	/// Whether `peers` requests have ever been in flight together. Sticky: once
+	/// set it stays set, so later requests do not wait out the limit alone.
+	lock: Mutex<bool>,
+	moved: Condvar,
 }
 
 #[cfg(unix)]
@@ -35,12 +44,34 @@ impl InFlight {
 		std::thread::sleep(d);
 		self.now.fetch_sub(1, Ordering::SeqCst);
 	}
+
+	/// Counts the request in, then waits while fewer than `peers` have been in
+	/// flight at once and `limit` has not passed. Once `peers` have been seen
+	/// together the flag is set for good, so every later caller returns at
+	/// once. The count and the flag change under `lock`, so a peer's arrival
+	/// cannot be missed.
+	fn hold_until(&self, peers: usize, limit: Duration) {
+		let mut state = self.lock.lock().unwrap();
+		let n = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+		self.max.fetch_max(n, Ordering::SeqCst);
+		if n >= peers {
+			*state = true;
+		}
+		self.moved.notify_all();
+		let (state, _) = self
+			.moved
+			.wait_timeout_while(state, limit, |reached| {
+				!*reached && self.now.load(Ordering::SeqCst) < peers
+			})
+			.unwrap();
+		self.now.fetch_sub(1, Ordering::SeqCst);
+		self.moved.notify_all();
+		drop(state);
+	}
 }
 
 /// `up` a three-replica service with the given `userns_mode` and return the
-/// most creates and the most starts that were in flight at once. Starts are
-/// held longer than creates so that, with creates in series, the three
-/// starts still overlap.
+/// most creates and the most starts that were in flight at once.
 #[cfg(unix)]
 async fn max_in_flight(userns_mode: Option<&str>) -> (usize, usize) {
 	let creates = Arc::new(InFlight::default());
@@ -55,7 +86,7 @@ async fn max_in_flight(userns_mode: Option<&str>) -> (usize, usize) {
 			c.hold(Duration::from_millis(100));
 			(200, "{}".to_string())
 		} else if method == "POST" && target.contains("/start") {
-			s.hold(Duration::from_millis(400));
+			s.hold_until(2, Duration::from_secs(10));
 			(200, String::new())
 		} else {
 			(404, r#"{"message":"not found"}"#.to_string())
