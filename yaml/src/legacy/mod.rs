@@ -47,6 +47,11 @@ impl Policy for Legacy {
 	fn column_after_byte_order_mark(column: usize) -> usize {
 		column.saturating_add(1)
 	}
+
+	fn byte_order_mark_after_start(_at: Mark) -> Result<(), Error> {
+		// The library in use steps over a byte order mark at the start of any line.
+		Ok(())
+	}
 }
 
 type Parse<T> = fn(&str, u32) -> Result<T, ParseIntError>;

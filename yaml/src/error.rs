@@ -7,6 +7,9 @@ use std::fmt;
 
 /// A character the reader refuses.
 pub const CONTROL_CHARACTERS: &str = "control characters are not allowed";
+/// A byte order mark opens a line after the first character of the stream.
+pub const BYTE_ORDER_MARK_AFTER_START: &str =
+	"a byte order mark is only allowed at the start of the file";
 /// An alias names an anchor the document does not define.
 pub const UNKNOWN_ANCHOR: &str = "unknown anchor";
 /// A visitor went deeper than the depth ceiling.
