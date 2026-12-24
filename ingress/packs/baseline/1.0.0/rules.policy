@@ -1,0 +1,11 @@
+podup-ingress 1
+deny base.double-slash form=double-slash
+deny base.dot-segment form=dot-segment
+deny base.encoded-separator form=encoded-separator
+deny base.double-encoding form=double-encoding
+deny base.encoded-control form=encoded-control
+deny base.trailing form=trailing-dot-space
+deny base.source-map suffix=.map
+deny base.repository segment=.git,.svn,.hg
+deny base.env segment-prefix=.env
+strip base.client-identity client-ip true-client-ip cf-connecting-ip x-client-ip x-cluster-client-ip fly-client-ip fastly-client-ip x-original-forwarded-for x-originating-ip x-real-client-ip x-forwarded-client-ip x-envoy-external-address x-appengine-user-ip cloudfront-viewer-address cloudfront-forwarded-for

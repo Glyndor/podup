@@ -8,9 +8,11 @@
 //! `X-Forwarded-For` extends the chain and whose scheme is the one `X-Forwarded-Proto` names. Every other header a client
 //! sends is relayed unchanged unless a `strip` rule removes it. So a vendor header that carries a client address, such as
 //! `Client-IP`, `True-Client-IP`, `CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `Fly-Client-IP`,
-//! `Fastly-Client-IP`, `X-Originating-IP`, `X-Real-Client-IP`, `X-Forwarded-Client-IP` or `X-Original-Forwarded-For`,
-//! reaches the upstream as the client sent it. An operator whose upstream reads one of these adds a `strip` rule for it,
-//! which the default rule pack will do for this list.
+//! `Fastly-Client-IP`, `X-Originating-IP`, `X-Real-Client-IP`, `X-Forwarded-Client-IP`, `X-Original-Forwarded-For`,
+//! `X-Envoy-External-Address`, `X-Appengine-User-IP`, `CloudFront-Viewer-Address` or `CloudFront-Forwarded-For`,
+//! reaches the upstream as the client sent it, except `X-Forwarded-Client-IP`, which the rewrite drops from a peer that
+//! is not a declared proxy. The baseline pack strips this list with the rule `base.client-identity`, which an operator
+//! can exempt by its id; an operator whose upstream reads another such header adds a `strip` rule for it.
 
 use std::collections::HashSet;
 use std::net::IpAddr;

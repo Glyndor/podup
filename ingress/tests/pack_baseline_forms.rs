@@ -1,0 +1,175 @@
+//! The baseline pack against the running program, second set: the spellings and forms the first set does not reach, the
+//! identity headers under the forwarded modes, and what an exception leaves in force.
+
+mod support;
+
+use support::{
+	baseline_rules as rules, identity_request, status, upstream_lines, Filter, Upstream, IDENTITY,
+	OK,
+};
+
+/// A request, the status it gets and the rule that refuses it; an empty rule means it reaches the upstream.
+const FORMS: &[(&str, u16, &str)] = &[
+	(
+		"GET /a%0Db HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.encoded-control",
+	),
+	(
+		"GET /a%0Db HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.encoded-control",
+	),
+	(
+		"GET /a%7Fb HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.encoded-control",
+	),
+	(
+		"GET /a%09b HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.encoded-control",
+	),
+	(
+		"GET /.svn/entries HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository",
+	),
+	(
+		"GET /.hg/requires HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository",
+	),
+	(
+		"GET /%2eenv HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.env",
+	),
+	(
+		"GET /a.envx HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	(
+		"GET /a// HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.double-slash",
+	),
+	(
+		"GET /app.js.map/ HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.source-map",
+	),
+];
+
+#[test]
+fn every_form_is_answered_as_the_rule_that_names_it_says() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, &rules());
+	for (request, want, rule) in FORMS {
+		let bytes = upstream.received().len();
+		let got = filter.send(request.as_bytes());
+		assert_eq!(status(&got), *want, "{request:?}");
+		if rule.is_empty() {
+			assert!(upstream.received().len() > bytes, "{request:?}");
+		} else {
+			let line = filter.line("\"event\":\"refused\"");
+			let named = format!("\"rule\":\"{rule}\",\"status\":{want},");
+			assert!(line.contains(&named), "{request:?}: {line}");
+		}
+	}
+}
+
+#[test]
+fn a_keep_policy_hands_the_clients_own_real_ip_to_the_upstream() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, &format!("{}forwarded keep\n", rules()));
+	let request = "GET /login HTTP/1.1\r\nHost: www.example.com\r\nX-Forwarded-For: 10.0.0.99\r\nX-Real-IP: 10.0.0.98\r\n\r\n";
+	assert_eq!(status(&filter.send(request.as_bytes())), 200);
+	upstream.wait_for(1);
+	let lines = upstream_lines(&upstream);
+	for want in ["x-forwarded-for: 10.0.0.99", "x-real-ip: 10.0.0.98"] {
+		assert!(
+			lines.contains(&want.to_string()),
+			"{want} is missing: {lines:?}"
+		);
+	}
+}
+
+#[test]
+fn a_keep_policy_strips_every_identity_header_with_the_pack_in_force() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, &format!("{}forwarded keep\n", rules()));
+	assert_eq!(status(&filter.send(identity_request().as_bytes())), 200);
+	upstream.wait_for(1);
+	let lines = upstream_lines(&upstream);
+	for (name, _) in IDENTITY {
+		let prefix = format!("{}:", name.to_ascii_lowercase());
+		assert!(
+			!lines.iter().any(|line| line.starts_with(&prefix)),
+			"{name} reached the upstream under forwarded keep: {lines:?}"
+		);
+	}
+}
+
+#[test]
+fn two_fields_of_one_identity_header_are_both_stripped() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, &rules());
+	let request = "GET /login HTTP/1.1\r\nHost: www.example.com\r\nClient-IP: 10.0.0.1\r\nClient-IP: 10.0.0.2\r\n\r\n";
+	assert_eq!(status(&filter.send(request.as_bytes())), 200);
+	upstream.wait_for(1);
+	let lines = upstream_lines(&upstream);
+	assert!(
+		!lines.iter().any(|line| line.starts_with("client-ip:")),
+		"a Client-IP field reached the upstream: {lines:?}"
+	);
+}
+
+#[test]
+fn a_trusted_proxy_lets_the_identity_header_through_only_when_the_strip_is_excepted() {
+	let request =
+		"GET /login HTTP/1.1\r\nHost: www.example.com\r\nX-Forwarded-Client-IP: 10.0.0.11\r\n\r\n";
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(
+		upstream.port,
+		&format!("{}trusted-proxy 127.0.0.1\n", rules()),
+	);
+	assert_eq!(status(&filter.send(request.as_bytes())), 200);
+	upstream.wait_for(1);
+	let lines = upstream_lines(&upstream);
+	assert!(
+		!lines
+			.iter()
+			.any(|line| line.starts_with("x-forwarded-client-ip:")),
+		"the strip did not remove the header from a trusted proxy: {lines:?}"
+	);
+	let upstream = Upstream::start(OK);
+	let extra = format!(
+		"{}trusted-proxy 127.0.0.1\nexcept base.client-identity test\n",
+		rules()
+	);
+	let filter = Filter::start(upstream.port, &extra);
+	assert_eq!(status(&filter.send(request.as_bytes())), 200);
+	upstream.wait_for(1);
+	let lines = upstream_lines(&upstream);
+	assert!(
+		lines.contains(&"x-forwarded-client-ip: 10.0.0.11".to_string()),
+		"the excepted header did not reach the upstream from a trusted proxy: {lines:?}"
+	);
+}
+
+#[test]
+fn an_exception_for_the_identity_rule_keeps_the_other_refusals() {
+	let extra = format!("{}except base.client-identity test\n", rules());
+	let filter = Filter::start(Upstream::start(OK).port, &extra);
+	for (path, rule) in [("/.env", "base.env"), ("/.git/config", "base.repository")] {
+		let request = format!("GET {path} HTTP/1.1\r\nHost: www.example.com\r\n\r\n");
+		assert_eq!(status(&filter.send(request.as_bytes())), 403, "{path}");
+		let line = filter.line("\"event\":\"refused\"");
+		assert!(
+			line.contains(&format!("\"rule\":\"{rule}\"")),
+			"{path}: {line}"
+		);
+	}
+}
