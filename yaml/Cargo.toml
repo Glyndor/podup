@@ -13,4 +13,8 @@ name = "podup_yaml"
 path = "src/lib.rs"
 
 [dependencies]
+serde = "1"
 yaml_serde = "0.10"
+
+[dev-dependencies]
+ryu = "1"

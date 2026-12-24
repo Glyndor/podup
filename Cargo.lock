@@ -766,6 +766,8 @@ dependencies = [
 name = "podup-yaml"
 version = "0.1.0"
 dependencies = [
+ "ryu",
+ "serde",
  "yaml_serde",
 ]
 
