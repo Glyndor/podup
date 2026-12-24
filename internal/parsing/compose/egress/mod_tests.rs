@@ -502,3 +502,16 @@ fn an_authors_condition_on_the_proxy_dependency_survives_a_second_load() {
 		crate::compose::types::ServiceCondition::ServiceHealthy
 	);
 }
+
+#[test]
+fn the_proxy_image_is_named_by_digest() {
+	let digest = IMAGE
+		.strip_prefix("ghcr.io/glyndor/podup-egress@sha256:")
+		.expect("the proxy image is named by its sha256 digest");
+	assert_eq!(digest.len(), 64);
+	assert!(digest
+		.bytes()
+		.all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+	assert!(!IMAGE.contains(":v"));
+	assert_eq!(IMAGE.matches(':').count(), 1);
+}
