@@ -1,0 +1,31 @@
+Where the code of this crate comes from. The license texts are in LICENSE-libyaml.
+
+libyaml
+  Source: https://github.com/yaml/libyaml, commit 2c891fc7a770e8ba2fec34fc6b545c672beb37e6
+  (the commit libyaml-rs 0.3.0 translates)
+  Followed: reader.c, scanner.c, parser.c, emitter.c
+  Copyright lines and license text: https://raw.githubusercontent.com/yaml/libyaml/0.2.5/License
+  (tag 0.2.5)
+
+libyaml-rs 0.3.0
+  Source: https://github.com/yaml/libyaml-rs, commit 66d8ae3d348b328ef2159e3dc0bc53f1deb4c3a2
+  Followed: src/reader.rs, src/scanner.rs, src/parser.rs, src/emitter.rs, src/api.rs
+  License file: LICENSE-MIT of the published crate. It has no copyright line.
+
+yaml_serde 0.10.7, a maintained fork of serde-yaml by David Tolnay
+  Source: https://github.com/yaml/yaml-serde, commit 22a7009e918620b523ea06e54ca75275eabe8027
+  Followed: src/de.rs, src/ser.rs, src/number.rs, src/error.rs, src/libyaml/error.rs,
+  src/mapping.rs, src/value
+  License: MIT or Apache-2.0, used here under MIT. LICENSE-MIT of the published
+  crate has no copyright line.
+
+What is changed
+  The code is rewritten in safe Rust, without the C-style pointers and buffers, and
+  split into modules of this crate. It differs on purpose where the library's
+  behaviour was a defect: redefined anchors, the position of a refused character,
+  a byte order mark at the start of a line, and the integer spellings outside the
+  YAML 1.2 core schema.
+
+Float text
+  The placement of the decimal point and the exponent follows the output of the
+  `ryu` crate, and tests compare the two. No code of `ryu` is copied.

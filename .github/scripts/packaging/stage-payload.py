@@ -61,6 +61,12 @@ PAYLOAD = {
 # pacman; the repository's LICENSE goes where both look for it.
 IGNORED = {"usr/share/doc/podup/copyright"}
 LICENSE_DEST = ("usr/share/licenses/podup/LICENSE", 0o644)
+# The notices of the code adapted into the `yaml` crate. The tree this script
+# sits in decides: a tree with `yaml/` must have the file, an older one has
+# neither.
+REPOSITORY = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+NOTICE_SOURCE = os.path.join("yaml", "LICENSE-libyaml")
+NOTICE_DEST = ("usr/share/licenses/podup/LICENSE-libyaml", 0o644)
 
 
 def die(message):
@@ -208,6 +214,15 @@ def main():
         licence = f.read(65537)
     if not licence or len(licence) > 65536:
         die("LICENSE is empty or larger than 64 KiB")
+    notice = None
+    if os.path.isdir(os.path.join(REPOSITORY, "yaml")):
+        path = os.path.join(REPOSITORY, NOTICE_SOURCE)
+        if os.path.islink(path) or not os.path.isfile(path):
+            die(f"{NOTICE_SOURCE} is not a regular file")
+        with open(path, "rb") as f:
+            notice = f.read(65537)
+        if not notice or len(notice) > 65536:
+            die(f"{NOTICE_SOURCE} is empty or larger than 64 KiB")
 
     out = args.out
     if os.path.lexists(out):
@@ -219,6 +234,8 @@ def main():
     for src, (dest, mode) in PAYLOAD.items():
         entries.append((dest, mode, found[src]))
     entries.append((LICENSE_DEST[0], LICENSE_DEST[1], licence))
+    if notice is not None:
+        entries.append((NOTICE_DEST[0], NOTICE_DEST[1], notice))
     entries.sort()
 
     dirs = set()

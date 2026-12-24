@@ -7,6 +7,15 @@ Files: *
 Copyright: 2026 Glyndor
 License: MIT
 
+Files: yaml/*
+Copyright: 2017-2020 Ingy döt Net
+  2006-2016 Kirill Simonov
+  2026 Glyndor
+License: MIT
+Comment: parts are adapted from libyaml, whose copyright lines are above, and
+ from libyaml-rs and yaml_serde, whose license files carry no copyright line.
+ See yaml/LICENSE-libyaml and yaml/PROVENANCE.
+
 License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a
  copy of this software and associated documentation files (the "Software"),
