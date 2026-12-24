@@ -11,18 +11,31 @@ impl Engine {
 	/// stop goes ahead. `target` is the ID of the snapshot when there is one, so
 	/// the hook cannot reach a new container that reused the name.
 	///
-	/// `budget` bounds each hook's output stream: the client's read timeout bounds
-	/// the response head, not a stream's body, so a hook that never returns would
-	/// otherwise hold the stop or restart forever. A hook past its budget is
-	/// abandoned and the stop or restart goes on.
+	/// `deadline` is one absolute deadline shared by all hooks of one container:
+	/// each hook gets what is left of it, and a hook that finds nothing left is
+	/// skipped with a warning. A hook past its budget is abandoned and the stop
+	/// or restart goes on. `None` leaves the hooks uncapped.
 	pub(in crate::backends::engine::lifecycle) async fn run_pre_stop(
 		&self,
 		name: &str,
 		target: &str,
 		hooks: &[LifecycleHook],
-		budget: Option<std::time::Duration>,
+		deadline: Option<tokio::time::Instant>,
 	) {
 		for hook in hooks {
+			let budget = match deadline {
+				Some(deadline) => {
+					let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+					if remaining.is_zero() {
+						tracing::warn!(
+							"pre_stop hook in {name} has no time left before the deadline; skipped"
+						);
+						continue;
+					}
+					Some(remaining)
+				}
+				None => None,
+			};
 			if let Err(e) = self.run_lifecycle_hook_within(target, hook, budget).await {
 				tracing::debug!("pre_stop hook {name}: {e}");
 			}

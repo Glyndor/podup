@@ -54,7 +54,7 @@ pub(in crate::backends::engine) fn stop_timeout_param(grace: i32) -> i64 {
 /// Client-side deadline for a `stop` call: the grace window plus
 /// [`STOP_GRACE_BUFFER_SECS`]. `-1` ("wait indefinitely") yields `None`, leaving
 /// the call uncapped like `docker stop -t -1`. Pure so the policy is unit-tested.
-pub(in crate::backends::engine::lifecycle) fn stop_deadline(grace: i32) -> Option<Duration> {
+pub(in crate::backends::engine) fn stop_deadline(grace: i32) -> Option<Duration> {
 	if grace < 0 {
 		None
 	} else {

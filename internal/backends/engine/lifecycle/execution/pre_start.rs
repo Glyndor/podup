@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::compose::pre_start::build_steps;
 use crate::compose::types::{ComposeFile, Service};
+use crate::engine::container::Issued;
 use crate::engine::Engine;
 use crate::error::{ComposeError, Result};
 use crate::libpod::{urlencoded, API_PREFIX};
@@ -94,6 +95,32 @@ impl Engine {
 		start: bool,
 		env: &std::collections::BTreeMap<String, String>,
 	) -> Result<()> {
+		self.recreate_service_recorded(
+			container_name,
+			service_name,
+			service,
+			file,
+			start,
+			env,
+			&Issued { removal: &|| {} },
+		)
+		.await
+	}
+
+	/// As [`Self::recreate_service`], reporting each request as it is issued (see
+	/// [`Issued`]).
+	// The per-run state is passed as separate values; a struct would only rename the list.
+	#[allow(clippy::too_many_arguments)]
+	pub(in crate::backends::engine) async fn recreate_service_recorded(
+		&self,
+		container_name: &str,
+		service_name: &str,
+		service: &Service,
+		file: &ComposeFile,
+		start: bool,
+		env: &std::collections::BTreeMap<String, String>,
+		issued: &Issued<'_>,
+	) -> Result<()> {
 		self.run_pre_start(container_name, service_name, service, file)
 			.await?;
 		// A `pre_start` step may write the very `env_file` the service reads, so
@@ -106,8 +133,16 @@ impl Engine {
 			refreshed = self.effective_env(service)?;
 			&refreshed
 		};
-		self.create_and_start(container_name, service_name, service, file, start, env)
-			.await
+		self.create_and_start_recorded(
+			container_name,
+			service_name,
+			service,
+			file,
+			start,
+			env,
+			issued,
+		)
+		.await
 	}
 
 	/// Finish init work before a caller may create or start the service container.

@@ -25,6 +25,9 @@ pub(super) fn host(listing: Listing) -> FakePodman {
 /// be provoked without refusing the setup `up`.
 pub(super) fn host_with(listing: Listing, refuse_creates: bool) -> FakePodman {
 	fake_podman::start(move |method, target| {
+		if let Some((status, body)) = listed_inspect(&listing, method, target) {
+			return (status, body);
+		}
 		if method == "GET" && target.contains("/containers/json") {
 			return (200, listing.lock().unwrap().clone());
 		}
@@ -36,7 +39,10 @@ pub(super) fn host_with(listing: Listing, refuse_creates: bool) -> FakePodman {
 				(500, r#"{"message":"create refused"}"#.to_string())
 			}
 			"POST" => (200, "{}".to_string()),
-			"DELETE" => (200, String::new()),
+			"DELETE" => {
+				drop_deleted(&listing, target);
+				(200, String::new())
+			}
 			_ => (404, r#"{"message":"not found"}"#.to_string()),
 		}
 	})
@@ -51,7 +57,7 @@ pub(super) fn entry(
 	oneoff: bool,
 ) -> serde_json::Value {
 	serde_json::json!({
-		"Id": name,
+		"Id": format!("id-{name}"),
 		"Names": [format!("/{name}")],
 		"ImageID": CURRENT,
 		"State": state,
@@ -147,6 +153,9 @@ pub(super) fn fpm_replaced_web(
 /// A host like [`host`] that refuses every restart of `container` with a 500.
 pub(super) fn host_refusing_restart_of(listing: Listing, container: &'static str) -> FakePodman {
 	fake_podman::start(move |method, target| {
+		if let Some((status, body)) = listed_inspect(&listing, method, target) {
+			return (status, body);
+		}
 		if method == "GET" && target.contains("/containers/json") {
 			return (200, listing.lock().unwrap().clone());
 		}
@@ -158,8 +167,109 @@ pub(super) fn host_refusing_restart_of(listing: Listing, container: &'static str
 		}
 		match method {
 			"POST" => (200, "{}".to_string()),
-			"DELETE" => (200, String::new()),
+			"DELETE" => {
+				drop_deleted(&listing, target);
+				(200, String::new())
+			}
 			_ => (404, r#"{"message":"not found"}"#.to_string()),
 		}
 	})
+}
+
+/// Drops the container a successful DELETE names from the listing, as the daemon
+/// does: a replaced container is gone from the next listing.
+pub(super) fn drop_deleted(listing: &Listing, target: &str) {
+	let Some(rest) = target.split("/containers/").nth(1) else {
+		return;
+	};
+	let name = rest.split(['?', '/']).next().unwrap_or("");
+	let mut listed: Vec<serde_json::Value> =
+		serde_json::from_str(&listing.lock().unwrap()).unwrap_or_default();
+	listed.retain(|entry| {
+		!entry["Names"]
+			.as_array()
+			.is_some_and(|names| names.iter().any(|n| n == &format!("/{name}")))
+	});
+	*listing.lock().unwrap() = serde_json::Value::Array(listed).to_string();
+}
+
+/// Whether the listing holds the container the request `target` names: an inspect
+/// of a name nothing holds answers 404, as the daemon does, so no removal is tried.
+pub(super) fn holds_target(listing: &str, target: &str) -> bool {
+	let Some(rest) = target.split("/containers/").nth(1) else {
+		return false;
+	};
+	let name = rest.split(['?', '/']).next().unwrap_or("");
+	let listed: Vec<serde_json::Value> = serde_json::from_str(listing).unwrap_or_default();
+	listed.iter().any(|entry| {
+		entry["Names"]
+			.as_array()
+			.is_some_and(|names| names.iter().any(|n| n == &format!("/{name}")))
+	})
+}
+
+/// The inspect of a container the listing holds: it answers with the project label,
+/// as the daemon does, so the engine treats it as this project's to remove.
+pub(super) fn listed_inspect(
+	listing: &Listing,
+	method: &str,
+	target: &str,
+) -> Option<(u16, String)> {
+	if method != "GET" || !target.ends_with("/json") || target.contains("/containers/json") {
+		return None;
+	}
+	holds_target(&listing.lock().unwrap(), target).then(|| {
+		(
+			200,
+			r#"{"Config":{"Labels":{"podup.project":"proj"}}}"#.to_string(),
+		)
+	})
+}
+
+/// Whether a listed container carries the name `name`.
+pub(super) fn listed_as(entry: &serde_json::Value, name: &str) -> bool {
+	entry["Names"]
+		.as_array()
+		.is_some_and(|names| names.iter().any(|n| n == &format!("/{name}")))
+}
+
+/// What a rejected request is answered with.
+pub(super) enum Reply {
+	/// A status and a body, verbatim.
+	Status(u16, &'static str),
+	/// No answer at all: the connection closes once the request is read.
+	Silent,
+	/// The change is applied and the answer is never sent: the connection stays
+	/// open until the client drops it.
+	Held,
+}
+
+/// A request the daemon refuses or answers oddly: its method, a text its target
+/// contains, and a text its body contains (empty matches any body). `applied` says
+/// whether the daemon still makes the change the request asks for before it
+/// answers: a removal that takes effect, or a container created under the name.
+pub(super) struct Rejection {
+	pub(super) method: &'static str,
+	pub(super) target: &'static str,
+	pub(super) body_needle: &'static str,
+	pub(super) reply: Reply,
+	pub(super) applied: bool,
+}
+
+impl Rejection {
+	pub(super) fn new(
+		method: &'static str,
+		target: &'static str,
+		body_needle: &'static str,
+		reply: Reply,
+		applied: bool,
+	) -> Self {
+		Self {
+			method,
+			target,
+			body_needle,
+			reply,
+			applied,
+		}
+	}
 }
