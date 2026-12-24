@@ -181,6 +181,57 @@ pub(super) async fn serve_one(
 			)
 			.await;
 		}
+		FakeReply::HookStream {
+			every,
+			started,
+			closed,
+			peer_closed,
+		} => {
+			stream
+				.write_all(
+					b"HTTP/1.1 200 OK\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\n\r\n",
+				)
+				.await?;
+			stream.flush().await?;
+			started.notify_one();
+
+			let period = every.unwrap_or(SILENT_HOLD);
+			let wait = async {
+				let mut byte = [0u8; 1];
+				loop {
+					tokio::select! {
+						result = stream.read(&mut byte) => {
+							if result? == 0 {
+								return Ok::<(), std::io::Error>(());
+							}
+						}
+						() = tokio::time::sleep(period), if every.is_some() => {
+							stream
+								.write_all(&[1, 0, 0, 0, 0, 0, 0, 2, b'x', b'\n'])
+								.await?;
+							stream.flush().await?;
+						}
+					}
+				}
+			};
+			if let Ok(result) = tokio::time::timeout(SILENT_HOLD, wait).await {
+				let disconnected = result.is_ok()
+					|| result.as_ref().err().is_some_and(|error| {
+						matches!(
+							error.kind(),
+							std::io::ErrorKind::BrokenPipe
+								| std::io::ErrorKind::ConnectionReset
+								| std::io::ErrorKind::ConnectionAborted
+								| std::io::ErrorKind::UnexpectedEof
+						)
+					});
+				if disconnected {
+					peer_closed.store(true, std::sync::atomic::Ordering::SeqCst);
+					closed.notify_one();
+				}
+				result?;
+			}
+		}
 	}
 	stream.shutdown().await?;
 	Ok(())

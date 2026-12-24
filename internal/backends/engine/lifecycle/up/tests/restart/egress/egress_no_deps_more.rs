@@ -1,7 +1,7 @@
 //! `up --no-deps` cases with a proxy that is not a generated one, that is paused or
 //! created, or that comes from an empty declaration.
 
-use super::super::up_orchestration::engine_with;
+use super::super::super::up_orchestration::engine_with;
 use super::egress_no_deps::labelled_container_daemon;
 use super::egress_owner::{hash_for, listing_daemon, listing_daemon_in_states, loaded_declaration};
 

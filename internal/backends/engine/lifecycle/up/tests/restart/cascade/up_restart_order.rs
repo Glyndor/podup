@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::restart_fixtures::*;
+use super::super::restart_fixtures::*;
 use crate::engine::fake_podman;
 use crate::engine::Engine;
 use crate::error::ComposeError;
@@ -129,6 +129,9 @@ async fn a_cascade_listing_that_fails_fails_up() {
 		if method == "POST" && target.contains("/containers/create") {
 			seen_create.store(true, Ordering::SeqCst);
 		}
+		if let Some((status, body)) = listed_inspect(&listing, method, target) {
+			return (status, body);
+		}
 		if method == "GET" && target.contains("/containers/json") {
 			if seen_create.load(Ordering::SeqCst) {
 				return (500, r#"{"message":"listing broke"}"#.to_string());
@@ -140,7 +143,10 @@ async fn a_cascade_listing_that_fails_fails_up() {
 		}
 		match method {
 			"POST" => (200, "{}".to_string()),
-			"DELETE" => (200, String::new()),
+			"DELETE" => {
+				drop_deleted(&listing, target);
+				(200, String::new())
+			}
 			_ => (404, r#"{"message":"not found"}"#.to_string()),
 		}
 	});
@@ -252,6 +258,9 @@ async fn a_stopped_dependent_that_up_starts_is_restarted_once() {
 				],
 			);
 		}
+		if let Some((status, body)) = listed_inspect(&listing, method, target) {
+			return (status, body);
+		}
 		if method == "GET" && target.contains("/containers/json") {
 			return (200, flip.lock().unwrap().clone());
 		}
@@ -260,7 +269,10 @@ async fn a_stopped_dependent_that_up_starts_is_restarted_once() {
 		}
 		match method {
 			"POST" => (200, "{}".to_string()),
-			"DELETE" => (200, String::new()),
+			"DELETE" => {
+				drop_deleted(&listing, target);
+				(200, String::new())
+			}
 			_ => (404, r#"{"message":"not found"}"#.to_string()),
 		}
 	});

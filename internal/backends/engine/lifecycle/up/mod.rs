@@ -237,7 +237,12 @@ impl Engine {
 			// consulted there, but membership is what tells the progress stream
 			// that a container was replaced rather than created (#1619), and a
 			// forced recreate is exactly the case where that word matters.
-			let mut existing: HashMap<String, crate::engine::lifecycle::ExistingContainer> = {
+			// The project's first listing: the containers as they were before this run
+			// touched anything, by id. The cascade restarts only what was there before.
+			let (mut existing, first_ids): (
+				HashMap<String, crate::engine::lifecycle::ExistingContainer>,
+				HashSet<String>,
+			) = {
 				let path = format!(
 					"{API_PREFIX}/containers/json?all=true&filters={}",
 					self.project_label_filter_encoded(),
@@ -247,7 +252,11 @@ impl Engine {
 					.get_json::<Vec<crate::libpod::types::container::ContainerListEntry>>(&path)
 					.await
 					.map_err(crate::error::ComposeError::Podman)?;
-				crate::engine::lifecycle::ExistingContainer::snapshot(&entries)
+				let first_ids = entries.iter().map(|entry| entry.id.clone()).collect();
+				(
+					crate::engine::lifecycle::ExistingContainer::snapshot(&entries),
+					first_ids,
+				)
 			};
 
 			// Seed the board before any work starts. This is the whole point of
@@ -352,7 +361,7 @@ impl Engine {
 			// dependents in a level don't each run the same container's healthcheck.
 			let readiness = self.build_readiness_map(file, &enabled, &target_set, start);
 
-			let actions = self
+			let started = self
 				.start_services_by_dependency(
 				&levels,
 				file,
@@ -365,7 +374,31 @@ impl Engine {
 				start,
 				&readiness,
 			)
-			.await?;
+			.await;
+			let actions = match started {
+				Ok(actions) => actions,
+				Err(failure) => {
+					// The services that finished are still replaced or kept, so their
+					// dependents restart as on the success path. The original error is
+					// what `up` returns: a failure of that restart only warns.
+					if start {
+						if let Err(e) = self
+							.restart_replaced_dependents(
+								file,
+								&failure.finished,
+								&enabled,
+								no_deps,
+								target_services,
+												&first_ids,
+							)
+							.await
+						{
+							tracing::warn!("restart of dependents after a failed start: {e}");
+						}
+					}
+					return Err(failure.error);
+				}
+			};
 
 			// Reconcile surplus replicas for every enabled service, against the
 			// count `resolve_replicas` gives it: a `--scale` override, else the
@@ -402,7 +435,15 @@ impl Engine {
 			// `restart: true` on a container this run replaced is restarted now,
 			// as `restart` would. Only `up` (not `create`) starts anything.
 			if start {
-				self.restart_replaced_dependents(file, &actions, &enabled, no_deps)
+				self.restart_replaced_dependents(
+					file,
+					&actions,
+
+					&enabled,
+					no_deps,
+					target_services,
+					&first_ids,
+				)
 					.await?;
 			}
 

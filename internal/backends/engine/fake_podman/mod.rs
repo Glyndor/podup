@@ -88,6 +88,12 @@ pub(super) enum FakeReply {
 		/// Where the bytes the client sends after the head are recorded.
 		received: Arc<Mutex<Vec<u8>>>,
 	},
+	HookStream {
+		every: Option<std::time::Duration>,
+		started: Arc<tokio::sync::Notify>,
+		closed: Arc<tokio::sync::Notify>,
+		peer_closed: Arc<std::sync::atomic::AtomicBool>,
+	},
 }
 
 /// A test's routing rule: `(method, target) -> reply`, where `target` is the
@@ -209,11 +215,11 @@ pub(super) fn hook_never_returns(listing: Arc<Mutex<String>>) -> FakePodman {
 			return FakeReply::Body(200, listing.lock().unwrap().clone());
 		}
 		if method == "POST" && target.contains("/exec/") && target.ends_with("/start") {
-			return FakeReply::Hijacked {
-				head: "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\n\r\n"
-					.into(),
-				frames: Vec::new(),
-				received: Arc::new(Mutex::new(Vec::new())),
+			return FakeReply::HookStream {
+				every: None,
+				started: Arc::new(tokio::sync::Notify::new()),
+				closed: Arc::new(tokio::sync::Notify::new()),
+				peer_closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
 			};
 		}
 		if method == "POST" && target.contains("/exec") {

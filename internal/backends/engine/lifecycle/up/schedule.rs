@@ -9,7 +9,6 @@ use std::collections::{HashMap, HashSet};
 
 use crate::compose::dependencies::effective_depends_on;
 use crate::compose::types::ComposeFile;
-use crate::error::Result;
 
 use crate::engine::lifecycle::up::readiness::SharedReady;
 use crate::engine::lifecycle::up::restart_dependents::ServiceOutcome;
@@ -33,7 +32,7 @@ impl Engine {
 		force_recreate: bool,
 		start: bool,
 		readiness: &HashMap<String, SharedReady<'_>>,
-	) -> Result<HashMap<String, ServiceOutcome>> {
+	) -> std::result::Result<HashMap<String, ServiceOutcome>, Box<StartFailure>> {
 		// Per-service scheduling, not level barriers. A service starts as soon
 		// as *its own* dependencies are up, rather than waiting for every
 		// service in the level ahead of it.
@@ -99,6 +98,22 @@ impl Engine {
 		let target_set = &target_set;
 		let existing = &existing;
 		let readiness = &readiness;
+		// What finished, kept so a failed run can still tell its caller which
+		// replacements happened.
+		let finished_store = std::sync::Mutex::new(HashMap::<String, ServiceOutcome>::new());
+		let finished = &finished_store;
+		// Each service's replacements, recorded as they happen, so a service whose future a
+		// sibling's failure drops still tells the failed run what it replaced.
+		let recorders_store: HashMap<&str, super::up_one::Recorder> = scheduled
+			.iter()
+			.map(|name| {
+				(
+					*name,
+					super::up_one::Recorder::new(ServiceOutcome::default()),
+				)
+			})
+			.collect();
+		let recorders = &recorders_store;
 		let started = scheduled.iter().map(|name| {
 			let permits = permits.clone();
 			let done = &done;
@@ -127,8 +142,9 @@ impl Engine {
 				// The permit is taken *after* the waits, so a blocked service
 				// never occupies one.
 				let _permit = permits.acquire().await;
-				let result = self
-					.up_one_service(
+				let recorder = &recorders[*name];
+				let (action, result) = self
+					.up_one_service_recorded(
 						name,
 						file,
 						enabled,
@@ -138,30 +154,52 @@ impl Engine {
 						self.recreate_forced(name, explicit_targets, force_recreate),
 						start,
 						readiness,
+						recorder,
 					)
 					.await;
 				match result {
-					Ok(action) => {
+					Ok(()) => {
 						if let Some(tx) = done.get(*name) {
 							let _ = tx.send(Some(true));
 						}
+						keep_outcome(finished, name, &action);
 						Ok((name.to_string(), action))
 					}
 					// Every dependent of this service declared it optional, so
 					// its failure is a warning and the dependents are released.
-					Err(_) if tolerated.contains(*name) => {
-						tracing::warn!("an optional service did not start");
+					Err(e) if tolerated.contains(*name) => {
+						tracing::warn!("optional service {name} did not start: {e}");
 						crate::ui::progress_line("Container", name, "Failed");
 						if let Some(tx) = done.get(*name) {
 							let _ = tx.send(Some(false));
 						}
-						Ok((name.to_string(), ServiceOutcome::default()))
+						keep_outcome(finished, name, &action);
+						Ok((name.to_string(), action))
 					}
 					Err(e) => Err(e),
 				}
 			}
 		});
-		let actions = futures_util::future::try_join_all(started).await?;
+		let actions = match futures_util::future::try_join_all(started).await {
+			Ok(actions) => actions,
+			Err(error) => {
+				let mut finished = finished_store
+					.into_inner()
+					.unwrap_or_else(|poison| poison.into_inner());
+				// A service whose future a sibling's failure dropped never reached
+				// `keep_outcome`, but a removal it issued still makes it a cause.
+				for (name, recorder) in recorders_store.iter() {
+					let outcome = recorder
+						.lock()
+						.unwrap_or_else(|poison| poison.into_inner())
+						.clone();
+					if outcome.replaced && !finished.contains_key(*name) {
+						finished.insert(name.to_string(), outcome);
+					}
+				}
+				return Err(Box::new(StartFailure { finished, error }));
+			}
+		};
 		Ok(actions.into_iter().collect())
 	}
 }
@@ -186,7 +224,11 @@ impl Engine {
 
 /// Whether `name` has at least one dependent among the `scheduled` services
 /// and every one of them declares it `required: false`.
-fn optional_for_every_dependent(name: &str, scheduled: &[&str], file: &ComposeFile) -> bool {
+pub(super) fn optional_for_every_dependent(
+	name: &str,
+	scheduled: &[&str],
+	file: &ComposeFile,
+) -> bool {
 	let mut has_dependent = false;
 	for other in scheduled {
 		let Some(service) = file.services.get(*other) else {
@@ -201,4 +243,24 @@ fn optional_for_every_dependent(name: &str, scheduled: &[&str], file: &ComposeFi
 		}
 	}
 	has_dependent
+}
+
+/// A start that stopped before every service was up: `finished` holds the outcome of
+/// each service that completed or issued a removal before a failure stopped it, and
+/// `error` is the error `up` returns.
+pub(crate) struct StartFailure {
+	pub(crate) finished: HashMap<String, ServiceOutcome>,
+	pub(crate) error: crate::error::ComposeError,
+}
+
+/// Records the outcome of a service that completed, for the cascade and for `up`'s result.
+fn keep_outcome(
+	finished: &std::sync::Mutex<HashMap<String, ServiceOutcome>>,
+	name: &str,
+	outcome: &ServiceOutcome,
+) {
+	finished
+		.lock()
+		.unwrap_or_else(|poison| poison.into_inner())
+		.insert(name.to_string(), outcome.clone());
 }

@@ -50,6 +50,10 @@ A container that already exists is left in place when two facts both hold: its r
 
 When `up` replaces an existing container, the services that declare `depends_on.<service>.restart: true` on it are restarted once it is up again, as `restart` does; `--no-deps` turns that off.
 
+During this cascade, an optional service's restart failure is reported as a warning naming the service and does not fail `up`. A service is optional when it has at least one enabled dependent and every enabled dependent declares it `required: false`. A required restart failure fails `up`; downstream services in the cascade are skipped and reported once each, while independent branches still finish. A failed optional restart does not block later cascade services.
+
+Dependency restarts are not persisted across failed `up` runs. If `up` replaces a dependency and then fails while removing surplus replicas or listing containers for the restart cascade, its dependents may remain running without a restart. A failure while starting another service does not lose the cascade: the dependents of what was replaced still restart, and `up` returns the original error. A later `up` may keep the replacement unchanged and therefore does not recover the missed restart. After correcting the failure, run `podup restart DEPENDENCY` without `--no-deps` to restart that dependency and its dependents that declare `restart: true`.
+
 | Flag | Description | Default |
 |---|---|---|
 | `-d, --detach` | Run containers in the background. | off |

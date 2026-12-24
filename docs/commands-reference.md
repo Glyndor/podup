@@ -334,9 +334,13 @@ podup validates a schedule and does not fire it. `run`, `up` and `config` print 
 - `down` removes the containers a job left (a `run` of it, or one started for a job that depends on it), and `down --rmi` removes the images of jobs.
 - Variable interpolation, `include`, several `-f` files and `!override`/`!reset` treat a job like a service. Across `-f` files a later non-empty `schedule` replaces the earlier list; `schedule: !reset []` empties it, `schedule: !override [...]` and `triggers: !override {...}` replace the list or the whole block, and `triggers: !reset` clears it. A job left with no trigger is an error.
 
+### `post_start` hooks
+
+A container's `post_start` hooks run in order and share one budget: its effective stop grace (`stop_grace_period`, or the command's timeout override) plus 30 seconds, 40 seconds by default. A grace of `-1` leaves the sequence uncapped. The budget covers exec creation, output and inspection; later hooks do not receive a fresh budget. Expiration abandons the hook with a warning and fails startup through the existing required or optional service handling. Containers already created are retained. `--wait-timeout` starts after `up` and does not extend this hook budget.
+
 ### `pre_stop` hooks
 
-A `pre_stop` hook runs inside the container before it is stopped, restarted or torn down. Its output stream is bounded by the deadline of the command that follows it: the stop deadline (the service's grace, `stop_grace_period` or `-t`, plus a buffer) for `stop` and `down`, and the restart deadline (the same, but never less than `PODUP_SOCKET_TIMEOUT`) for `restart` and for the cascade of `up`. A grace of `-1` leaves the hook uncapped. A hook that runs past its deadline is abandoned with a warning that names the container and the deadline, and the stop, restart or removal goes on.
+A container's `pre_stop` hooks share one budget before it is stopped, restarted or torn down: the stop deadline (the effective stop grace plus 30 seconds) for `stop` and `down`, and the restart deadline (the same, but never less than `PODUP_SOCKET_TIMEOUT`) for `restart` and the cascade of `up`. Each hook receives the remaining budget; a hook reached after exhaustion is skipped with a warning. A running hook that exceeds the budget is abandoned with a warning. The following stop or restart request receives its own full deadline, and removal still proceeds after a failed teardown stop. A grace of `-1` leaves the hooks and request uncapped.
 
 ## Environment
 

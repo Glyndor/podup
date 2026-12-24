@@ -51,6 +51,13 @@ use fields::{build_blkio_config, warn_swarm_only_deploy};
 pub(crate) use security::parse_bool_value;
 pub(crate) use security::parse_security_opts;
 
+/// What a recorded create reports as it issues its requests: the removal of the
+/// existing container, before the DELETE is awaited.
+pub(in crate::backends::engine) struct Issued<'a> {
+	/// Runs when the removal of the existing container is issued.
+	pub(in crate::backends::engine) removal: &'a (dyn Fn() + Sync),
+}
+
 impl Engine {
 	pub(in crate::backends::engine) async fn create_and_start(
 		&self,
@@ -61,7 +68,33 @@ impl Engine {
 		start: bool,
 		env: &std::collections::BTreeMap<String, String>,
 	) -> Result<()> {
-		self.create_container(container_name, service_name, service, file, env)
+		self.create_and_start_recorded(
+			container_name,
+			service_name,
+			service,
+			file,
+			start,
+			env,
+			&Issued { removal: &|| {} },
+		)
+		.await
+	}
+
+	/// As [`Self::create_and_start`], reporting each request as it is issued (see
+	/// [`Issued`]).
+	// The per-run state is passed as separate values; a struct would only rename the list.
+	#[allow(clippy::too_many_arguments)]
+	pub(in crate::backends::engine) async fn create_and_start_recorded(
+		&self,
+		container_name: &str,
+		service_name: &str,
+		service: &Service,
+		file: &ComposeFile,
+		start: bool,
+		env: &std::collections::BTreeMap<String, String>,
+		issued: &Issued<'_>,
+	) -> Result<()> {
+		self.create_container_recorded(container_name, service_name, service, file, env, issued)
 			.await?;
 		if start {
 			self.start_surviving_timeout(container_name)
@@ -80,6 +113,28 @@ impl Engine {
 		service: &Service,
 		file: &ComposeFile,
 		env: &std::collections::BTreeMap<String, String>,
+	) -> Result<serde_json::Value> {
+		self.create_container_recorded(
+			container_name,
+			service_name,
+			service,
+			file,
+			env,
+			&Issued { removal: &|| {} },
+		)
+		.await
+	}
+
+	/// As [`Self::create_container`], reporting each request as it is issued (see
+	/// [`Issued`]).
+	pub(in crate::backends::engine) async fn create_container_recorded(
+		&self,
+		container_name: &str,
+		service_name: &str,
+		service: &Service,
+		file: &ComposeFile,
+		env: &std::collections::BTreeMap<String, String>,
+		issued: &Issued<'_>,
 	) -> Result<serde_json::Value> {
 		// Reject an invalid container name client-side (podman would otherwise
 		// answer with an opaque HTTP 500 from its name-regex check). Covers the
@@ -404,6 +459,10 @@ impl Engine {
 					""
 				},
 			);
+			// Recorded before the delete is awaited: a cancelled delete still leaves the
+			// removal behind. If the delete fails, the dependents restart once more than
+			// needed, which is safe.
+			(issued.removal)();
 			if let Err(e) = self.client.delete_ok(&rm_path).await {
 				tracing::debug!("pre-create delete {container_name}: {e}");
 			}
