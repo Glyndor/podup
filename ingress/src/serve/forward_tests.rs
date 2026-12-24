@@ -159,8 +159,19 @@ async fn an_upstream_that_resets_before_the_head_is_written_answers_502() {
 	let mut policy = policy("");
 	policy.upstream = (Host::Address(Ipv4Addr::LOCALHOST.into()), port);
 	let head = vec![b'x'; 8 << 20];
-	let got = connect(&policy, &Resolver::system(), &head).await;
-	assert_eq!(refusal_of(got), ("upstream.invalid".to_string(), 502));
+	// The 502 is the answer on every platform, but the moment it is found depends on the kernel: a write to a peer
+	// that has gone is refused at once on Linux, and on Windows the first chunks are accepted into the socket buffer
+	// and the reset shows at the first read. Either way the upstream's refusal is `invalid`, so the test takes the
+	// first of the two.
+	let answer = match connect(&policy, &Resolver::system(), &head).await {
+		Err(Failed::Refused(refusal)) => (refusal.rule, refusal.status),
+		Ok(mut upstream) => match read_response(&mut upstream, None, &[], None).await {
+			Err(Failed::Refused(refusal)) => (refusal.rule, refusal.status),
+			_ => panic!("the reset was not seen at the first read"),
+		},
+		Err(_) => panic!("the head was not refused as an upstream failure"),
+	};
+	assert_eq!(answer, ("upstream.invalid".to_string(), 502));
 }
 
 #[tokio::test]

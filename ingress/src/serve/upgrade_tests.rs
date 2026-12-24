@@ -99,8 +99,13 @@ async fn a_half_close_is_passed_on() {
 
 #[tokio::test]
 async fn a_client_gone_before_the_101_stops_the_handover_and_reports_it() {
+	// The client is reset, not merely closed: a close alone leaves the first write to succeed on Windows, which buffers
+	// it, and only the next one fails. The reset is observed (the read reports it) before the handover writes.
 	let (outer_client, mut client, _) = pair().await;
+	outer_client.set_zero_linger().unwrap();
 	drop(outer_client);
+	let mut probe = [0u8; 1];
+	assert!(client.read(&mut probe).await.is_err());
 	let (mut upstream, mut outer_upstream, _) = pair().await;
 	let limits = policy("").limits;
 	let first = vec![b'x'; 32 * 1024 * 1024];
@@ -114,6 +119,10 @@ async fn a_client_gone_before_the_101_stops_the_handover_and_reports_it() {
 	assert!(got.is_empty());
 }
 
+// Unix only, and on purpose: the test relies on a client that never reads to fill the socket buffers before 32 MiB
+// are written. Windows buffers far more than that on loopback, so the 101 is written inside the lifetime there and the
+// answer is `true`. The filter runs in a Linux container, where the buffers are the size the test assumes.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_lifetime_that_ends_while_the_101_is_written_reports_false() {
 	let (_outer_client, mut client, _) = pair().await;
