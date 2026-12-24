@@ -7,9 +7,12 @@ use std::task::{Context, Poll};
 use std::time::Instant;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::TcpStream;
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use crate::testkit::pair;
+use crate::testkit::{assert_ended, pair};
 
 /// The longest any single wait in these tests may take before the test fails.
 const WAIT: Duration = Duration::from_secs(10);
@@ -180,10 +183,19 @@ async fn a_reader_that_gives_ten_bytes_and_then_ends_is_left_after_them() {
 	assert_eq!(reader.reads, 2);
 }
 
-#[tokio::test]
-async fn a_destination_that_never_reads_gets_what_the_relay_took() {
+/// The answer the destination of `never_read_destination` writes.
+const UNREAD_ANSWER: usize = 4096;
+
+/// A relay whose destination writes an answer and never reads, and whose client sends far more than the drain takes: it
+/// ends idle with the client still sending, so closing the client's socket resets it. Gives the client's reading half,
+/// the destination, the relay and the task that sends.
+async fn never_read_destination() -> (
+	OwnedReadHalf,
+	TcpStream,
+	JoinHandle<Relayed>,
+	JoinHandle<()>,
+) {
 	const UPLOAD: usize = 8 * 1024 * 1024;
-	const ANSWER: usize = 4096;
 	let (client_far, client_near) = pair().await;
 	let (upstream_near, mut upstream_far) = pair().await;
 	let task = tokio::spawn(async move {
@@ -195,16 +207,32 @@ async fn a_destination_that_never_reads_gets_what_the_relay_took() {
 		)
 		.await
 	});
-	let (mut answer_far, mut upload_far) = client_far.into_split();
+	let (answer_far, mut upload_far) = client_far.into_split();
 	// The write fails once the relay has closed its socket; that is expected here.
 	let uploader = tokio::spawn(async move {
 		let _ = upload_far.write_all(&vec![5u8; UPLOAD]).await;
 	});
-	// The destination writes its answer and never reads the request.
-	upstream_far.write_all(&vec![9u8; ANSWER]).await.unwrap();
+	upstream_far
+		.write_all(&vec![9u8; UNREAD_ANSWER])
+		.await
+		.unwrap();
+	(answer_far, upstream_far, task, uploader)
+}
+
+#[tokio::test]
+async fn a_destination_that_never_reads_gets_what_the_relay_took() {
+	let (mut answer_far, mut upstream_far, task, uploader) = never_read_destination().await;
+	// The answer is read while the relay is still up: the reset it ends with discards unread bytes on some stacks.
+	let mut got = vec![0u8; UNREAD_ANSWER];
+	timeout(WAIT, answer_far.read_exact(&mut got))
+		.await
+		.unwrap()
+		.unwrap();
+	assert!(got.iter().all(|&byte| byte == 9));
 
 	let relayed = timeout(WAIT, task).await.unwrap().unwrap();
 	assert_eq!(relayed.end, End::Idle);
+	assert_eq!(relayed.down, UNREAD_ANSWER as u64);
 	let mut received = Vec::new();
 	timeout(WAIT, upstream_far.read_to_end(&mut received))
 		.await
@@ -212,14 +240,71 @@ async fn a_destination_that_never_reads_gets_what_the_relay_took() {
 		.unwrap();
 	assert_eq!(received.len() as u64, relayed.up);
 
+	let mut rest = Vec::new();
+	let read = timeout(WAIT, answer_far.read_to_end(&mut rest))
+		.await
+		.unwrap();
+	assert!(rest.is_empty(), "{} bytes after the answer", rest.len());
+	assert_ended(read);
+	uploader.abort();
+}
+
+// Linux only: the client reads after the relay has reset it, and Linux still hands over the bytes that had already
+// arrived, then the end of the stream. Windows discards them with the reset.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_answer_not_yet_read_survives_the_reset_of_a_client_still_sending() {
+	let (mut answer_far, _upstream_far, task, uploader) = never_read_destination().await;
+	let relayed = timeout(WAIT, task).await.unwrap().unwrap();
+	assert_eq!(relayed.end, End::Idle);
 	let mut got = Vec::new();
 	let read = timeout(WAIT, answer_far.read_to_end(&mut got))
 		.await
 		.unwrap();
-	assert_eq!(got.len(), ANSWER);
+	assert_eq!(got.len(), UNREAD_ANSWER);
 	assert!(got.iter().all(|&byte| byte == 9));
 	assert!(read.is_ok(), "{read:?}");
 	uploader.abort();
+}
+
+#[tokio::test]
+async fn the_answer_reaches_a_client_that_reads_while_it_sends() {
+	const UPLOAD: usize = 512 * 1024;
+	const ANSWER: usize = 1024 * 1024;
+	let (client_far, client_near) = pair().await;
+	let (upstream_near, mut upstream_far) = pair().await;
+	let task = tokio::spawn(async move {
+		let (mut client_near, mut upstream_near) = (client_near, upstream_near);
+		relay(&mut client_near, &mut upstream_near, Duration::from_secs(1)).await
+	});
+	let (mut answer_far, mut upload_far) = client_far.into_split();
+	// Both ends keep their side open. The half is handed back because dropping it would close that direction.
+	let uploader = tokio::spawn(async move {
+		let _ = upload_far.write_all(&vec![5u8; UPLOAD]).await;
+		upload_far
+	});
+	let answerer = tokio::spawn(async move {
+		upstream_far.write_all(&vec![9u8; ANSWER]).await.unwrap();
+		upstream_far
+	});
+
+	let mut got = vec![0u8; ANSWER];
+	timeout(WAIT, answer_far.read_exact(&mut got))
+		.await
+		.unwrap()
+		.unwrap();
+	assert!(got.iter().all(|&byte| byte == 9));
+	let relayed = timeout(WAIT, task).await.unwrap().unwrap();
+	assert_eq!(relayed.end, End::Idle);
+	assert_eq!(relayed.down, ANSWER as u64);
+	let mut rest = Vec::new();
+	let read = timeout(WAIT, answer_far.read_to_end(&mut rest))
+		.await
+		.unwrap();
+	assert!(rest.is_empty(), "{} bytes after the answer", rest.len());
+	assert_ended(read);
+	drop(timeout(WAIT, uploader).await.unwrap().unwrap());
+	drop(timeout(WAIT, answerer).await.unwrap().unwrap());
 }
 
 #[tokio::test]
@@ -289,9 +374,9 @@ async fn a_destination_that_resets_does_not_hold_the_client_for_the_whole_drain(
 	assert!(took < Duration::from_millis(200), "the relay took {took:?}");
 }
 
-#[tokio::test]
+/// A relay whose destination resets at once: it ends and moves on to the drain. Gives the client's halves and the relay.
 #[allow(deprecated)]
-async fn a_client_that_keeps_sending_is_cut_at_the_byte_bound_and_still_sees_a_clean_end() {
+async fn relay_to_a_reset_destination() -> (OwnedReadHalf, OwnedWriteHalf, JoinHandle<Relayed>) {
 	let (client_far, client_near) = pair().await;
 	let (upstream_near, upstream_far) = pair().await;
 	let task = tokio::spawn(async move {
@@ -300,7 +385,36 @@ async fn a_client_that_keeps_sending_is_cut_at_the_byte_bound_and_still_sees_a_c
 	});
 	upstream_far.set_linger(Some(Duration::ZERO)).unwrap();
 	drop(upstream_far);
-	let (mut answer, mut upload) = client_far.into_split();
+	let (answer, upload) = client_far.into_split();
+	(answer, upload, task)
+}
+
+/// The exact bound is checked by `the_drain_stops_at_its_byte_bound`; this is what a client on a socket sees of it.
+#[tokio::test]
+async fn a_client_that_never_stops_sending_is_cut_off() {
+	let (mut answer, mut upload, task) = relay_to_a_reset_destination().await;
+	let sender = tokio::spawn(async move {
+		let block = vec![b'x'; 64 * 1024];
+		while upload.write_all(&block).await.is_ok() {}
+		upload
+	});
+	let relayed = timeout(WAIT, task).await.unwrap().unwrap();
+	assert_eq!(relayed.end, End::Upstream);
+	assert_eq!(relayed.down, 0);
+	let mut got = Vec::new();
+	let read = timeout(WAIT, answer.read_to_end(&mut got)).await.unwrap();
+	assert!(got.is_empty(), "{} bytes after the end", got.len());
+	assert_ended(read);
+	// The sender has no end of its own: it returns only once its bytes are refused.
+	drop(timeout(WAIT, sender).await.unwrap().unwrap());
+}
+
+// Linux only: the client has bytes the relay never read, so the close is a reset right behind the end of the stream.
+// Linux keeps the end that arrived first; Windows reports the reset (10053) to the client instead.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_client_that_keeps_sending_is_cut_at_the_byte_bound_and_still_sees_a_clean_end() {
+	let (mut answer, mut upload, task) = relay_to_a_reset_destination().await;
 	let sender = tokio::spawn(async move {
 		let _ = upload.write_all(&vec![b'x'; 2 * 1024 * 1024]).await;
 	});

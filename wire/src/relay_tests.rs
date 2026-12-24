@@ -473,6 +473,10 @@ async fn a_destination_that_resets_ends_the_relay() {
 	assert_eq!(relayed.end, End::Upstream);
 }
 
+// Linux only: the client reads after the relay is gone, so what it has not received yet must still be delivered by the
+// closed socket. That needs the drain to have taken all the client sent before the close, which depends on how the stack
+// paces the upload; on Windows only the first 128 KiB arrived. The portable case reads while the relay is up.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn the_answer_reaches_a_client_that_is_still_sending() {
 	const UPLOAD: usize = 512 * 1024;
