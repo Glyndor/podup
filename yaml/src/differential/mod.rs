@@ -9,6 +9,8 @@ use crate::reader::{is_break, is_printable, Reader};
 use crate::resolve::{plain_with, Integer, Resolved};
 
 mod corpus;
+mod events_corpus;
+mod events_tests;
 mod random_tests;
 
 fn read_all<P: Policy>(input: &str) -> Result<(), Error> {
