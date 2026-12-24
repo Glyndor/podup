@@ -146,6 +146,10 @@ where
 		let listener = TcpListener::bind(SocketAddr::new(setup.bind, forward.listen)).await?;
 		listeners.push((listener, Door::Forward(forward.clone())));
 	}
+	for fixed in rules.fixed_forwards() {
+		let listener = TcpListener::bind(SocketAddr::new(setup.bind, fixed.listen)).await?;
+		listeners.push((listener, Door::Fixed(fixed.clone())));
+	}
 	let doors = u64::try_from(listeners.len()).unwrap_or(u64::MAX);
 	let shared = Shared {
 		rules,

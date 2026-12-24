@@ -364,3 +364,57 @@ fn every_refusal_has_its_word_and_is_a_403() {
 		assert!(reason.denied());
 	}
 }
+
+#[tokio::test]
+async fn the_second_address_is_reached_without_a_lookup_when_only_it_accepts() {
+	let (listener, accepting) = crate::serve::testkit::listener().await;
+	let accept = tokio::spawn(async move { listener.accept().await.is_ok() });
+	let fake = crate::serve::testkit::Fake::default().route("93.184.216.35:443", accepting);
+	let (_stream, address) = reach_addresses(
+		&fake,
+		&crate::serve::testkit::quick(),
+		&[
+			"93.184.216.34".parse().unwrap(),
+			"93.184.216.35".parse().unwrap(),
+		],
+		443,
+		false,
+	)
+	.await
+	.expect("the second address accepts");
+	assert_eq!(
+		address,
+		"93.184.216.35".parse::<std::net::IpAddr>().unwrap()
+	);
+	assert_eq!(fake.lookups(), 0);
+	assert!(accept.await.expect("the accept task ends"));
+}
+
+#[tokio::test]
+async fn an_empty_address_list_is_no_address_and_nothing_is_dialled() {
+	let fake = crate::serve::testkit::Fake::default();
+	let err = reach_addresses(&fake, &crate::serve::testkit::quick(), &[], 443, false)
+		.await
+		.expect_err("no address to reach");
+	assert!(matches!(err, Unreached::NoAddress), "{err:?}");
+	assert!(fake.tried().is_empty());
+}
+
+#[tokio::test]
+async fn a_private_address_is_refused_without_a_connect_when_private_is_not_allowed() {
+	let fake = crate::serve::testkit::Fake::default();
+	let err = reach_addresses(
+		&fake,
+		&crate::serve::testkit::quick(),
+		&["10.1.2.3".parse().unwrap()],
+		443,
+		false,
+	)
+	.await
+	.expect_err("a private address is refused");
+	assert!(
+		matches!(err, Unreached::Address(crate::address::Refused::Private)),
+		"{err:?}"
+	);
+	assert!(fake.tried().is_empty());
+}

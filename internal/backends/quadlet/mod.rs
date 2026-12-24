@@ -52,6 +52,7 @@ pub(crate) const ENV_FILE_SUFFIX: &str = ".podup.env";
 
 /// Validate compose data before writing Quadlet units.
 pub fn validate_for_quadlet(file: &ComposeFile) -> Result<()> {
+	refuse_egress(file)?;
 	// A job is written by the same code as a service, so it must pass the same
 	// checks: its `command`, ports and limits reach a unit file.
 	let with_jobs;
@@ -582,3 +583,24 @@ mod no_warn_tests;
 #[cfg(all(test, unix))]
 #[path = "unit_file_tests.rs"]
 mod unit_file_tests;
+
+/// A service that enforces egress cannot be exported: its generated proxy
+/// mounts its rules as inline content, which no unit writes. Checked here, in
+/// the one validator the export, the autostart install and `generate` all pass.
+fn refuse_egress(file: &ComposeFile) -> Result<()> {
+	for (name, svc) in file
+		.services
+		.iter()
+		.chain(file.jobs.iter().map(|(n, j)| (n, &j.service)))
+	{
+		if svc.egress.is_some() || svc.unknown.contains_key(crate::compose::egress::MARK) {
+			return Err(ComposeError::Unsupported(format!(
+				"service '{}' declares x-podup-egress or is its egress proxy, and its rules are inline \
+				 content that the Quadlet export does not write yet; export with podup up, or remove \
+				 x-podup-egress",
+				crate::error::sanitize_name(name)
+			)));
+		}
+	}
+	Ok(())
+}

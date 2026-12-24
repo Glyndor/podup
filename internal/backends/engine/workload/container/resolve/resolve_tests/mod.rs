@@ -5,6 +5,7 @@ use crate::parse_str;
 
 mod bind_source;
 mod config_hash;
+mod config_hash_egress;
 mod config_hash_file_refs;
 mod config_hash_links;
 mod config_hash_resources;
@@ -30,6 +31,20 @@ fn empty_digests() -> std::collections::HashMap<String, [u8; 32]> {
 /// own fixture tree and cannot race another test's reads.
 fn temp_base() -> tempfile::TempDir {
 	tempfile::tempdir().expect("tempdir")
+}
+
+/// The config hash of one service of a loaded file, with the fixtures above.
+fn hash_of(file: &crate::compose::types::ComposeFile, service: &str) -> String {
+	let base = temp_base();
+	config_hash(
+		&file.services[service],
+		file,
+		PROJECT,
+		base.path(),
+		&empty_digests(),
+		&empty_env(),
+	)
+	.unwrap()
 }
 
 /// An empty environment for the hash tests that are not about the

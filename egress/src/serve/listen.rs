@@ -13,7 +13,7 @@ use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout, Instant};
 
 use crate::log::Line;
-use crate::rules::Forward;
+use crate::rules::{FixedForward, Forward};
 use crate::serve::conn::{self, Shared};
 use crate::serve::outside::Outside;
 use crate::serve::probe::outside;
@@ -29,6 +29,8 @@ pub(crate) enum Door {
 	Proxy,
 	/// The port of a forward: the rule says where it goes.
 	Forward(Forward),
+	/// The port of a fixed forward: the rule names the addresses it goes to.
+	Fixed(FixedForward),
 }
 
 /// What every door of one proxy shares.
@@ -101,6 +103,7 @@ fn greet<O: Outside>(
 		let outcome = match &door {
 			Door::Proxy => conn::proxy(&doors.shared, &mut client).await,
 			Door::Forward(rule) => conn::forward(&doors.shared, &mut client, rule).await,
+			Door::Fixed(rule) => conn::fixed(&doors.shared, &mut client, rule).await,
 		};
 		doors
 			.sink

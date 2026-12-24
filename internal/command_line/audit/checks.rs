@@ -45,8 +45,8 @@ pub(super) use check_fns::{
 	check_port_published_on_wildcard, check_private_port_published, check_privileged,
 	check_profile_no_healthcheck, check_profile_no_user, check_secret_in_environment,
 	check_sensitive_host_source, check_sysctl_override, check_tmpfs_unbounded,
-	check_ulimit_unbounded, check_unconfined_security_opt, check_unmasked_system_paths,
-	check_unpinned_image, check_writable_root,
+	check_ulimit_unbounded, check_unconfined_security_opt, check_undeclared_outbound,
+	check_unmasked_system_paths, check_unpinned_image, check_writable_root,
 };
 
 pub(super) use check_runtime::{
@@ -366,6 +366,13 @@ pub(super) const CHECK_REGISTRY: &[CheckDescriptor] = &[
 		run: CheckRun::Service(check_external_network_unknown),
 		opt_in: Some("--external-network-unknown"),
 		severity: Severity::Low,
+	},
+	CheckDescriptor {
+		id: "undeclared_outbound",
+		description: "a service that declares no x-podup-egress may reach beyond the project through a non-internal network, the host namespace or a shared namespace; an external network or an unresolvable shared namespace is reported as unknown; off by default, enable with --undeclared-outbound.",
+		run: CheckRun::Service(check_undeclared_outbound),
+		opt_in: Some("--undeclared-outbound"),
+		severity: Severity::Medium,
 	},
 	CheckDescriptor {
 		id: "no_restart_policy",

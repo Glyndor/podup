@@ -675,6 +675,7 @@ dependencies = [
  "indexmap",
  "libc",
  "notify",
+ "podup-egress",
  "podup-yaml",
  "rustix",
  "serde",

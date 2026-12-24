@@ -1,7 +1,7 @@
 //! Unit tests for the service-level `x-podman-autoupdate` extension and for
 //! the pull-policy fields a service declares.
 
-use super::{AutoUpdate, Service, X_PODMAN_AUTOUPDATE};
+use super::{AutoUpdate, EgressRule, Service, X_PODMAN_AUTOUPDATE};
 use indexmap::IndexMap;
 
 fn parse_service(yaml: &str) -> Service {
@@ -191,4 +191,82 @@ fn the_fill_metadata_is_never_serialized() {
 	let rendered = serde_yaml::to_string(&svc).unwrap();
 	assert!(!rendered.contains("read_only"), "{rendered}");
 	assert!(!rendered.contains("profile_filled"), "{rendered}");
+}
+
+/// `x-podup-egress:` reads a host entry, a host entry with ports, and a `tcp:`
+/// entry into typed rules, in the order written.
+#[test]
+fn x_podup_egress_parses_host_ports_and_tcp_entries() {
+	let svc = parse_service(
+		"services:\n  web:\n    image: x\n    x-podup-egress:\n      - host: api.example.com\n      - host: db.example.com\n        ports: [5432, 6432]\n      - tcp: cache.example.com:6379\n",
+	);
+	assert_eq!(
+		svc.egress,
+		Some(vec![
+			EgressRule {
+				host: Some("api.example.com".to_string()),
+				ports: vec![],
+				tcp: None,
+			},
+			EgressRule {
+				host: Some("db.example.com".to_string()),
+				ports: vec![5432, 6432],
+				tcp: None,
+			},
+			EgressRule {
+				host: None,
+				ports: vec![],
+				tcp: Some("cache.example.com:6379".to_string()),
+			},
+		])
+	);
+}
+
+/// Serializing an egress list and parsing it again gives the same rules, and
+/// the empty fields of each entry are not written out.
+#[test]
+fn x_podup_egress_survives_a_round_trip() {
+	let svc = parse_service(
+		"services:\n  web:\n    image: x\n    x-podup-egress:\n      - host: db.example.com\n        ports: [5432]\n      - tcp: cache.example.com:6379\n",
+	);
+	let out = serde_yaml::to_string(&svc).unwrap();
+	assert!(out.contains("x-podup-egress:"), "{out}");
+	assert!(!out.contains("tcp: null"), "{out}");
+	assert!(!out.contains("ports: []"), "{out}");
+
+	let again: Service = serde_yaml::from_str(&out).unwrap();
+	assert_eq!(again.egress, svc.egress, "{out}");
+}
+
+/// An unknown key inside an egress entry is a parse error, not a silently
+/// ignored field.
+#[test]
+fn x_podup_egress_rejects_an_unknown_key_inside_an_entry() {
+	let result: Result<Service, _> =
+		serde_yaml::from_str("{image: x, x-podup-egress: [{host: a.example.com, port: [443]}]}");
+	assert!(
+		result.is_err(),
+		"an unknown key in an egress entry must fail"
+	);
+}
+
+/// A service without `x-podup-egress:` has no egress list.
+#[test]
+fn x_podup_egress_is_absent_by_default() {
+	let svc: Service = serde_yaml::from_str("{image: x}").unwrap();
+	assert_eq!(svc.egress, None);
+}
+
+#[test]
+fn a_null_egress_body_is_no_declaration() {
+	let svc: Service = serde_yaml::from_str("{image: x, x-podup-egress: null}").unwrap();
+	assert_eq!(svc.egress, None);
+}
+
+#[test]
+fn a_map_in_place_of_the_list_is_refused() {
+	let result: Result<Service, _> =
+		serde_yaml::from_str("{image: x, x-podup-egress: {host: a.example.com}}");
+	let err = result.expect_err("the body is a map").to_string();
+	assert!(err.contains("sequence"), "{err}");
 }

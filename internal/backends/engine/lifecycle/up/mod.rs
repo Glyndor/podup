@@ -5,6 +5,7 @@
 
 mod images;
 mod left_created;
+mod no_deps_proxy;
 mod prefetch;
 mod preflight;
 mod readiness;
@@ -19,7 +20,7 @@ mod option_tests;
 #[cfg(test)]
 mod restart_dependents_tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::compose::types::ComposeFile;
 use crate::error::Result;
@@ -130,6 +131,27 @@ impl Engine {
 		start: bool,
 		build: bool,
 	) -> Result<()> {
+		// The addresses of `tcp:` names are looked up here, for this run only:
+		// `config` and the hashes of the file never see them.
+		let mut resolved = file.clone();
+		let active = active_profiles_set(active_profiles);
+		let enabled = enabled_profile_services(file, &active, target_services);
+		// Only the services this run starts: another service's name is not this run's business.
+		let started =
+			crate::engine::lifecycle::targets::expand_targets(file, target_services, no_deps);
+		let scope: HashSet<String> = enabled
+			.into_iter()
+			.filter(|name| started.as_ref().is_none_or(|set| set.contains(name)))
+			.collect();
+		crate::compose::resolve_egress_targets_for(&mut resolved, &scope).await?;
+		let file = &resolved;
+		// `--no-deps` starts the services named without their dependencies, so a
+		// declaring service would start while its proxy is not running.
+		if no_deps {
+			if let Some(set) = &started {
+				self.refuse_no_deps_without_proxy(file, set).await?;
+			}
+		}
 		self.pull_preflight(file)?;
 		self.warn_if_project_used_elsewhere().await;
 		let result = async {

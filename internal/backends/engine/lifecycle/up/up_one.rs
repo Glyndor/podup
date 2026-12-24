@@ -272,6 +272,22 @@ impl Engine {
 		}
 		let present = existing.contains_key(&container_name);
 		if !force_recreate {
+			// `--no-recreate` keeps the container as it is. For a container that
+			// enforces egress, the kept container must carry the configuration the
+			// declaration produces, or its routes would be the old ones.
+			if no_recreate && present && enforces_egress(service) {
+				let current = existing
+					.get(&container_name)
+					.and_then(|c| c.config_hash.as_deref());
+				if current != Some(new_hash) {
+					return Err(ComposeError::Unsupported(format!(
+						"container '{container_name}' does not carry the current x-podup-egress \
+						 configuration of service '{}', and --no-recreate cannot change it; \
+						 run up without --no-recreate",
+						crate::error::sanitize_name(name)
+					)));
+				}
+			}
 			if no_recreate && present {
 				tracing::debug!("{container_name} already exists; skipping recreate");
 				// `create` leaves an existing container as-is; `up` ensures it runs.
@@ -334,4 +350,10 @@ impl Engine {
 			Replica::Created
 		})
 	}
+}
+
+/// Whether a service's container carries egress enforcement: a declared list,
+/// or the generated proxy that serves one.
+fn enforces_egress(service: &crate::compose::types::Service) -> bool {
+	service.egress.is_some() || service.unknown.contains_key(crate::compose::egress::MARK)
 }

@@ -1,18 +1,5 @@
 use super::*;
 
-fn hash_of(file: &crate::compose::types::ComposeFile, service: &str) -> String {
-	let base = temp_base();
-	config_hash(
-		&file.services[service],
-		file,
-		PROJECT,
-		base.path(),
-		&empty_digests(),
-		&empty_env(),
-	)
-	.unwrap()
-}
-
 fn with_default_network(yaml: &str) -> crate::compose::types::ComposeFile {
 	let mut file = parse_str(yaml).unwrap();
 	crate::compose::normalize_default_network(&mut file);

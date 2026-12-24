@@ -108,7 +108,21 @@ impl Engine {
 				Err(ref e) if e.is_already_exists() => {
 					match self.inspect_network_owner(&network_name).await? {
 						Owner::Project(owner) if owner == self.project => {
-							crate::ui::progress_line("Network", &network_name, "Exists");
+							// A reused network keeps whatever isolation it was created with,
+							// so a declaration that needs it internal checks the daemon.
+							let verified = match config.as_ref().and_then(|c| c.internal) {
+								Some(true) => self.require_live_internal(&network_name).await,
+								_ => Ok(()),
+							};
+							match verified {
+								Ok(()) => {
+									crate::ui::progress_line("Network", &network_name, "Exists");
+								}
+								Err(e) => {
+									crate::ui::progress_line("Network", &network_name, "Failed");
+									return Err(e);
+								}
+							}
 						}
 						Owner::Project(owner) => {
 							crate::ui::progress_line("Network", &network_name, "Failed");
@@ -146,6 +160,38 @@ impl Engine {
 	/// The label is the only ownership evidence on a podup-created network,
 	/// so this is what both `create_networks` (on a 409) and the file-driven
 	/// `down` path consult before reusing or removing an existing network.
+	/// A network that is reused for a declaration with `internal: true` must
+	/// report that setting itself. A false, missing or unreadable setting is
+	/// refused; podup never deletes or recreates a network it reuses.
+	async fn require_live_internal(&self, name: &str) -> Result<()> {
+		let path = format!(
+			"{API_PREFIX}/networks/{}/json",
+			crate::libpod::urlencoded(name)
+		);
+		let value = self
+			.client
+			.get_json::<serde_json::Value>(&path)
+			.await
+			.map_err(ComposeError::Podman)?;
+		let internal = value
+			.pointer("/internal")
+			.or_else(|| value.pointer("/Internal"))
+			.and_then(serde_json::Value::as_bool);
+		if internal == Some(true) {
+			return Ok(());
+		}
+		let found = match internal {
+			Some(_) => "is not internal",
+			None => "reports no internal setting",
+		};
+		Err(ComposeError::Unsupported(format!(
+			"network '{name}' already exists in this project and {found}, but the compose file \
+			 declares it 'internal: true'. podup does not change a network it reuses. Stop its \
+			 containers, remove it with `podman network rm {name}`, and run up again so that it \
+			 is created internal."
+		)))
+	}
+
 	pub(in crate::backends::engine) async fn inspect_network_owner(
 		&self,
 		name: &str,

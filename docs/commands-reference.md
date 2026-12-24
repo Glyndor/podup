@@ -178,6 +178,7 @@ A finding in JSON looks like this:
 | `default_network` | low | A service joins the default network: it names no network, an empty list or map, or `default` | Opt-in: enable with `--default-network`. A `network_mode` (`none`, `host`, `container:*`, `service:*`) replaces compose networks and is not judged. |
 | `network_not_internal` | medium | A service is attached to a network that is not internal: no `internal` setting, or `internal: false`; the default network counts unless the file declares it internal. A `network_mode` other than `none`, `host`, `service:*` or `container:*` (such as `bridge`) is reported as a route the file does not mark as internal | Opt-in: enable with `--network-not-internal`. Reported once per network name. External networks are left to `external_network_unknown`. |
 | `external_network_unknown` | low | A service is attached to a network declared `external: true`, whose definition is not in the compose file | Opt-in: enable with `--external-network-unknown`. The internal setting of such a network cannot be read here. |
+| `undeclared_outbound` | medium | A service that declares no `x-podup-egress` has a route beyond the project: a non-internal network, the host namespace, the default bridge, or a shared namespace that leads to one | Opt-in: enable with `--undeclared-outbound`. An external network, or a `service:`/`container:` link this file cannot resolve, is reported as `unknown`, never as safe. Generated egress proxies are not reported; their way out is the declaring service's. Not reported for `network_mode: none`. |
 | `no_restart_policy` | low | Neither `restart:` nor `deploy.restart_policy:` is set | An explicit `restart: "no"` is a deliberate choice and stays silent. |
 | `no_init` | low | `init:` is not `true` | PID 1 is the app; orphans become zombies. |
 | `no_health_action` | low | A non-disabled `healthcheck:` has no `x-podman-on-failure` extension | An unhealthy container stays unhealthy. |
@@ -233,6 +234,7 @@ This declaration is an audit policy: it does not configure a firewall, prove pee
 | `--network-not-internal` | Enable the `network_not_internal` check. Conflicts with `--list-checks` at parse time. | off |
 | `--external-network-unknown` | Enable the `external_network_unknown` check. Conflicts with `--list-checks` at parse time. | off |
 | `--extended-hardening` | Enable the extended hardening checks. Conflicts with `--list-checks` at parse time. | off |
+| `--undeclared-outbound` | Enable the `undeclared_outbound` check. Conflicts with `--list-checks` at parse time. | off |
 | `--fail-on <LEVEL>` | Exit 1 when any finding is at or above `low`, `medium`, `high` or `critical`; the threshold is inclusive. Combines with `--strict`: either condition exits 1. Conflicts with `--list-checks` at parse time. | off |
 
 ### `completions <SHELL>`
@@ -376,6 +378,7 @@ A `pre_stop` hook runs inside the container before it is stopped, restarted or t
 | `x-podman-pod` | top level | `true` puts every service of the project into one Podman pod named after the project. | yes |
 | `x-podman-autoupdate` | under a service | `registry` or `local`; see [Auto-update](#auto-update). | yes |
 | `x-podup-private-ports` | top level; a mapping from service names to lists of `PORT/PROTOCOL` strings, the protocol `tcp` or `udp` in any letter case (`9000/TCP`) | Declares service listener ports that must not be published on the host; audit reports `private_port_published` when they are. | no |
+| `x-podup-egress` | under a service | The destinations the service may reach: a generated proxy is the only route out; see [Egress declarations](egress.md). | no |
 | `noexec`, `nosuid`, `nodev` | under a long-form volume's `volume:` | mount-hardening flags; see [Per-mount hardening options](docker-migration.md#per-mount-hardening-options-noexec-nosuid-nodev). | no |
 | `x-podup-profile` | under a service | `hardened` fills the keys the service leaves out with a documented baseline. | no |
 

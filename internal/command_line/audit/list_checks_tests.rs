@@ -32,6 +32,7 @@ const ALL_OPT_IN: &[&str] = &[
 	"--network-not-internal",
 	"--external-network-unknown",
 	"--extended-hardening",
+	"--undeclared-outbound",
 ];
 
 /// Every check the registry carries with the severity it assigns it, sorted
@@ -80,6 +81,7 @@ const EXPECTED_ID_SEVERITIES: &[(&str, Severity)] = &[
 	("tmpfs_unbounded", Severity::Medium),
 	("ulimit_unbounded", Severity::Low),
 	("unconfined_security_opt", Severity::Critical),
+	("undeclared_outbound", Severity::Medium),
 	("unmasked_system_paths", Severity::High),
 	("unpinned_image", Severity::Medium),
 	("writable_root", Severity::Medium),

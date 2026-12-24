@@ -41,6 +41,7 @@ pub use mounts::{check_mount_missing_hardening, check_tmpfs_unbounded};
 pub use namespaces::{check_host_namespace, check_no_userns};
 pub use network::{
 	check_default_network, check_external_network_unknown, check_network_not_internal,
+	check_undeclared_outbound,
 };
 pub use overrides::{check_custom_dns, check_sysctl_override, check_ulimit_unbounded};
 pub use ports::{check_port_published_on_all_interfaces, check_port_published_on_wildcard};
@@ -90,6 +91,10 @@ mod private_ports_tests;
 #[cfg(test)]
 #[path = "tests/network_tests.rs"]
 mod network_tests;
+
+#[cfg(test)]
+#[path = "tests/undeclared_outbound_tests.rs"]
+mod undeclared_outbound_tests;
 
 #[cfg(test)]
 #[path = "tests/privileges_tests.rs"]

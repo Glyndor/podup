@@ -276,6 +276,8 @@ pub fn parse_files_with_project_in(
 	// contradictory files docker-compose does, at config time.
 	if interpolate {
 		validate::validate(&merged)?;
+		// Add generated egress proxies after validating the user declaration.
+		super::egress::add_proxies(&mut merged)?;
 	}
 	for warning in diagnostics::collect(&merged) {
 		diagnostics::emit_diagnostic(&warning);

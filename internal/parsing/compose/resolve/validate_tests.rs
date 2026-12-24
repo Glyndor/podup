@@ -327,3 +327,5 @@ fn undefined_network_next_to_default_is_still_rejected() {
 	let yaml = "services:\n  a:\n    image: x\n    networks: [default, nope]\n";
 	assert!(validate_str(yaml).is_err());
 }
+
+// x-podup-egress: the outbound destinations a service may reach.

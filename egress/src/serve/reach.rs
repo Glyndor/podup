@@ -73,7 +73,19 @@ pub(crate) async fn reach<O: Outside>(
 			Ok(Ok(found)) => found,
 		},
 	};
-	let admitted = admit(&resolved, private).map_err(|denied| match denied {
+	reach_addresses(outside, limits, &resolved, port, private).await
+}
+
+/// Connects to the first of `addresses` that answers on `port`, after the same
+/// admission a name gets. A fixed forward comes here without any lookup.
+pub(crate) async fn reach_addresses<O: Outside>(
+	outside: &O,
+	limits: &Limits,
+	addresses: &[IpAddr],
+	port: u16,
+	private: bool,
+) -> Result<(TcpStream, IpAddr), Unreached> {
+	let admitted = admit(addresses, private).map_err(|denied| match denied {
 		Denied::Empty => Unreached::NoAddress,
 		Denied::Address(refused) => Unreached::Address(refused),
 	})?;

@@ -76,6 +76,7 @@ pub(crate) fn config_hash(
 	// identically and silently suppress recreation and inline-secret rotation.
 	let serialized = serde_json::to_value(service)
 		.map(without_replica_count)
+		.map(without_egress_rules)
 		.and_then(|v| serde_json::to_vec(&v))
 		.map_err(|e| ComposeError::Unsupported(format!("cannot hash service config: {e}")))?;
 	hasher.update(&serialized);
@@ -377,6 +378,18 @@ fn hash_recorded_file_payload(hasher: &mut sha2::Sha256, kind: &[u8], name: &str
 /// each replica is the same container spec. Hashing it recreated every live
 /// replica on a plain scale change, where Compose starts the missing ones (or
 /// removes the surplus) and leaves the rest running.
+/// The `x-podup-egress` list is left out of the service's own hash. The rules
+/// reach the application only through the networks and variables the list
+/// generates, and those stay in the hash; the rules themselves are hashed with
+/// the proxy that mounts them, so an edit to the list replaces the proxy and
+/// leaves the application's container in place.
+fn without_egress_rules(mut value: serde_json::Value) -> serde_json::Value {
+	if let Some(object) = value.as_object_mut() {
+		object.remove("x-podup-egress");
+	}
+	value
+}
+
 fn without_replica_count(mut value: serde_json::Value) -> serde_json::Value {
 	if let Some(object) = value.as_object_mut() {
 		object.remove("scale");

@@ -492,6 +492,15 @@ pub struct Service {
 	/// the values and not the bookkeeping.
 	#[serde(skip)]
 	pub(crate) profile_filled: Vec<(String, String)>,
+	/// `x-podup-egress:` lists the outbound destinations this service is allowed
+	/// to reach. Each entry is either `{host, ports}` or `{tcp: "host:port"}`.
+	/// Parsed into a typed list; nothing enforces it yet.
+	#[serde(
+		default,
+		rename = "x-podup-egress",
+		skip_serializing_if = "Option::is_none"
+	)]
+	pub egress: Option<Vec<EgressRule>>,
 
 	/// Keys present in the YAML that don't map to a known service field. Captured
 	/// (rather than silently dropped) so the parser can warn about likely typos
@@ -586,6 +595,24 @@ impl Service {
 	pub(crate) fn declared(&self, key: &str) -> bool {
 		self.declared_keys.contains(key)
 	}
+}
+
+/// One entry of a service's `x-podup-egress:` list: a host with optional ports,
+/// or a single `host:port` written as `tcp:`. An unknown key inside an entry is
+/// a parse error, so a misspelt field cannot silently allow nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressRule {
+	/// `host:` is the destination host name or address.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub host: Option<String>,
+	/// `ports:` lists the TCP ports allowed on `host`.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub ports: Vec<u16>,
+	/// `tcp:` is a single `host:port` destination, the short form of
+	/// `{host, ports}`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tcp: Option<String>,
 }
 
 /// `credential_spec:` is the source of a Windows managed-service-account credential

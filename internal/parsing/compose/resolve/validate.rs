@@ -241,6 +241,11 @@ fn validate_services(file: &ComposeFile) -> Result<()> {
 		for (step_name, step) in crate::parsing::compose::pre_start::declared_steps(name, service) {
 			validate_service_consistency(&step_name, file, step)?;
 		}
+		if file.jobs.contains_key(name) && !file.services.contains_key(name) {
+			super::egress::refuse_job_egress(name, service)?;
+		} else {
+			validate_egress_containers(name, file, service)?;
+		}
 	}
 	for (name, service) in &file.services {
 		validate_depends_on_defined(name, file, service)?;
@@ -359,6 +364,22 @@ fn validate_service_consistency(
 	Ok(())
 }
 
+/// The egress list is checked on every container the service runs: the service
+/// itself and each init step as it really runs, which inherits the service's
+/// fields. A step that inherits the list but adds `network_mode` or a network
+/// that is not internal is refused here, not only a step that declares the list.
+fn validate_egress_containers(
+	name: &str,
+	file: &ComposeFile,
+	service: &crate::compose::types::Service,
+) -> Result<()> {
+	super::egress::validate_egress(name, name, file, service)?;
+	for (step_name, step) in crate::parsing::compose::pre_start::effective_steps(name, service) {
+		super::egress::validate_egress(&step_name, name, file, &step)?;
+	}
+	Ok(())
+}
+
 /// Top-level network checks: an `external: true` network must not also carry
 /// creation-time attributes (driver, IPAM, internal, …), which podman cannot
 /// apply to a pre-existing network and docker-compose rejects.
@@ -412,3 +433,7 @@ mod depends_on_tests;
 #[cfg(test)]
 #[path = "validate_targets_tests.rs"]
 mod targets_tests;
+
+#[cfg(test)]
+#[path = "validate_egress_tests.rs"]
+mod egress_tests;

@@ -4,6 +4,10 @@
 pub mod types;
 
 pub(crate) mod diagnostics;
+pub(crate) mod egress;
+pub(crate) use egress::resolve_targets_for as resolve_egress_targets_for;
+#[cfg(test)]
+pub(crate) use egress::resolve_targets_scoped_with as resolve_egress_targets_scoped_with;
 pub(crate) mod jobs;
 mod merging;
 mod profile;
