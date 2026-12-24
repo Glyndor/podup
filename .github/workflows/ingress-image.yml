@@ -1,0 +1,319 @@
+# The image of the ingress filter: the filter podup places in front of a service
+# that asks for one.
+#
+# A pull request builds the image and smoke-tests it. Only a tag of the form
+# ingress-v* publishes it to ghcr.io: the job that pushes is the only one that
+# holds the token and the right to write the package, and it runs for that tag
+# alone. A manual dispatch builds and tests like a pull request and stops
+# there.
+#
+# Each architecture is built and smoke-tested on a runner of its own kind, so
+# no step runs under emulation. The publish job joins the two images into one
+# manifest list and pushes that under the version tag: the digest of the list
+# is the one that is attested, and the architectures are not published under
+# tags of their own.
+name: Ingress filter image
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+    paths:
+      - "ingress/**"
+      - "wire/**"
+      - ".github/workflows/ingress-image.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  push:
+    tags:
+      - "ingress-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancels superseded pull_request runs only; see asset-contract.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ingress-image-build:
+    name: Build and smoke-test the image
+    runs-on: ${{ matrix.runner }}
+    # Bound: one musl build of a small crate and one image build, both of them
+    # minutes; ten times that, rounded up, never under ten minutes, and the
+    # six-hour default is what a hang would otherwise cost.
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          # The arm64 runner is the one reusable-release-build.yml builds
+          # podup-linux-arm64 on, and the target is the one it names.
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned toolchain and the musl target
+        env:
+          # Keep in step with the build job of reusable-release-build.yml and its
+          # `toolchain` default. pin-watch.yml reads the sites that write this
+          # number and reports them disagreeing.
+          RUST_TOOLCHAIN: "1.100"
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustup target add "$TARGET"
+
+      - name: Build the static binary
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked -p podup-ingress --target "$TARGET"
+
+      - name: Read the hardening off the aarch64 binary
+        # The aarch64 musl target links a static PIE only because
+        # ingress/build.rs includes the root build script, which hands the link
+        # the CRT objects the target lacks. The check is the one the release
+        # applies to podup-linux-arm64 before it signs it.
+        if: matrix.arch == 'aarch64'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash .github/scripts/hardening/check-hardening.sh "target/$TARGET/release/podup-ingress"
+
+      - name: Stage the binary in a context of its own
+        # The context holds the binary and nothing else, so the image cannot
+        # carry a file of the source tree.
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/ingress-image"
+          mkdir -p "$RUNNER_TEMP/ingress-image"
+          cp "target/$TARGET/release/podup-ingress" "$RUNNER_TEMP/ingress-image/podup-ingress"
+
+      - name: Build the image
+        # The runner has the architecture the image is for, so the build needs
+        # no emulation and the image is native to what it will run on.
+        run: podman build --file ingress/Containerfile --tag podup-ingress:smoke "$RUNNER_TEMP/ingress-image"
+
+      - name: Smoke-test the image
+        # The filter with no policy file says what it expects on the standard
+        # error and gives the exit code 2. An image that cannot say so is an
+        # image that does not run, and that is what this proves.
+        run: |
+          set -euo pipefail
+          status=0
+          podman run --rm podup-ingress:smoke >"$RUNNER_TEMP/ingress-out" 2>"$RUNNER_TEMP/ingress-err" || status=$?
+          if [ "$status" -ne 2 ]; then
+            echo "::error::the image without arguments exited with $status, not 2"
+            exit 1
+          fi
+          if ! grep -qF 'usage: podup-ingress <policy-file>' "$RUNNER_TEMP/ingress-err"; then
+            echo "::error::the image without arguments did not print its usage on the standard error"
+            exit 1
+          fi
+
+      - name: Run the filter against a policy
+        # The image reads a small policy and forwards what the policy allows to
+        # an upstream of the runner, a static server on the loopback. The filter
+        # runs on the host network so that both ends are the runner's own. One
+        # request the policy allows must reach the upstream, and one the policy
+        # refuses must be answered with 403 before it gets there.
+        run: |
+          set -euo pipefail
+          policy="$RUNNER_TEMP/ingress-policy.txt"
+          site="$RUNNER_TEMP/ingress-site"
+          mkdir -p "$site"
+          printf 'upstream answer\n' >"$site/index.html"
+          cat >"$policy" <<'POLICY'
+          podup-ingress 1
+          listen 18080
+          upstream 127.0.0.1 18081
+          public-host app.localhost
+          deny admin path=/admin
+          POLICY
+          python3 -m http.server 18081 --bind 127.0.0.1 --directory "$site" >"$RUNNER_TEMP/ingress-upstream.log" 2>&1 &
+          upstream_pid=$!
+          cleanup() {
+            podman rm -f podup-ingress-smoke >/dev/null 2>&1 || true
+            kill "$upstream_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          podman run -d --name podup-ingress-smoke --network host --volume "$policy:/policy.txt:ro" podup-ingress:smoke /policy.txt >/dev/null
+          allowed=000
+          for _ in $(seq 1 50); do
+            allowed="$(curl -s -o "$RUNNER_TEMP/ingress-allowed" -w '%{http_code}' --max-time 5 -H 'Host: app.localhost' http://127.0.0.1:18080/ || true)"
+            if [ "$allowed" = "200" ]; then
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$allowed" != "200" ]; then
+            podman logs podup-ingress-smoke || true
+            echo "::error::the allowed request was answered with $allowed, not 200"
+            exit 1
+          fi
+          if ! grep -qF 'upstream answer' "$RUNNER_TEMP/ingress-allowed"; then
+            echo "::error::the allowed request did not reach the upstream"
+            exit 1
+          fi
+          refused="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H 'Host: app.localhost' http://127.0.0.1:18080/admin || true)"
+          if [ "$refused" != "403" ]; then
+            podman logs podup-ingress-smoke || true
+            echo "::error::the refused request was answered with $refused, not 403"
+            exit 1
+          fi
+
+      - name: Upload the binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: podup-ingress-linux-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/release/podup-ingress
+          if-no-files-found: error
+          retention-days: 1
+
+  ingress-image-publish:
+    name: Publish the image
+    needs: ingress-image-build
+    # A tag of the form ingress-v* and nothing else publishes. A pull request
+    # and a manual dispatch build the image and stop at the smoke test.
+    #
+    # `needs` on a matrix job skips this one when any leg failed, so a single
+    # architecture that does not build publishes nothing.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ingress-v')
+    runs-on: ubuntu-latest
+    # Bound: one image build and one push, both of them minutes; ten times
+    # that, rounded up, never under ten minutes, and the six-hour default is
+    # what a hang would otherwise cost.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: podup-ingress-linux-x86_64
+          path: ${{ runner.temp }}/ingress-image/x86_64
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: podup-ingress-linux-aarch64
+          path: ${{ runner.temp }}/ingress-image/aarch64
+
+      - name: Name the image after the tag
+        # The tag of the repository is ingress-v1.2.3 and the tag of the image
+        # is v1.2.3: the prefix tells the two apart in the registry.
+        id: image
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#ingress-}"
+          echo "image=ghcr.io/glyndor/podup-ingress:$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image of each architecture
+        # The images are built from the staged contexts, one per architecture,
+        # under local names that are never pushed. The Containerfile is FROM
+        # scratch with one COPY, so the arm64 image is built here on the amd64
+        # runner without running any program and needs no emulation.
+        run: |
+          set -euo pipefail
+          for pair in x86_64:amd64 aarch64:arm64; do
+            source_dir="${pair%%:*}"
+            oci="${pair##*:}"
+            context="$RUNNER_TEMP/ingress-image/$source_dir"
+            chmod +x "$context/podup-ingress"
+            podman build --platform "linux/$oci" --file ingress/Containerfile --tag "localhost/podup-ingress:$oci" "$context"
+          done
+
+      - name: Create the manifest list
+        # The list is local until it is pushed. Each architecture is added by
+        # its local image, so the list names exactly the two images built above.
+        env:
+          LIST: localhost/podup-ingress:list
+        run: |
+          set -euo pipefail
+          podman manifest create "$LIST"
+          podman manifest add "$LIST" "containers-storage:localhost/podup-ingress:amd64"
+          podman manifest add "$LIST" "containers-storage:localhost/podup-ingress:arm64"
+          # A list with one architecture missing would still push and be
+          # attested, so the two platforms are checked before anything leaves
+          # the runner.
+          platforms="$(podman manifest inspect "$LIST" | jq -r '[.manifests[].platform.architecture] | sort | join(" ")')"
+          if [ "$platforms" != "amd64 arm64" ]; then
+            echo "::error::the manifest list holds '$platforms', not 'amd64 arm64'"
+            exit 1
+          fi
+
+      - name: Log in to ghcr.io
+        # The credentials go to the Docker configuration of the home directory:
+        # podman reads it through --authfile, and the attestation step, which
+        # pushes the attestation next to the image, reads nothing else.
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.docker"
+          printf '%s' "$GHCR_TOKEN" | podman login --authfile "$HOME/.docker/config.json" --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+
+      - name: Push the manifest list
+        # `--all` pushes each architecture's image by its digest, with no tag of
+        # its own, and the list goes out under the version tag. The digest file
+        # carries the digest of the list, which is the subject of the attestation.
+        env:
+          LIST: localhost/podup-ingress:list
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -euo pipefail
+          podman manifest push --all --authfile "$HOME/.docker/config.json" --digestfile "$RUNNER_TEMP/ingress-digest" "$LIST" "docker://$IMAGE"
+
+      - name: Read the digest of what was pushed
+        # The digest file carries what the registry answered. The attestation
+        # names the subject by that digest, so a subject that is not the one
+        # that was pushed would attest nothing. The digest is also written to
+        # the summary of the run.
+        id: digest
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -euo pipefail
+          digest="$(cat "$RUNNER_TEMP/ingress-digest")"
+          case "$digest" in
+            sha256:*) ;;
+            *) digest="sha256:$digest" ;;
+          esac
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "### podup-ingress"
+            echo
+            echo "- image: \`$IMAGE\`"
+            echo "- digest: \`$digest\`"
+            echo "- by digest: \`${IMAGE%:*}@$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest the provenance of the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/glyndor/podup-ingress
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true

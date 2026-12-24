@@ -48,6 +48,7 @@
 .github/workflows/dependabot-queue.yml	C N N R N
 .github/workflows/dependabot-security-watch.yml	C N N R N
 .github/workflows/egress-image.yml	C B N R N
+.github/workflows/ingress-image.yml	C B N R N
 .github/workflows/fuzz.yml	C N N R N
 .github/workflows/line-limit.yml	C N N R N
 .github/workflows/lint-powershell.yml	C B N R N

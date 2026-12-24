@@ -41,6 +41,9 @@ while IFS= read -r f; do
 		# The image of that proxy is built by a workflow of its own, which the
 		# VM does not read either.
 		.github/workflows/egress-image.yml) ;;
+		# The image of the filter is built by a workflow of its own, which the
+		# VM does not read either.
+		.github/workflows/ingress-image.yml) ;;
 		# The VM runs two test binaries, `engine_integration` and
 		# `integration_leak_scan`, and both live in tests/engine, which includes
 		# nothing from the folders below (the shell test checks that). A change
