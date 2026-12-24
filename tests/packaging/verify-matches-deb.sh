@@ -3,7 +3,7 @@
 # The staged payload the rpm and the pacman package are made from carries what
 # the .deb carries: the same bytes at the same paths, with one path moved (the
 # zsh completion, from Debian's `vendor-completions` to `site-functions`), the
-# Debian-format copyright file replaced by the repository LICENSE, and nothing
+# Debian-format copyright file replaced by the repository LICENSE, the notices of the adapted YAML code added, and nothing
 # else added.
 #
 #   verify-matches-deb.sh DEB STAGE_DIR LICENSE
@@ -14,6 +14,7 @@ set -euo pipefail
 deb="${1:?deb}"
 stage="${2:?stage dir}"
 licence="$(realpath "${3:?LICENSE}")"
+repository="$(cd "$(dirname "$0")/../.." && pwd)"
 
 fail() { echo "verify-matches-deb: $*" >&2; exit 1; }
 
@@ -30,6 +31,9 @@ dpkg-deb -x "$deb" "$tmp/deb"
 		printf '%s %s\n' "$dest" "$(sha256sum "$path" | cut -d' ' -f1)"
 	done
 	printf 'usr/share/licenses/podup/LICENSE %s\n' "$(sha256sum "$licence" | cut -d' ' -f1)"
+	if [ -d "$repository/yaml" ]; then
+		printf 'usr/share/licenses/podup/LICENSE-libyaml %s\n' "$(sha256sum "$repository/yaml/LICENSE-libyaml" | cut -d' ' -f1)"
+	fi
 ) | LC_ALL=C sort >"$tmp/from-deb"
 
 awk '{ print $2, $3 }' "$stage/files.txt" | LC_ALL=C sort >"$tmp/staged"
