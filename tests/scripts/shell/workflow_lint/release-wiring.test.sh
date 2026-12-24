@@ -56,7 +56,7 @@ check "a rules file the check cannot read is reported and not passed" 1 "$(rules
 # cargo-cyclonedx does in a workspace: one SBOM in the root and one in the folder of each member.
 sbom_job() { # <directory> [extra file the stand-in writes] -> exit status of the two steps
 	local repo="$1/repo" tools="$1/runner/tools"
-	mkdir -p "$repo/.github/scripts/release" "$repo/egress" "$tools"
+	mkdir -p "$repo/.github/scripts/release" "$repo/egress" "$repo/yaml" "$tools"
 	cp "$HERE/.github/scripts/release/expected-assets.py" "$repo/.github/scripts/release/"
 	git -C "$repo" init -q
 	git -C "$repo" add .github
@@ -67,6 +67,7 @@ sbom_job() { # <directory> [extra file the stand-in writes] -> exit status of th
 while [ "$1" != --override-filename ]; do shift; done
 : >"$2.json"
 : >"egress/$2.json"
+: >"yaml/$2.json"
 [ -z "${STRAY:-}" ] || : >"$STRAY"
 SH
 	: >"$tools/cargo-cyclonedx"
@@ -84,6 +85,7 @@ PY
 }
 check "the SBOMs cargo-cyclonedx writes for egress do not fail the sbom job" 0 "$(sbom_job "$WORK/sbom")"
 check "another file in egress still fails it" 1 "$(sbom_job "$WORK/sbom-egress" egress/stray.txt)"
+check "another file in yaml still fails it" 1 "$(sbom_job "$WORK/sbom-yaml" yaml/stray.txt)"
 check "another SBOM outside egress still fails it" 1 "$(sbom_job "$WORK/sbom-root" stray.cdx.json)"
 
 # The harness itself: a wiring problem that is really there must make this

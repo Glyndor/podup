@@ -165,3 +165,4 @@ tests/scripts/shell/workflow_lint/reusable-workflow-lint-merge-group.test.sh	N N
 tests/scripts/shell/workflow_lint/reusable-workflow-lint-pin-length.test.sh	N N N R N
 tests/scripts/shell/workflow_lint/reusable-workflow-lint-tooling-installers.test.sh	N N N R N
 tests/scripts/shell/workflow_lint/reusable-workflow-lint-tooling-isolation.test.sh	N N N R N
+yaml/*	R B B R V

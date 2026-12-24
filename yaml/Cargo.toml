@@ -1,0 +1,16 @@
+[package]
+name = "podup-yaml"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT"
+description = "The YAML reader and writer podup uses"
+repository = "https://github.com/Glyndor/podup"
+publish = false
+
+[lib]
+name = "podup_yaml"
+path = "src/lib.rs"
+
+[dependencies]
+yaml_serde = "0.10"

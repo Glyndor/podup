@@ -10,6 +10,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "internal/**"
+      - "yaml/**"
       # The classifier names these as what forces the package to be built,
       # and a rule it states about a path the filter does not list is dead:
       # the lane never starts. build.rs supplies the static link arguments
@@ -60,6 +61,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "internal/**"
+      - "yaml/**"
       # The classifier names these as what forces the package to be built,
       # and a rule it states about a path the filter does not list is dead:
       # the lane never starts. build.rs supplies the static link arguments

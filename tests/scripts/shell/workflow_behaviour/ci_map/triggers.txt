@@ -273,3 +273,4 @@ tests/scripts/shell/workflow_behaviour/stop-on-failure.test.sh	debian-build,lint
 tests/scripts/shell/workflow_behaviour/workflow-lint-inputs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/write-token-jobs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_lint/*	debian-build,lint-shell
+yaml/*	binary-budget,debian-build,fuzz

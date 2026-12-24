@@ -740,6 +740,7 @@ dependencies = [
  "indexmap",
  "libc",
  "notify",
+ "podup-yaml",
  "rustix",
  "serde",
  "serde_json",
@@ -751,7 +752,6 @@ dependencies = [
  "tracing",
  "ureq",
  "windows-sys 0.101.0",
- "yaml_serde",
 ]
 
 [[package]]
@@ -760,6 +760,13 @@ version = "0.1.0"
 dependencies = [
  "httparse",
  "tokio",
+]
+
+[[package]]
+name = "podup-yaml"
+version = "0.1.0"
+dependencies = [
+ "yaml_serde",
 ]
 
 [[package]]

@@ -539,7 +539,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "syn
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
-serde_yaml = { package = "yaml_serde", version = "0.10" }
+serde_yaml = { package = "podup-yaml", path = "yaml" }
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
@@ -610,8 +610,9 @@ tokio = { version = "1", features = ["io-util", "test-util"] }
 # `egress` is the proxy podup places next to a service that declares where it
 # may connect. It is a member, not an excluded crate: it shares this lock file
 # and the lanes that format, lint and test the workspace.
+# `yaml` is the crate through which podup reads and writes YAML.
 [workspace]
-members = ["egress"]
+members = ["egress", "yaml"]
 exclude = ["bench/timeit", "fuzz"]
 
 [profile.release]
