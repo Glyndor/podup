@@ -6,6 +6,7 @@
 //! drives them. The option structs stay in the parent `options.rs` because
 //! `images` shares them.
 
+mod egress_events;
 mod filters;
 mod prefix;
 mod stream;

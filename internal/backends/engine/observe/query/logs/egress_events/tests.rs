@@ -1,0 +1,404 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::*;
+use crate::engine::fake_podman::{self, FakePodman, FakeReply};
+
+const LISTENING: &str = "{\"v\":1,\"time\":1,\"event\":\"listening\",\"doors\":1}\n";
+
+fn denied(time: u64) -> String {
+	format!(
+        "{{\"v\":1,\"time\":{time},\"event\":\"connect\",\"host\":\"b.example\",\"port\":443,\"verdict\":\"denied\",\"reason\":\"rule\"}}\n"
+    )
+}
+
+/// `web` and `api` declare egress, `db` does not.
+fn project(web_extra: &str) -> ComposeFile {
+	let yaml = format!(
+        "services:\n  web:\n    image: alpine\n    networks: [inner]\n{web_extra}    x-podup-egress:\n      - host: a.example\n  api:\n    image: alpine\n    networks: [inner]\n    x-podup-egress:\n      - host: a.example\n  db:\n    image: alpine\n    networks: [inner]\nnetworks:\n  inner:\n    internal: true\n"
+    );
+	let mut file = crate::parse_str(&yaml).unwrap();
+	crate::compose::normalize_default_network(&mut file);
+	crate::compose::egress::add_proxies(&mut file).unwrap();
+	file
+}
+
+fn entry(service: &str, state: &str) -> String {
+	format!(
+		r#"{{"Id":"id-{service}","Names":["/proj-{service}-1"],"State":"{state}","Labels":{{"podup.project":"proj","podup.service":"{service}"}}}}"#
+	)
+}
+
+/// The log as stdout frames of at most 100 bytes, so lines are split between
+/// frames and every length byte is ASCII.
+fn frames(log: &str) -> String {
+	log.as_bytes()
+		.chunks(100)
+		.map(|chunk| {
+			format!(
+				"\u{1}\0\0\0\0\0\0{}{}",
+				char::from(chunk.len() as u8),
+				std::str::from_utf8(chunk).unwrap()
+			)
+		})
+		.collect()
+}
+
+fn fake(containers: &[String], logs: Vec<(&'static str, String)>) -> FakePodman {
+	let listing = format!("[{}]", containers.join(","));
+	fake_podman::start(move |_, target| {
+		if target.contains("/containers/json") {
+			return (200, listing.clone());
+		}
+		let found = logs
+			.iter()
+			.find(|(name, _)| target.contains(&format!("/containers/proj-{name}-1/logs")));
+		match found {
+			Some((_, log)) => (200, frames(log)),
+			None => (404, r#"{"message":"no such container"}"#.to_string()),
+		}
+	})
+}
+
+fn window(follow: bool, since: Option<&str>, until: Option<&str>) -> LogsOptions {
+	LogsOptions::new(
+		follow,
+		None,
+		since.map(str::to_string),
+		until.map(str::to_string),
+		false,
+	)
+}
+
+async fn read(
+	fake: &FakePodman,
+	file: &ComposeFile,
+	services: &[&str],
+	opts: LogsOptions,
+) -> (Vec<String>, Result<()>) {
+	let engine = Engine::with_base_dir(fake.client(), "proj".into(), std::env::temp_dir());
+	let services: Vec<String> = services.iter().map(|s| s.to_string()).collect();
+	let mut out = Vec::new();
+	let result = engine
+		.read_egress(file, &[], &services, &opts, &mut |record: &Record| {
+			out.push(record.json()?);
+			Ok(())
+		})
+		.await;
+	(out, result)
+}
+
+fn all() -> LogsOptions {
+	window(false, None, None)
+}
+
+fn requests(fake: &FakePodman) -> Vec<String> {
+	fake.requests.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn records_of_two_proxies_keep_the_order_of_the_file() {
+	let fake = fake(
+		&[
+			entry("web-egress", "running"),
+			entry("api-egress", "running"),
+		],
+		vec![
+			("web-egress", format!("{LISTENING}{}", denied(200))),
+			("api-egress", format!("{LISTENING}{}", denied(100))),
+		],
+	);
+	let (out, result) = read(&fake, &project(""), &[], all()).await;
+	result.unwrap();
+	assert_eq!(out.len(), 2, "{out:?}");
+	assert!(
+		out[0].contains(r#""time":200,"project":"proj","service":"web""#),
+		"{out:?}"
+	);
+	assert!(
+		out[1].contains(r#""time":100,"project":"proj","service":"api""#),
+		"{out:?}"
+	);
+}
+
+#[tokio::test]
+async fn one_log_is_printed_in_the_order_it_holds() {
+	let dropped = "{\"v\":1,\"time\":300,\"event\":\"dropped\",\"lines\":2}\n";
+	let fake = fake(
+		&[entry("web-egress", "running")],
+		vec![("web-egress", format!("{LISTENING}{dropped}{}", denied(100)))],
+	);
+	let (out, result) = read(&fake, &project(""), &["web"], all()).await;
+	result.unwrap();
+	assert_eq!(out.len(), 2, "{out:?}");
+	assert!(
+		out[0].contains(r#""time":300"#) && out[0].contains("lines_dropped"),
+		"{out:?}"
+	);
+	assert!(
+		out[1].contains(r#""time":100"#) && out[1].contains("egress_denied"),
+		"{out:?}"
+	);
+}
+
+#[tokio::test]
+async fn a_stopped_proxy_is_reported_and_still_read() {
+	let fake = fake(
+		&[entry("web-egress", "exited")],
+		vec![("web-egress", format!("{LISTENING}{}", denied(5)))],
+	);
+	let (out, result) = read(&fake, &project(""), &["web"], window(true, None, None)).await;
+	result.unwrap();
+	assert!(out[0].contains("proxy_not_running"), "{out:?}");
+	assert!(out[1].contains("egress_denied"), "{out:?}");
+	assert!(requests(&fake).iter().any(|r| r.contains("follow=false")));
+}
+
+#[tokio::test]
+async fn a_proxy_with_no_container_is_a_gap() {
+	let fake = fake(&[], vec![]);
+	let (out, result) = read(&fake, &project(""), &[], all()).await;
+	result.unwrap();
+	assert_eq!(out.len(), 2);
+	assert!(out.iter().all(|r| r.contains("proxy_missing")), "{out:?}");
+	assert!(!requests(&fake).iter().any(|r| r.contains("/logs")));
+}
+
+#[tokio::test]
+async fn a_log_that_is_gone_does_not_hide_the_other_proxy() {
+	let fake = fake(
+		&[
+			entry("web-egress", "running"),
+			entry("api-egress", "running"),
+		],
+		vec![("api-egress", format!("{LISTENING}{}", denied(5)))],
+	);
+	let (out, result) = read(&fake, &project(""), &[], all()).await;
+	result.unwrap();
+	assert!(
+		out[0].contains(r#""service":"web","reason":"proxy_missing""#),
+		"{out:?}"
+	);
+	assert!(out[1].contains(r#""service":"api","host""#), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_cut_log_is_a_gap_and_an_error() {
+	let listing = format!("[{}]", entry("web-egress", "running"));
+	let cut = frames(&format!("{LISTENING}{}", denied(5)));
+	let fake = fake_podman::start_replying(move |_, target| {
+		if target.contains("/containers/json") {
+			FakeReply::Body(200, listing.clone())
+		} else {
+			FakeReply::ChunkedTruncated(vec![cut.clone()])
+		}
+	});
+	let (out, result) = read(&fake, &project(""), &["web"], all()).await;
+	assert!(
+		matches!(result, Err(ComposeError::StreamTruncated(_))),
+		"{result:?}"
+	);
+	assert!(out[0].contains("egress_denied"), "{out:?}");
+	assert!(out[1].contains("stream_ended"), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_project_without_egress_is_an_error_and_sends_nothing() {
+	let fake = fake(&[], vec![]);
+	let file = crate::parse_str("services:\n  db:\n    image: alpine\n").unwrap();
+	let (out, result) = read(&fake, &file, &[], all()).await;
+	assert_eq!(result.unwrap_err().to_string(), NO_EGRESS);
+	assert!(out.is_empty() && requests(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn an_unknown_service_is_refused_before_any_request() {
+	let fake = fake(&[], vec![]);
+	let (_, result) = read(&fake, &project(""), &["nope"], all()).await;
+	assert!(matches!(result, Err(ComposeError::ServiceNotFound(_))));
+	assert!(requests(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn a_selection_without_egress_reads_nothing() {
+	let fake = fake(&[], vec![]);
+	let (out, result) = read(&fake, &project(""), &["db"], all()).await;
+	result.unwrap();
+	assert!(out.is_empty() && requests(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn a_bad_window_is_refused_before_any_request() {
+	let fake = fake(&[], vec![]);
+	for (since, expected) in [("abc", "invalid --since"), ("-5m", "leading '-'")] {
+		let (_, result) = read(&fake, &project(""), &[], window(false, Some(since), None)).await;
+		let message = result.unwrap_err().to_string();
+		assert!(message.contains(expected), "{message}");
+	}
+	assert!(requests(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn the_window_reaches_the_log_request() {
+	let fake = fake(
+		&[entry("web-egress", "running")],
+		vec![("web-egress", String::new())],
+	);
+	let opts = window(false, Some("10m"), Some("-1m"));
+	let (out, result) = read(&fake, &project(""), &["web"], opts).await;
+	result.unwrap();
+	assert!(out.is_empty(), "an empty window is not a gap: {out:?}");
+	assert!(requests(&fake)
+		.iter()
+		.any(|r| r.contains("follow=false") && r.contains("&since=10m&until=-1m")));
+}
+
+#[tokio::test]
+async fn naming_a_profiled_service_reads_its_proxy() {
+	let file = project("    profiles: [debug]\n");
+	let fake = fake(&[], vec![]);
+	let (out, _) = read(&fake, &file, &[], all()).await;
+	assert_eq!(out.len(), 1, "{out:?}");
+	assert!(out[0].contains(r#""service":"api""#));
+	let (out, _) = read(&fake, &file, &["web"], all()).await;
+	assert_eq!(out.len(), 1, "{out:?}");
+	assert!(out[0].contains(r#""service":"web""#));
+}
+
+#[tokio::test]
+async fn another_project_and_a_one_off_are_not_read() {
+	let other = entry("web-egress", "running")
+		.replace(r#""podup.project":"proj""#, r#""podup.project":"other""#);
+	let one_off = entry("web-egress", "running").replace(
+		r#""podup.service""#,
+		r#""podup.oneoff":"true","podup.service""#,
+	);
+	let fake = fake(&[other, one_off], vec![]);
+	let (out, result) = read(&fake, &project(""), &["web"], all()).await;
+	result.unwrap();
+	assert_eq!(out.len(), 1);
+	assert!(out[0].contains("proxy_missing"));
+	assert!(!requests(&fake).iter().any(|r| r.contains("/logs")));
+}
+
+/// The first listing says running; later ones say `after`.
+fn followed(after: &'static str) -> FakePodman {
+	let listings = AtomicUsize::new(0);
+	let log = frames(&format!("{LISTENING}{}", denied(5)));
+	fake_podman::start(move |_, target| {
+		if target.contains("/containers/json") {
+			let first = listings.fetch_add(1, Ordering::SeqCst) == 0;
+			let state = if first { "running" } else { after };
+			(200, format!("[{}]", entry("web-egress", state)))
+		} else {
+			(200, log.clone())
+		}
+	})
+}
+
+#[tokio::test]
+async fn a_proxy_that_stops_while_followed_is_not_an_error() {
+	let fake = followed("exited");
+	let (out, result) = read(&fake, &project(""), &["web"], window(true, None, None)).await;
+	result.unwrap();
+	assert!(out[1].contains("proxy_not_running"), "{out:?}");
+	assert!(requests(&fake).iter().any(|r| r.contains("follow=true")));
+}
+
+#[tokio::test]
+async fn a_followed_log_that_ends_while_running_is_an_error() {
+	let fake = followed("running");
+	let (out, result) = read(&fake, &project(""), &["web"], window(true, None, None)).await;
+	assert!(
+		matches!(result, Err(ComposeError::StreamTruncated(_))),
+		"{result:?}"
+	);
+	assert!(out[1].contains("stream_ended"), "{out:?}");
+}
+
+/// Two proxies: `web` (first in the file) and `api`. `web` answers its log
+/// request with `web_status`; `api` answers with one denied line.
+fn two_proxies(web_status: u16) -> FakePodman {
+	let listing = format!(
+		"[{},{}]",
+		entry("web-egress", "running"),
+		entry("api-egress", "running")
+	);
+	let log = frames(&format!("{LISTENING}{}", denied(100)));
+	fake_podman::start(move |_, target| {
+		if target.contains("/containers/json") {
+			(200, listing.clone())
+		} else if target.contains("/containers/proj-web-egress-1/logs") {
+			(
+				web_status,
+				r#"{"message":"answered by the test"}"#.to_string(),
+			)
+		} else {
+			(200, log.clone())
+		}
+	})
+}
+
+#[tokio::test]
+async fn with_both_containers_a_failed_log_request_is_an_error_and_writes_nothing() {
+	let fake = two_proxies(500);
+	let (out, result) = read(&fake, &project(""), &[], all()).await;
+	let message = result.unwrap_err().to_string();
+	assert!(message.contains("500"), "{message}");
+	assert!(out.is_empty(), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_proxy_answering_404_is_a_gap_and_the_next_proxy_is_still_printed() {
+	let fake = two_proxies(404);
+	let (out, result) = read(&fake, &project(""), &[], all()).await;
+	result.unwrap();
+	assert_eq!(out.len(), 2, "{out:?}");
+	assert!(
+		out[0].contains(r#""service":"web","reason":"proxy_missing""#),
+		"{out:?}"
+	);
+	assert!(
+		out[1].contains("egress_denied") && out[1].contains(r#""service":"api""#),
+		"{out:?}"
+	);
+}
+
+#[tokio::test]
+async fn the_window_is_the_engines_and_a_record_keeps_its_own_time() {
+	let fake = fake(
+		&[entry("web-egress", "running")],
+		vec![("web-egress", format!("{LISTENING}{}", denied(5)))],
+	);
+	let opts = window(false, Some("10m"), Some("-1m"));
+	let (out, result) = read(&fake, &project(""), &["web"], opts).await;
+	result.unwrap();
+	assert_eq!(out.len(), 1, "{out:?}");
+	assert!(
+		out[0].contains(r#""time":5,"project":"proj","service":"web""#),
+		"{out:?}"
+	);
+	assert!(requests(&fake)
+		.iter()
+		.any(|r| r.contains("/containers/proj-web-egress-1/logs")
+			&& r.contains("&since=10m&until=-1m")));
+}
+
+#[tokio::test]
+async fn a_gap_known_before_the_reads_is_printed_before_a_later_proxy_fails() {
+	let listing = format!("[{}]", entry("api-egress", "running"));
+	let fake = fake_podman::start(move |_, target| {
+		if target.contains("/containers/json") {
+			(200, listing.clone())
+		} else {
+			(500, r#"{"message":"answered by the test"}"#.to_string())
+		}
+	});
+	let (out, result) = read(&fake, &project(""), &[], all()).await;
+	let message = result.unwrap_err().to_string();
+	assert!(message.contains("500"), "{message}");
+	assert_eq!(out.len(), 1, "{out:?}");
+	assert!(
+		out[0].contains(r#""service":"web","reason":"proxy_missing""#),
+		"{out:?}"
+	);
+}
