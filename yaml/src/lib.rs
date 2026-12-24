@@ -17,6 +17,8 @@ mod legacy;
 pub mod limits;
 #[doc(hidden)]
 pub mod number;
+#[doc(hidden)]
+pub mod parser;
 mod policy;
 #[doc(hidden)]
 pub mod reader;
