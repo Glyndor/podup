@@ -11,6 +11,18 @@ use tokio::time::Instant;
 /// How many bytes one read takes at most.
 const CHUNK: usize = 16 * 1024;
 
+/// How long the relay keeps reading what the client still sends after the relay has ended. Closing the socket with
+/// unread data makes the kernel reset the connection, and the reset discards the answer the client has not read yet.
+const DRAIN_TIME: Duration = Duration::from_secs(1);
+
+/// How many bytes of that leftover are read and thrown away at most, so a client that never stops sending cannot
+/// keep the relay busy or make it read without limit. These bytes are not counted as relayed.
+const DRAIN_BYTES: usize = 1024 * 1024;
+
+/// How long the drain waits for the next byte of the leftover. A client with nothing more to send is let go after this,
+/// not after `DRAIN_TIME`; a client that keeps sending keeps the drain going up to `DRAIN_TIME` and `DRAIN_BYTES`.
+const DRAIN_GAP: Duration = Duration::from_millis(100);
+
 /// Why a relay ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
@@ -106,6 +118,22 @@ where
 	}
 }
 
+/// Reads and throws away what the client still sends, up to `DRAIN_BYTES`, until the client closes its side or a read
+/// fails, or until no byte comes for `DRAIN_GAP`. The caller bounds it in time.
+async fn discard_leftover<R: AsyncRead + Unpin>(from: &mut R) {
+	let mut chunk = vec![0u8; CHUNK];
+	let mut budget = DRAIN_BYTES;
+	while budget > 0 {
+		let Some(window) = chunk.get_mut(..budget.min(CHUNK)) else {
+			return;
+		};
+		match tokio::time::timeout(DRAIN_GAP, from.read(window)).await {
+			Ok(Ok(0) | Err(_)) | Err(_) => return,
+			Ok(Ok(read)) => budget = budget.saturating_sub(read),
+		}
+	}
+}
+
 /// Returns once no byte has moved for `idle`.
 async fn silence(clock: &Clock, idle: Duration) {
 	loop {
@@ -120,19 +148,19 @@ async fn silence(clock: &Clock, idle: Duration) {
 /// Passes bytes both ways between `client` and `upstream` until both directions are done, one fails, or no byte moves
 /// for `idle`. A side that closes its direction is passed on as a close of that direction only; the other keeps going.
 pub async fn relay(client: &mut TcpStream, upstream: &mut TcpStream, idle: Duration) -> Relayed {
-	let (client_read, client_write) = client.split();
+	let (mut client_read, mut client_write) = client.split();
 	let (upstream_read, upstream_write) = upstream.split();
 	let clock = Clock::new();
 	let up = AtomicU64::new(0);
 	let down = AtomicU64::new(0);
 	let end = {
 		let upward = async {
-			pump(client_read, upstream_write, &clock, &up)
+			pump(&mut client_read, upstream_write, &clock, &up)
 				.await
 				.map_err(|fault| upward_end(&fault))
 		};
 		let downward = async {
-			pump(upstream_read, client_write, &clock, &down)
+			pump(upstream_read, &mut client_write, &clock, &down)
 				.await
 				.map_err(|fault| downward_end(&fault))
 		};
@@ -144,6 +172,12 @@ pub async fn relay(client: &mut TcpStream, upstream: &mut TcpStream, idle: Durat
 			() = silence(&clock, idle) => End::Idle,
 		}
 	};
+	// The client may still be sending what the relay never read. Closing the socket with that unread turns the close
+	// into a reset, and the reset throws away the answer still queued for the client. So the leftover is read and
+	// discarded within both bounds, and the writing side is closed after it: the client sees the end of the answer
+	// after the bytes it already has.
+	let _ = tokio::time::timeout(DRAIN_TIME, discard_leftover(&mut client_read)).await;
+	let _ = client_write.shutdown().await;
 	Relayed {
 		up: up.load(Ordering::Relaxed),
 		down: down.load(Ordering::Relaxed),
@@ -174,3 +208,7 @@ mod tests;
 #[cfg(test)]
 #[path = "relay_partial_tests.rs"]
 mod partial_tests;
+
+#[cfg(test)]
+#[path = "relay_drain_tests.rs"]
+mod drain_tests;

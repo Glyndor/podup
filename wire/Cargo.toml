@@ -1,0 +1,17 @@
+[package]
+name = "podup-wire"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT"
+description = "What the proxies podup places next to a service share"
+repository = "https://github.com/Glyndor/podup"
+publish = false
+
+[lib]
+name = "podup_wire"
+path = "src/lib.rs"
+
+[dependencies]
+httparse = "1.10.1"
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }

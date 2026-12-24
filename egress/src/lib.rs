@@ -4,6 +4,6 @@
 
 pub mod address;
 pub mod head;
-pub mod log;
+pub use podup_wire::log;
 pub mod rules;
 pub mod serve;

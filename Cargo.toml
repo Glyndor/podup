@@ -618,7 +618,7 @@ tokio = { version = "1", features = ["io-util", "test-util"] }
 # and the lanes that format, lint and test the workspace.
 # `yaml` is the crate through which podup reads and writes YAML.
 [workspace]
-members = ["egress", "yaml"]
+members = ["egress", "yaml", "wire", "ingress"]
 exclude = ["bench/timeit", "fuzz"]
 
 [profile.release]
