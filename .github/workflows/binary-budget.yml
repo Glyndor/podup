@@ -14,6 +14,7 @@ on:
       - develop
     paths:
       - "internal/**"
+      - "yaml/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".cargo/**"
@@ -28,6 +29,7 @@ on:
       - develop
     paths:
       - "internal/**"
+      - "yaml/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".cargo/**"
