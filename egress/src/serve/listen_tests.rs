@@ -446,7 +446,7 @@ async fn a_forward_door_is_served() {
 fn the_line_of_a_connection_turned_away() {
 	let client: IpAddr = "::ffff:10.0.0.5".parse().unwrap();
 	let line = turned_away(client, "busy");
-	assert!(line.starts_with("{\"time\":"), "line: {line}");
+	assert!(line.starts_with("{\"v\":1,\"time\":"), "line: {line}");
 	assert!(
 		line.contains(r#""event":"refused","client":"10.0.0.5","reason":"busy""#),
 		"line: {line}"

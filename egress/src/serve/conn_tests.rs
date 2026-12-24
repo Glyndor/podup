@@ -356,7 +356,7 @@ fn the_line_of_an_outcome() {
 	let client: IpAddr = "::ffff:10.0.0.5".parse().expect("the address parses");
 	assert_eq!(
         outcome.line(1_700_000_000, client, 3),
-        "{\"time\":1700000000,\"event\":\"connect\",\"client\":\"10.0.0.5\",\"host\":\"example.org\",\"port\":443,\"verdict\":\"allowed\",\"reason\":\"closed\",\"address\":\"93.184.216.34\",\"up\":4,\"down\":4,\"secs\":3}\n"
+        "{\"v\":1,\"time\":1700000000,\"event\":\"connect\",\"client\":\"10.0.0.5\",\"host\":\"example.org\",\"port\":443,\"verdict\":\"allowed\",\"reason\":\"closed\",\"address\":\"93.184.216.34\",\"up\":4,\"down\":4,\"secs\":3}\n"
     );
 	let without = Outcome {
 		address: None,
