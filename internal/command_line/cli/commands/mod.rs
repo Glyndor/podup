@@ -405,6 +405,10 @@ pub(crate) enum Commands {
 		/// resolver, sysctls and ulimits. Several report a choice without judging it.
 		#[arg(long, conflicts_with = "list_checks")]
 		extended_hardening: bool,
+		/// Enable the `undeclared_outbound` opt-in check: a service that declares no
+		/// `x-podup-egress` and has a route beyond the project.
+		#[arg(long, conflicts_with = "list_checks")]
+		undeclared_outbound: bool,
 	},
 	/// Generate declarative artifacts from the compose file.
 	#[command(

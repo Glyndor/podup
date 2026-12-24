@@ -548,6 +548,9 @@ fn exec_word(text: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[path = "egress_refusal_tests.rs"]
+mod egress_refusal_tests;
+#[cfg(test)]
 #[path = "hardening_tests.rs"]
 mod hardening_tests;
 #[cfg(all(test, unix))]

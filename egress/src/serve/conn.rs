@@ -10,9 +10,9 @@ use tokio::time::timeout;
 
 use crate::head::{self, HeadError, Kind, Request, MAX_HEAD};
 use crate::log::Line;
-use crate::rules::{Forward, Host, Rules};
+use crate::rules::{FixedForward, Forward, Host, Rules};
 use crate::serve::outside::Outside;
-use crate::serve::reach::reach;
+use crate::serve::reach::{reach, reach_addresses};
 use crate::serve::relay::relay;
 use crate::serve::Limits;
 
@@ -231,6 +231,41 @@ pub(crate) async fn proxy<O: Outside>(shared: &Shared<O>, client: &mut TcpStream
 		Err(_) => return failed(outcome, "opening_timeout"),
 	}
 	pass(outcome, client, &mut upstream, rest.len(), limits.idle).await
+}
+
+/// Serves a connection that arrived on the port of a fixed forward. The
+/// addresses come from the rules; nothing is resolved here, and a private
+/// address is refused as it is for any forward.
+pub(crate) async fn fixed<O: Outside>(
+	shared: &Shared<O>,
+	client: &mut TcpStream,
+	rule: &FixedForward,
+) -> Outcome {
+	let host = Host::Name(rule.name.clone());
+	let mut outcome = Outcome::of("fixed", &host, rule.port);
+	match reach_addresses(
+		&shared.outside,
+		&shared.limits,
+		&rule.addresses,
+		rule.port,
+		false,
+	)
+	.await
+	{
+		Ok((mut upstream, address)) => {
+			outcome.address = Some(address);
+			pass(outcome, client, &mut upstream, 0, shared.limits.idle).await
+		}
+		Err(unreached) => {
+			outcome.verdict = if unreached.denied() {
+				"denied"
+			} else {
+				"failed"
+			};
+			outcome.reason = unreached.reason();
+			outcome
+		}
+	}
 }
 
 /// Serves a connection that arrived on the port of a forward. A forward never reaches a private address.

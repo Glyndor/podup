@@ -7,7 +7,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 
-use super::{forward, proxy, Outcome, Shared};
+use super::{fixed, forward, proxy, Outcome, Shared};
+use crate::rules::FixedForward;
 use crate::serve::testkit::{listener, pair, quick, rules, Fake};
 
 /// The answer of a tunnel that opened.
@@ -429,4 +430,71 @@ async fn a_head_of_exactly_the_limit_is_served() {
 	assert_eq!(answer, ESTABLISHED.to_vec());
 	drop(client);
 	within(task).await.expect("the task ends");
+}
+
+/// A fixed rule with the given addresses, for the destination port `port`.
+fn fixed_rule(addresses: &[&str], port: u16) -> FixedForward {
+	FixedForward {
+		listen: 443,
+		name: "a.example".to_string(),
+		port,
+		addresses: addresses
+			.iter()
+			.map(|text| text.parse().expect("the test address parses"))
+			.collect(),
+	}
+}
+
+/// Serves one fixed rule on a connection whose far end is already gone, so the tunnel ends as soon as it opens.
+async fn run_fixed(rule: &FixedForward, fake: Fake) -> (Outcome, Arc<Shared<Fake>>) {
+	let (far, mut near) = pair().await;
+	drop(far);
+	let shared = Arc::new(Shared {
+		rules: rules(""),
+		outside: fake,
+		limits: quick(),
+	});
+	let outcome = within(fixed(&shared, &mut near, rule)).await;
+	(outcome, shared)
+}
+
+#[tokio::test]
+async fn a_fixed_rule_with_a_loopback_or_private_address_is_denied_without_a_connect() {
+	for address in ["127.0.0.1", "10.0.0.5"] {
+		let rule = fixed_rule(&[address], 443);
+		let (outcome, shared) = run_fixed(&rule, Fake::default()).await;
+		assert_eq!(outcome.verdict, "denied", "{address}");
+		assert!(
+			shared.outside.tried().is_empty(),
+			"no connect for {address}"
+		);
+	}
+}
+
+#[tokio::test]
+async fn addresses_that_all_refuse_at_connect_time_are_failed_not_denied() {
+	let rule = fixed_rule(&["203.0.113.7"], 443);
+	let (outcome, shared) = run_fixed(&rule, Fake::default()).await;
+	assert_eq!(outcome.verdict, "failed");
+	assert_eq!(shared.outside.tried().len(), 1);
+}
+
+#[tokio::test]
+async fn the_second_address_is_used_when_the_first_refuses() {
+	let (listener, accepting) = listener().await;
+	let accept = tokio::spawn(async move { listener.accept().await.is_ok() });
+	let fake = Fake::default().route("198.51.100.1:443", accepting);
+	let rule = fixed_rule(&["203.0.113.7", "198.51.100.1"], 443);
+	let (outcome, shared) = run_fixed(&rule, fake).await;
+	assert_eq!(outcome.verdict, "allowed");
+	assert_eq!(
+		outcome.address,
+		Some("198.51.100.1".parse().expect("the test address parses"))
+	);
+	assert_eq!(
+		shared.outside.tried().len(),
+		2,
+		"both addresses are tried in order"
+	);
+	assert!(accept.await.expect("the accept task ends"));
 }

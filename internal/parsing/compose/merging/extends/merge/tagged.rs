@@ -50,6 +50,7 @@ fn clear_service_key(svc: &mut Service, key: &str) {
 					svc.pull_refresh_after = None;
 					svc.pull_refresh_after_reset = true;
 				}
+				"x-podup-egress" => svc.egress = None,
 				$(stringify!($field) => svc.$field = Default::default(),)*
 				_ => {}
 			}

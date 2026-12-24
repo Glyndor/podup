@@ -255,3 +255,34 @@ fn install_refuses_two_units_that_make_one_service() {
 		assert!(sc.log().is_empty(), "{:?}", sc.log());
 	});
 }
+
+/// Autostart refuses a declaring file before it writes a unit or calls systemd,
+/// for an empty list and for a named TCP destination alike.
+#[test]
+fn egress_install_writes_nothing() {
+	for list in [
+		"x-podup-egress: []",
+		"x-podup-egress:\n      - tcp: \"example.com:443\"",
+	] {
+		let yaml = format!(
+			"services:\n  web:\n    image: img\n    networks: [inside]\n    {list}\nnetworks:\n  inside:\n    internal: true\n"
+		);
+		let mut file = parse_str(&yaml).unwrap();
+		crate::compose::normalize_default_network(&mut file);
+		crate::compose::egress::add_proxies(&mut file).unwrap();
+		with_env(|root| {
+			let sc = FakeCtl::new();
+			let err = install_quadlet(&sc, &file, "proj", Path::new(BASE), false, false)
+				.expect_err("a declaring file is not exported");
+			assert!(format!("{err}").contains("x-podup-egress"), "{err}");
+			let units = root.join("containers/systemd");
+			let written = std::fs::read_dir(&units).map(|d| d.count()).unwrap_or(0);
+			assert_eq!(written, 0, "no unit is written for {list}");
+			assert!(
+				sc.log().is_empty(),
+				"no systemctl call for {list}: {:?}",
+				sc.log()
+			);
+		});
+	}
+}

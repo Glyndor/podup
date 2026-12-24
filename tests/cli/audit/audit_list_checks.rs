@@ -253,6 +253,7 @@ fn audit_list_checks_json_emits_object_per_entry_in_a_directory_with_no_compose(
 		("custom_dns", "--extended-hardening"),
 		("sysctl_override", "--extended-hardening"),
 		("ulimit_unbounded", "--extended-hardening"),
+		("undeclared_outbound", "--undeclared-outbound"),
 	];
 	for entry in arr {
 		let id = entry.get("id").and_then(|s| s.as_str()).unwrap_or_default();
@@ -436,6 +437,7 @@ x-podup-private-ports:
 			"--network-not-internal",
 			"--external-network-unknown",
 			"--extended-hardening",
+			"--undeclared-outbound",
 		])
 		.env_remove("COMPOSE_FILE")
 		.env_remove("NO_COLOR")

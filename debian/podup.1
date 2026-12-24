@@ -313,11 +313,16 @@ and one attached to an external network whose definition is not in the file.
 extension: an unbounded tmpfs, a writable mount without \fBnoexec\fR, \fBnosuid\fR
 or \fBnodev\fR, a custom seccomp or AppArmor profile, a custom SELinux label,
 an unmasked system path, custom DNS, a sysctl override and an unbounded ulimit.
+\fB\-\-undeclared\-outbound\fR enables the opt-in \fBundeclared_outbound\fR check,
+which reports a service with no \fBx\-podup\-egress\fR list that has a route beyond
+the project; an external network or an unresolved shared namespace is reported
+as unknown.
 \fB\-\-list\-checks\fR prints the checks this build carries and exits without
 reading a compose file (it conflicts with \fB\-\-wildcard\-binds\fR,
 \fB\-\-fail\-on\fR, \fB\-\-default\-network\fR,
-\fB\-\-network\-not\-internal\fR, \fB\-\-external\-network\-unknown\fR and
-\fB\-\-extended\-hardening\fR).
+\fB\-\-network\-not\-internal\fR, \fB\-\-external\-network\-unknown\fR,
+\fB\-\-extended\-hardening\fR,
+\fB\-\-undeclared\-outbound\fR).
 .TP
 .B generate quadlet \fR[\fB\-o\fR \fIDIR\fR]
 Translate the compose file into Podman Quadlet unit files (one \fB.container\fR

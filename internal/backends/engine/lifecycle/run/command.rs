@@ -82,6 +82,12 @@ impl Engine {
 			.services
 			.get(service_name)
 			.ok_or_else(|| ComposeError::ServiceNotFound(service_name.into()))?;
+		super::egress::refuse_without_proxy(file, service_name, no_deps)?;
+		// The one-off's own `tcp:` names, and those of the owner of the proxy it is,
+		// are not resolved by the dependencies' `up`. Resolve them here, once, on the
+		// file the `up` below and the upload both get.
+		let resolved = super::egress::resolved_for_run(file, service_name).await?;
+		let file = &resolved;
 
 		if let Some(text) = service.umask.as_deref() {
 			crate::compose::types::service::umask::validate_runtime(service_name, text)?;
@@ -243,7 +249,14 @@ impl Engine {
 			// Inline secrets/configs are created up front (no longer in the
 			// per-container build path), so materialise them here too before the run
 			// container is created.
-			self.create_project_secrets(file).await?;
+			// The generated proxies' rules are already materialised by the
+			// dependencies' `up`, with the addresses it resolved; the template
+			// without them is not uploaded over them.
+			self.create_project_secrets(&super::egress::without_generated_configs(
+				file,
+				service_name,
+			))
+			.await?;
 			// `x-podman-pod`: ensure the pod exists with the current hash. A run
 			// container joins the same pod as the project's `up` would.
 			if file.podman_pod().map_err(ComposeError::Unsupported)? {

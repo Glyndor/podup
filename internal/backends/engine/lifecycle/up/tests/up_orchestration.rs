@@ -6,7 +6,7 @@ use crate::engine::lifecycle::Engine;
 use crate::error::ComposeError;
 
 #[cfg(unix)]
-fn engine_with(client: crate::libpod::Client, project: &str) -> Engine {
+pub(super) fn engine_with(client: crate::libpod::Client, project: &str) -> Engine {
 	Engine::with_base_dir(client, project.into(), std::env::temp_dir())
 }
 

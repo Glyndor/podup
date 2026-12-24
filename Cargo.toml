@@ -562,6 +562,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"], optiona
 ed25519-dalek = { version = "3", default-features = false, optional = true }
 sha2 = "0.11"
 base64 = "0.23"
+# The rules the proxy applies are the rules compose validation applies.
+podup-egress = { path = "egress" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

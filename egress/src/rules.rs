@@ -3,13 +3,15 @@
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use crate::address::{admit, Denied, MAX_ADDRESSES};
+
 const DEFAULT_IDLE_SECS: u64 = 300;
 const MAX_IDLE_SECS: u64 = 86_400;
 const MAX_HOST_BYTES: usize = 253;
 const MAX_LABEL_BYTES: usize = 63;
 const MAX_TOKEN_LINES: usize = 1024;
 
-const HEADER_REASON: &str = "the first line must be: podup-egress 1";
+const HEADER_REASON: &str = "the first line must be: podup-egress 1 or podup-egress 2";
 const PORT_REASON: &str = "a port must be a number from 1 to 65535";
 const HOST_REASON: &str = "the host is not a valid name or address";
 const WILDCARD_REASON: &str = "a wildcard needs a host name after *.";
@@ -101,6 +103,22 @@ fn is_numeric_label(label: &str) -> bool {
 	all_digits || label.starts_with("0x") || label.starts_with("0X")
 }
 
+/// A fixed forward (rules version 2): connections to `listen` go to the given
+/// addresses on `port`, tried in order. The name is recorded for the log and
+/// is never resolved by the proxy; the addresses were looked up when the rules
+/// were written, and each one is admitted again when the file is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedForward {
+	/// The port the proxy listens on for this forward.
+	pub listen: u16,
+	/// The name the addresses stand for, lowercased and without a trailing dot.
+	pub name: String,
+	/// The port the connection goes to on each address.
+	pub port: u16,
+	/// The addresses, in the order the file gives them.
+	pub addresses: Vec<IpAddr>,
+}
+
 /// A forward: connections to `listen` on the proxy go to `host` on `port`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Forward {
@@ -147,6 +165,7 @@ pub struct Rules {
 	listen: u16,
 	idle_secs: u64,
 	forwards: Vec<Forward>,
+	fixed: Vec<FixedForward>,
 	allows: Vec<Allow>,
 }
 
@@ -187,9 +206,11 @@ struct Allow {
 /// The rules collected line by line, before the whole file is checked.
 #[derive(Debug, Default)]
 struct Draft {
+	version: u8,
 	listen: Option<u16>,
 	idle_secs: Option<u64>,
 	forwards: Vec<(usize, Forward)>,
+	fixed: Vec<(usize, FixedForward)>,
 	allows: Vec<Allow>,
 }
 
@@ -211,9 +232,11 @@ impl Rules {
 				return Err(fail(number, "too many lines"));
 			}
 			if !header_seen {
-				if tokens.as_slice() != ["podup-egress", "1"] {
-					return Err(fail(number, HEADER_REASON));
-				}
+				draft.version = match tokens.as_slice() {
+					["podup-egress", "1"] => 1,
+					["podup-egress", "2"] => 2,
+					_ => return Err(fail(number, HEADER_REASON)),
+				};
 				header_seen = true;
 				continue;
 			}
@@ -224,18 +247,27 @@ impl Rules {
 		}
 		let listen = draft.listen.ok_or_else(|| fail(0, "listen is missing"))?;
 		let mut forwards: Vec<Forward> = Vec::new();
+		let mut fixed: Vec<FixedForward> = Vec::new();
+		let mut ports: Vec<u16> = vec![listen];
 		for (line, forward) in draft.forwards {
-			let taken = forward.listen == listen
-				|| forwards.iter().any(|other| other.listen == forward.listen);
-			if taken {
+			if ports.contains(&forward.listen) {
 				return Err(fail(line, TAKEN_REASON));
 			}
+			ports.push(forward.listen);
 			forwards.push(forward);
+		}
+		for (line, forward) in draft.fixed {
+			if ports.contains(&forward.listen) {
+				return Err(fail(line, TAKEN_REASON));
+			}
+			ports.push(forward.listen);
+			fixed.push(forward);
 		}
 		Ok(Rules {
 			listen,
 			idle_secs: draft.idle_secs.unwrap_or(DEFAULT_IDLE_SECS),
 			forwards,
+			fixed,
 			allows: draft.allows,
 		})
 	}
@@ -253,6 +285,11 @@ impl Rules {
 	/// The forwards declared in the file, in file order.
 	pub fn forwards(&self) -> &[Forward] {
 		&self.forwards
+	}
+
+	/// The fixed forwards declared in the file (rules version 2), in file order.
+	pub fn fixed_forwards(&self) -> &[FixedForward] {
+		&self.fixed
 	}
 
 	/// Whether a connection to `host` on `port` is allowed, and if so whether
@@ -319,6 +356,43 @@ fn directive(draft: &mut Draft, line: usize, tokens: &[&str]) -> Result<(), Rule
 			});
 			Ok(())
 		}
+		"fixed" => {
+			if draft.version < 2 {
+				return Err(fail(line, "fixed needs the rules version 2"));
+			}
+			if tokens.len() < 5 {
+				return Err(fail(line, "wrong number of words"));
+			}
+			let listen = parse_port(tokens[1]).ok_or_else(|| fail(line, PORT_REASON))?;
+			let name = match normalise_host(tokens[2]) {
+				Ok(Host::Name(name)) => name,
+				_ => return Err(fail(line, "fixed takes a host name, then addresses")),
+			};
+			let port = parse_port(tokens[3]).ok_or_else(|| fail(line, PORT_REASON))?;
+			let mut addresses = Vec::with_capacity(tokens.len() - 4);
+			for token in &tokens[4..] {
+				match normalise_host(token) {
+					Ok(Host::Address(address)) => addresses.push(address),
+					_ => return Err(fail(line, "fixed takes addresses after the port")),
+				}
+			}
+			if addresses.len() > MAX_ADDRESSES {
+				return Err(fail(line, "fixed takes at most 16 addresses"));
+			}
+			if let Err(Denied::Address(reason)) = admit(&addresses, false) {
+				return Err(fail(line, reason.as_str()));
+			}
+			draft.fixed.push((
+				line,
+				FixedForward {
+					listen,
+					name,
+					port,
+					addresses,
+				},
+			));
+			Ok(())
+		}
 		"forward" => {
 			expect_words(tokens, 4, line)?;
 			let listen = parse_port(tokens[1]).ok_or_else(|| fail(line, PORT_REASON))?;
@@ -343,8 +417,8 @@ fn expect_words(tokens: &[&str], count: usize, line: usize) -> Result<(), RulesE
 	}
 }
 
-/// Read a port: a whole number from 1 to 65535.
-fn parse_port(text: &str) -> Option<u16> {
+/// Read a port: a whole number from 1 to 65535, or `None` when the text is not one.
+pub fn parse_port(text: &str) -> Option<u16> {
 	if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
 		return None;
 	}
@@ -383,3 +457,6 @@ mod tests;
 #[cfg(test)]
 #[path = "rules_bounds_tests.rs"]
 mod bounds_tests;
+#[cfg(test)]
+#[path = "rules_fixed_tests.rs"]
+mod fixed_tests;

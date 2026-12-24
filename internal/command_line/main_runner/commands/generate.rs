@@ -100,3 +100,7 @@ pub(crate) fn write_quadlet(
 	}
 	Ok(())
 }
+
+#[cfg(test)]
+#[path = "generate_egress_tests.rs"]
+mod egress_tests;

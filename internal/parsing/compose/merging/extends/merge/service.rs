@@ -318,6 +318,10 @@ pub(in crate::parsing::compose) fn merge_service(
 			fills.extend(override_svc.profile_filled);
 			fills
 		},
+		// Replace, never append: an override that declares `x-podup-egress:` sets
+		// the whole allow-list, and one that does not keeps the base's. Appending
+		// would let an override widen a base's outbound list by accident.
+		egress: override_svc.egress.or(base.egress),
 		unknown: {
 			// Keep unknown keys from both sides so a typo in either the base or
 			// the overriding service is still surfaced; the override wins on

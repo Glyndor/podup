@@ -30,7 +30,7 @@ fn refusal(line: usize, reason: &'static str) -> RulesError {
 fn an_error_without_a_line_prints_only_its_reason() {
 	assert_eq!(
 		Rules::parse("").unwrap_err().to_string(),
-		"the first line must be: podup-egress 1"
+		"the first line must be: podup-egress 1 or podup-egress 2"
 	);
 	assert_eq!(
 		refuse("podup-egress 1\nlisten 0\n").to_string(),
