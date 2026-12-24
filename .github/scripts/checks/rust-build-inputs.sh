@@ -33,7 +33,7 @@ while IFS= read -r path; do
 		.github/scripts/checks/*) ;;
 		.github/workflows/audit.yml | .github/workflows/benchmark.yml | \
 		.github/workflows/binary-budget.yml | .github/workflows/dco.yml | \
-		.github/workflows/dependabot-security-watch.yml | .github/workflows/fuzz.yml | \
+		.github/workflows/dependabot-queue.yml | .github/workflows/dependabot-security-watch.yml | .github/workflows/fuzz.yml | \
 		.github/workflows/line-limit.yml | .github/workflows/main-guard.yml | \
 		.github/workflows/pin-watch.yml | .github/workflows/podman-lane.yml | \
 		.github/workflows/podman-lane-develop-nightly.yml | \

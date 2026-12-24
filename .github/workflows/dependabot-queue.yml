@@ -1,0 +1,38 @@
+name: Dependabot security queue
+
+# Dependabot opens a security update against main, which takes only the release pull request. This
+# retargets it to develop and, when it is green, seven days have passed since this job first saw what
+# it proposes and it may go, puts it in the merge queue. It reads the pull request through the API and
+# checks none of it out.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-security-queue
+  cancel-in-progress: false
+
+jobs:
+  queue:
+    name: queue
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # the checkout, the pull request's config; b-5 proves it is enough to queue
+      pull-requests: write # the new base, the body and the queue entry
+      issues: write # what waits for a person
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Carry security updates to develop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HOLD_PATHS: ".github/scripts/release/"
+          HOLD_DEPS: "ed25519-dalek ed25519 curve25519-dalek signature sha2"
+        run: bash ./.github/scripts/ci/dependabot-queue.sh
