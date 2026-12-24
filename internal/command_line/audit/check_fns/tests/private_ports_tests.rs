@@ -2,7 +2,9 @@
 //! `x-podup-private-ports`, matched against the `ports:` of the declared
 //! service. Declarations are never inferred from names or port numbers.
 
+use podup::compose::types::PortMapping;
 use podup::parse_str;
+use podup::ports::parse_ports;
 
 use crate::audit::{audit_file, Finding};
 
@@ -202,13 +204,18 @@ fn private_port_published_reports_shared_namespace_boundary() {
 }
 
 #[test]
-fn private_port_published_ignores_a_bare_colon_entry() {
-	// A malformed `":"` names no port at all: no publication, no empty label.
+fn private_port_published_reports_a_bare_colon_entry_as_unreadable() {
+	// A malformed `":"` names no port that can be read: it is reported as
+	// unknown, never as a publication and never silently ignored.
 	let findings = report_for(&fpm_with_ports("ports: [\":\"]"));
-	assert!(
-		private_reasons(&findings).is_empty(),
-		"a bare colon must not match or label: {findings:#?}"
+	let reasons = private_reasons(&findings);
+	assert_eq!(
+		reasons.len(),
+		1,
+		"one unreadable-entry finding: {findings:#?}"
 	);
+	assert!(reasons[0].contains("cannot be read"), "{}", reasons[0]);
+	assert!(!reasons[0].contains("published on"), "{}", reasons[0]);
 }
 
 // The short-form container-port forms podup accepts (`parse_short` in
@@ -274,6 +281,75 @@ fn private_port_published_ignores_a_container_range_without_the_port() {
 		private_reasons(&findings).is_empty(),
 		"a range that does not contain 9000 must not fire: {findings:#?}"
 	);
+}
+
+#[test]
+fn private_port_published_uses_the_port_parser_reading() {
+	for entry in [
+		" 9000 : 9000 ",
+		"127.0.0.1:8080:9000",
+		"[::1]:8080:9000",
+		"8999-9001",
+		"9000/TCP",
+		"bad-port",
+	] {
+		let parsed = parse_ports(&[PortMapping::Short(entry.to_string())]);
+		let parser_matches = parsed.as_ref().is_ok_and(|ports| {
+			ports.iter().any(|port| {
+				port.container_port == 9000 && port.protocol.eq_ignore_ascii_case("tcp")
+			})
+		});
+		let findings = report_for(&fpm_with_ports(&format!("ports: [\"{entry}\"]")));
+		if parsed.is_err() {
+			assert!(
+				private_reasons(&findings)
+					.iter()
+					.any(|r| r.contains("cannot be read")),
+				"parser rejected {entry:?}: {findings:#?}"
+			);
+		} else if parser_matches {
+			assert_eq!(
+				private_reasons(&findings).len(),
+				1,
+				"{entry:?}: {findings:#?}"
+			);
+		} else {
+			assert!(
+				private_reasons(&findings).is_empty(),
+				"{entry:?}: {findings:#?}"
+			);
+		}
+	}
+}
+
+#[test]
+fn private_port_published_does_not_infer_type_from_entry_text() {
+	let findings = report_for(&fpm_with_ports("ports: [\"cannot be read, 9000\"]"));
+	let reasons = private_reasons(&findings);
+	assert_eq!(
+		reasons.len(),
+		1,
+		"unreadable entry should be reported: {findings:#?}"
+	);
+	assert_eq!(
+		reasons[0],
+		"declared private port 9000/tcp: the `ports` entry \"cannot be read, 9000\" cannot be read, so whether it is published is unknown"
+	);
+}
+
+#[test]
+fn private_port_published_finding_is_on_service_not_pre_start_step() {
+	let findings = report_for("x-podup-private-ports:\n  fpm: [\"9000/tcp\"]\nservices:\n  fpm:\n    image: php-fpm\n    ports: [\"9000\"]\n    pre_start:\n      - command: init\n");
+	let reasons: Vec<_> = findings
+		.iter()
+		.filter(|f| f.check == "private_port_published")
+		.collect();
+	assert_eq!(
+		reasons.len(),
+		1,
+		"one service finding expected: {findings:#?}"
+	);
+	assert_eq!(reasons[0].service, "fpm");
 }
 
 // The declaration list itself: what one entry of it names, and what a
@@ -360,15 +436,16 @@ fn private_port_published_rejects_port_zero() {
 }
 
 #[test]
-fn private_port_published_rejects_an_uppercase_protocol() {
-	// The protocol is read lowercase only, so `TCP` names no declaration.
+fn private_port_published_accepts_an_uppercase_protocol() {
+	// The protocol is case-insensitive: `9000/TCP` is a valid declaration, so
+	// nothing is reported for it when the port is not published.
 	let yaml =
 		"x-podup-private-ports:\n  fpm: [\"9000/TCP\"]\nservices:\n  fpm:\n    image: php-fpm\n";
 	let report = report_for(yaml);
 	let reasons = private_reasons(&report);
 	assert!(
-		one_finding_naming(&reasons, &["`9000/TCP`"]),
-		"an uppercase protocol is rejected: {reasons:#?}"
+		reasons.is_empty(),
+		"an uppercase protocol is valid: {reasons:#?}"
 	);
 }
 
@@ -395,4 +472,39 @@ fn private_port_published_ignores_a_publication_with_another_protocol() {
 		reasons.is_empty(),
 		"a publication with another protocol is not the declared port: {reasons:#?}"
 	);
+}
+
+#[test]
+fn private_port_protocol_is_case_insensitive() {
+	for entry in ["9000/TCP", "9000/Tcp", "9000/tcp"] {
+		let yaml = format!(
+			"x-podup-private-ports:\n  fpm: [\"{entry}\"]\nservices:\n  fpm:\n    image: php-fpm\n"
+		);
+		let findings = report_for(&yaml);
+		assert!(
+			!findings.iter().any(|f| f.reason.contains("PORT/PROTOCOL")),
+			"{entry} is a valid declaration: {findings:#?}"
+		);
+	}
+}
+
+#[test]
+fn an_uppercase_protocol_with_an_engine_assigned_port_is_published_on_an_assigned_host_port() {
+	let yaml = "x-podup-private-ports:\n  fpm: [\"9000/TCP\"]\nservices:\n  fpm:\n    image: php-fpm\n    ports: [\"9000\"]\n";
+	let findings = report_for(yaml);
+	let reasons = private_reasons(&findings);
+	assert_eq!(reasons.len(), 1, "{reasons:?}");
+	assert!(reasons[0].contains("published on the host"), "{reasons:?}");
+	assert!(reasons[0].contains("the engine assigns"), "{reasons:?}");
+	assert!(!reasons[0].contains("cannot be read"), "{reasons:?}");
+}
+
+#[test]
+fn a_long_form_target_with_an_uppercase_protocol_is_published() {
+	let yaml = "x-podup-private-ports:\n  fpm: [\"8080/tcp\"]\nservices:\n  fpm:\n    image: php-fpm\n    ports:\n      - target: 8080\n        protocol: TCP\n";
+	let findings = report_for(yaml);
+	let reasons = private_reasons(&findings);
+	assert_eq!(reasons.len(), 1, "{reasons:?}");
+	assert!(reasons[0].contains("published on the host"), "{reasons:?}");
+	assert!(reasons[0].contains("long-form"), "{reasons:?}");
 }

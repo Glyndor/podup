@@ -113,6 +113,7 @@ pub(crate) fn render_audit(
 		default_network,
 		network_not_internal,
 		external_network_unknown,
+		extended_hardening,
 		fail_on,
 		..
 	} = &cli.command
@@ -143,6 +144,9 @@ pub(crate) fn render_audit(
 	}
 	if *external_network_unknown {
 		opt_in.push("--external-network-unknown");
+	}
+	if *extended_hardening {
+		opt_in.push("--extended-hardening");
 	}
 	let report = audit::audit_containers(&resolved, &base_dir, &containers, &opt_in);
 	let output = match format {

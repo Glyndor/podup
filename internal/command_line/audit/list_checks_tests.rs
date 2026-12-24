@@ -31,6 +31,7 @@ const ALL_OPT_IN: &[&str] = &[
 	"--default-network",
 	"--network-not-internal",
 	"--external-network-unknown",
+	"--extended-hardening",
 ];
 
 /// Every check the registry carries with the severity it assigns it, sorted
@@ -41,12 +42,19 @@ const ALL_OPT_IN: &[&str] = &[
 /// this file rather than a silent change in the report.
 const EXPECTED_ID_SEVERITIES: &[(&str, Severity)] = &[
 	("bind_outside_project", Severity::High),
+	("custom_confinement_profile", Severity::Low),
+	("custom_dns", Severity::Low),
+	("custom_selinux_label", Severity::Medium),
 	("dangerous_capability", Severity::Critical),
 	("default_network", Severity::Low),
+	("dev_script_unknown", Severity::Low),
+	("dev_server_on_loopback", Severity::Low),
+	("dev_server_published", Severity::High),
 	("device_cgroup_rule", Severity::Critical),
 	("external_network_unknown", Severity::Low),
 	("host_device", Severity::Critical),
 	("host_namespace", Severity::Critical),
+	("mount_missing_hardening", Severity::Low),
 	("network_not_internal", Severity::Medium),
 	("no_cap_drop_all", Severity::High),
 	("no_cpu_limit", Severity::Low),
@@ -57,15 +65,22 @@ const EXPECTED_ID_SEVERITIES: &[(&str, Severity)] = &[
 	("no_pids_limit", Severity::Medium),
 	("no_restart_policy", Severity::Low),
 	("no_userns", Severity::High),
+	("oom_kill_disable", Severity::Medium),
 	("port_published_on_all_interfaces", Severity::High),
 	("port_published_on_wildcard", Severity::High),
 	("private_port_published", Severity::High),
 	("privileged", Severity::Critical),
+	("profile_no_healthcheck", Severity::Low),
+	("profile_no_user", Severity::Medium),
 	("secret_in_environment", Severity::High),
 	("sensitive_bind_mount", Severity::Critical),
 	("sensitive_host_source", Severity::High),
 	("swap_unbounded", Severity::Medium),
+	("sysctl_override", Severity::Low),
+	("tmpfs_unbounded", Severity::Medium),
+	("ulimit_unbounded", Severity::Low),
 	("unconfined_security_opt", Severity::Critical),
+	("unmasked_system_paths", Severity::High),
 	("unpinned_image", Severity::Medium),
 	("writable_root", Severity::Medium),
 ];
@@ -98,6 +113,10 @@ fn registry_severities_match_the_pinned_table() {
 /// either removed or merged the two checks is caught the same way
 /// (`#1881`). Every opt-in flag is enabled when the drift test runs,
 /// so a check whose id drifted off the registry still fires here.
+///
+/// The `profiled` service is in the hardened profile and leaves out the
+/// `user:` and the `healthcheck:` the profile cannot fill, so the two
+/// profile checks fire on it.
 const DIRTY_COMPOSE: &str = "\
 services:
   web:
@@ -107,13 +126,14 @@ services:
     cap_add: [SYS_ADMIN]
     read_only: false
     cap_drop: []
-    security_opt: [seccomp=unconfined]
+    security_opt: [seccomp=unconfined, unmask=/proc/kcore]
     devices: [/dev/kvm]
     device_cgroup_rules: [\"c 1:3 mr\"]
     secrets: [shadow]
     pids_limit: null
     mem_limit: 256m
     memswap_limit: \"-1\"
+    oom_kill_disable: true
     init: false
     cpus: not-a-number
     userns_mode: null
@@ -129,12 +149,33 @@ services:
     volumes:
       - /run/user/1000/podman/podman.sock:/sock
       - ../outside:/outside
+      - data:/data
+    tmpfs: [\"/run\"]
+    dns: [1.1.1.1]
+    sysctls: {net.ipv4.ip_forward: \"1\"}
+    ulimits: {nofile: -1}
+  dev_server:
+    image: node
+    command: [\"next\", \"dev\"]
+    ports: [\"3000:3000\", \"127.0.0.1:3001:3001\"]
+  unknown_dev_script:
+    image: node
+    command: [\"npm\", \"run\", \"dev\"]
+    ports: [\"3002:3000\"]
   naked:
     image: alpine
+    security_opt: [apparmor=my-profile, label=type:my_t]
+  profiled:
+    image: alpine
+    x-podup-profile: hardened
+    networks: [front]
+volumes:
+  data: {}
 secrets:
   shadow:
     file: /etc/shadow
 networks:
+  front:
   shared:
     external: true
 x-podup-private-ports:

@@ -392,3 +392,38 @@ services:
 		]
 	);
 }
+
+#[test]
+fn the_profile_key_of_the_later_file_wins() {
+	let yaml = r#"
+services:
+  base:
+    image: alpine
+    x-podup-profile: hardened
+    networks: [front]
+  app:
+    extends: base
+    x-podup-profile: hardened
+networks:
+  front:
+"#;
+	let file = parse_str(yaml).unwrap();
+	assert_eq!(file.services["app"].profile.as_deref(), Some("hardened"));
+}
+
+#[test]
+fn the_profile_key_is_inherited_through_extends() {
+	let yaml = r#"
+services:
+  base:
+    image: alpine
+    x-podup-profile: hardened
+    networks: [front]
+  app:
+    extends: base
+networks:
+  front:
+"#;
+	let file = parse_str(yaml).unwrap();
+	assert_eq!(file.services["app"].profile.as_deref(), Some("hardened"));
+}

@@ -384,7 +384,9 @@ fn format_event(value: &Value, json: bool) -> String {
 	// through. The exit-code copy lives in [`rename_event`] and is
 	// irrelevant on the table path (the table does not render
 	// `Actor.Attributes`) (#1914).
-	let action = if typ == "image" && action_raw == "remove" {
+	let action = if typ == "container" && action_raw == "died" && killed_for_memory(value) {
+		"die (oom)"
+	} else if typ == "image" && action_raw == "remove" {
 		"delete"
 	} else {
 		match action_raw {
@@ -408,6 +410,14 @@ fn format_event(value: &Value, json: bool) -> String {
 		name,
 		crate::ui::stdout_colored() && !json,
 	)
+}
+
+/// Libpod sends `oomKilled` as the string `"true"`; accept a boolean too.
+fn killed_for_memory(value: &Value) -> bool {
+	matches!(
+		value.pointer("/Actor/Attributes/oomKilled"),
+		Some(Value::String(flag)) if flag == "true"
+	) || value.pointer("/Actor/Attributes/oomKilled") == Some(&Value::Bool(true))
 }
 /// Render an event's timestamp in the reader's own time zone, with the offset
 /// that applied at that instant.

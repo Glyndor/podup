@@ -107,6 +107,7 @@ rustfmt.toml	R B B R V
 tests/cli/*	R N B N N
 tests/compose/*	R N B R N
 tests/engine/*	R N B N V
+tests/fixtures/php-deployment/*	R N B R V
 tests/fixtures/*	R N B R N
 tests/hostile/*	R N B N N
 tests/packaging/*	R N B R N

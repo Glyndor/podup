@@ -91,6 +91,7 @@ pub(crate) fn render_config_to<W: Write>(
 	// surface is unaffected by `--no-warn` (which exists to silence the
 	// per-run copy on `up`/`create`/`run`/`exec`, not this one).
 	surface_host_modes(file);
+	surface_profile_fills(file);
 	// A job with a schedule runs only when started by hand; say so once.
 	podup::warn_unscheduled_jobs(file);
 	if out.quiet {
@@ -428,4 +429,22 @@ fn is_empty_yaml(v: &serde_yaml::Value) -> bool {
 /// point of the command is to surface what is about to run.
 fn surface_host_modes(file: &podup::compose::types::ComposeFile) {
 	podup::surface_host_modes(file);
+}
+
+/// Say every key the hardened profile filled, one line per key, naming the
+/// service, the key and the value.
+///
+/// The lines go to stderr with the rest of `config`'s warnings, so the
+/// resolved document on stdout stays a document. A service that does not
+/// use the profile prints nothing.
+fn surface_profile_fills(file: &podup::compose::types::ComposeFile) {
+	let jobs = file.jobs.iter().map(|(name, job)| (name, &job.service));
+	for (name, service) in file.services.iter().chain(jobs) {
+		for (key, value) in podup::profile_fills(service) {
+			tracing::warn!(
+				"service '{}': x-podup-profile filled {key}: {value}",
+				podup::ui::sanitize_cell(name)
+			);
+		}
+	}
 }

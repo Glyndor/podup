@@ -167,3 +167,28 @@ fn pull_refresh_after_is_absent_by_default_and_round_trips() {
 	assert!(out.contains("pull_refresh_after:"), "{out}");
 	assert!(out.contains("1h30m"), "{out}");
 }
+
+#[test]
+fn the_profile_key_is_parsed_and_round_trips() {
+	let yaml = "services:\n  web:\n    image: x\n    x-podup-profile: hardened\n";
+	let svc = parse_service(yaml);
+	assert_eq!(svc.profile.as_deref(), Some("hardened"));
+	let rendered = serde_yaml::to_string(&svc).unwrap();
+	assert!(rendered.contains("x-podup-profile: hardened"), "{rendered}");
+	// The key is a typed field, so it is not captured as an unknown key.
+	assert!(
+		!svc.unknown.contains_key("x-podup-profile"),
+		"{:?}",
+		svc.unknown
+	);
+}
+
+#[test]
+fn the_fill_metadata_is_never_serialized() {
+	let mut svc = parse_service("services:\n  web:\n    image: x\n");
+	svc.profile_filled
+		.push(("read_only".to_string(), "true".to_string()));
+	let rendered = serde_yaml::to_string(&svc).unwrap();
+	assert!(!rendered.contains("read_only"), "{rendered}");
+	assert!(!rendered.contains("profile_filled"), "{rendered}");
+}

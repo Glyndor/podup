@@ -45,6 +45,9 @@ while IFS= read -r f; do
 		# `integration_leak_scan`, and both live in tests/engine, which includes
 		# nothing from the folders below (the shell test checks that). A change
 		# confined to them cannot change what the VM observes.
+		# The PHP example is read by an engine test that the VM runs (tests/engine/engine_integration/php_deployment.rs),
+		# so a change to it boots the VM. It is listed before the exempt folder below, which keeps the rest of tests/fixtures.
+		tests/fixtures/php-deployment/*) no "$f" ;;
 		tests/cli/* | tests/compose/* | tests/fixtures/* | tests/hostile/* | tests/quadlet/* | tests/repository/*) ;;
 		deny.toml | about.toml | about.hbs | debian/* | install.sh | install.ps1) ;;
 		# Explicit names keep future workflows closed until their callers are reviewed.

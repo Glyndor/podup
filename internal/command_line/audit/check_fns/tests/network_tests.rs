@@ -128,6 +128,38 @@ fn network_mode_none_has_no_network_findings() {
 }
 
 #[test]
+fn network_mode_other_than_none_or_shared_namespace_is_reported() {
+	// The engine accepts these as namespace modes (with options split only for
+	// pasta and slirp4netns), even when they are not a recognized standard mode.
+	for mode in [
+		"bridge",
+		"default",
+		"private",
+		"slirp4netns",
+		"pasta",
+		"pasta:-T,15432",
+		"slirp4netns:allow_host_loopback=true",
+		"mystery",
+		"",
+	] {
+		let yaml = format!("services:\n  web:\n    image: nginx\n    network_mode: \"{mode}\"\n");
+		let findings = report_for(&yaml);
+		let hits = of_check(&findings, "network_not_internal");
+		assert_eq!(hits.len(), 1, "mode {mode:?}: {findings:#?}");
+		assert!(hits[0].1.contains(mode), "mode {mode:?}: {}", hits[0].1);
+		assert!(hits[0]
+			.1
+			.contains("gives the service a route the file does not mark as internal"));
+	}
+}
+
+#[test]
+fn network_mode_without_declaration_keeps_the_default_network_answer() {
+	let findings = report_for("services:\n  web:\n    image: nginx\n");
+	assert_eq!(of_check(&findings, "network_not_internal").len(), 1);
+}
+
+#[test]
 fn network_mode_that_shares_a_namespace_has_no_network_findings() {
 	// `network_mode` replaces the compose networks, so the three checks have
 	// nothing to read. The service it points at stays on an internal network

@@ -110,6 +110,16 @@ pub fn service_named_volume_refs(service: &compose::types::Service) -> Vec<Strin
 pub fn effective_no_new_privileges(service: &crate::compose::types::Service) -> Option<bool> {
 	crate::engine::container::parse_security_opts(service).no_new_privileges
 }
+/// The keys the hardened profile filled in on `service`, with the value each
+/// one got. Empty for a service that does not use the profile.
+///
+/// The `config` command prints one line per entry, so the operator can see
+/// which values the profile decided and which ones the file wrote. Exists
+/// for the podup binary; not a supported library interface.
+#[doc(hidden)]
+pub fn profile_fills(service: &crate::compose::types::Service) -> &[(String, String)] {
+	service.profile_fills()
+}
 /// Ports the parse-time port-exposure warning would flag: every entry
 /// the engine sees as published without an explicit host IP, so the
 /// bind falls on every interface. Each tuple is `(service_name,

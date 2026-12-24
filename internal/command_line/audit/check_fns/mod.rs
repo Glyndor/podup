@@ -9,33 +9,47 @@
 
 use super::{Finding, Severity};
 
+mod confinement;
+mod dev_server;
 mod host_escape;
 mod image;
 mod limits;
+mod mounts;
 mod namespaces;
 mod network;
+mod overrides;
 mod ports;
 mod private_ports;
 mod privileges;
+mod profile;
 mod root_filesystem;
 mod secrets;
 
+pub use confinement::{
+	check_custom_confinement_profile, check_custom_selinux_label, check_unmasked_system_paths,
+};
+pub use dev_server::{
+	check_dev_script_unknown, check_dev_server_on_loopback, check_dev_server_published,
+};
 pub use host_escape::{
 	check_bind_outside_project, check_device_cgroup_rule, check_host_device,
 	check_sensitive_host_source, check_unconfined_security_opt,
 };
 pub use image::check_unpinned_image;
-pub use limits::{check_no_memory_limit, check_no_pids_limit};
+pub use limits::{check_no_memory_limit, check_no_pids_limit, check_oom_kill_disable};
+pub use mounts::{check_mount_missing_hardening, check_tmpfs_unbounded};
 pub use namespaces::{check_host_namespace, check_no_userns};
 pub use network::{
 	check_default_network, check_external_network_unknown, check_network_not_internal,
 };
+pub use overrides::{check_custom_dns, check_sysctl_override, check_ulimit_unbounded};
 pub use ports::{check_port_published_on_all_interfaces, check_port_published_on_wildcard};
 pub use private_ports::check_private_port_published;
 pub use privileges::{
 	check_dangerous_capability, check_no_cap_drop_all, check_no_new_privileges_off,
 	check_privileged,
 };
+pub use profile::{check_profile_no_healthcheck, check_profile_no_user};
 pub use root_filesystem::check_writable_root;
 pub use secrets::{check_secret_in_environment, segments};
 
@@ -56,9 +70,11 @@ pub(super) fn finding(name: &str, check: &'static str, reason: &str) -> Finding 
 }
 
 #[cfg(test)]
+#[path = "tests/secrets_tests.rs"]
 mod secrets_tests;
 
 #[cfg(test)]
+#[path = "tests/image_tests.rs"]
 mod image_tests;
 
 #[cfg(test)]
@@ -68,19 +84,33 @@ mod ports_tests;
 mod ports_wildcard_tests;
 
 #[cfg(test)]
+#[path = "tests/private_ports_tests.rs"]
 mod private_ports_tests;
 
 #[cfg(test)]
+#[path = "tests/network_tests.rs"]
 mod network_tests;
 
 #[cfg(test)]
+#[path = "tests/privileges_tests.rs"]
 mod privileges_tests;
 
 #[cfg(test)]
+#[path = "tests/namespaces_tests.rs"]
 mod namespaces_tests;
 
 #[cfg(test)]
+#[path = "tests/root_filesystem_tests.rs"]
 mod root_filesystem_tests;
 
 #[cfg(test)]
+#[path = "tests/limits_tests.rs"]
 mod limits_tests;
+
+#[cfg(test)]
+#[path = "tests/mounts_tests.rs"]
+mod mounts_tests;
+
+#[cfg(test)]
+#[path = "tests/overrides_tests.rs"]
+mod overrides_tests;

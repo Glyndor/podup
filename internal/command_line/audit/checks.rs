@@ -35,14 +35,18 @@ mod check_runtime;
 pub(super) use check_sensitive_bind::check_sensitive_bind_mount;
 
 pub(super) use check_fns::{
-	check_bind_outside_project, check_dangerous_capability, check_default_network,
+	check_bind_outside_project, check_custom_confinement_profile, check_custom_dns,
+	check_custom_selinux_label, check_dangerous_capability, check_default_network,
+	check_dev_script_unknown, check_dev_server_on_loopback, check_dev_server_published,
 	check_device_cgroup_rule, check_external_network_unknown, check_host_device,
-	check_host_namespace, check_network_not_internal, check_no_cap_drop_all, check_no_memory_limit,
-	check_no_new_privileges_off, check_no_pids_limit, check_no_userns,
-	check_port_published_on_all_interfaces, check_port_published_on_wildcard,
-	check_private_port_published, check_privileged, check_secret_in_environment,
-	check_sensitive_host_source, check_unconfined_security_opt, check_unpinned_image,
-	check_writable_root,
+	check_host_namespace, check_mount_missing_hardening, check_network_not_internal,
+	check_no_cap_drop_all, check_no_memory_limit, check_no_new_privileges_off, check_no_pids_limit,
+	check_no_userns, check_oom_kill_disable, check_port_published_on_all_interfaces,
+	check_port_published_on_wildcard, check_private_port_published, check_privileged,
+	check_profile_no_healthcheck, check_profile_no_user, check_secret_in_environment,
+	check_sensitive_host_source, check_sysctl_override, check_tmpfs_unbounded,
+	check_ulimit_unbounded, check_unconfined_security_opt, check_unmasked_system_paths,
+	check_unpinned_image, check_writable_root,
 };
 
 pub(super) use check_runtime::{
@@ -266,6 +270,13 @@ pub(super) const CHECK_REGISTRY: &[CheckDescriptor] = &[
 		severity: Severity::Medium,
 	},
 	CheckDescriptor {
+		id: "oom_kill_disable",
+		description: "oom_kill_disable keeps the kernel from killing a container that ran out of memory",
+		run: CheckRun::Service(check_oom_kill_disable),
+		opt_in: None,
+		severity: Severity::Medium,
+	},
+	CheckDescriptor {
 		id: "no_userns",
 		description: "userns_mode is not set: rootless Podman's default maps container root to your host user; set `auto` explicitly for a private subordinate UID range.",
 		run: CheckRun::Service(check_no_userns),
@@ -309,10 +320,31 @@ pub(super) const CHECK_REGISTRY: &[CheckDescriptor] = &[
 	},
 	CheckDescriptor {
 		id: "private_port_published",
-		description: "a port a service declares private in x-podup-private-ports is published on the host, on any address; a shared network namespace is reported as unresolved, never as private.",
+		description: "a port a service declares private in x-podup-private-ports is published on the host, on any address; a shared network namespace is reported as unresolved, never as private; an entry the port parser cannot read is reported, never skipped.",
 		run: CheckRun::Service(check_private_port_published),
 		opt_in: None,
 		severity: Severity::High,
+	},
+	CheckDescriptor {
+		id: "dev_server_published",
+		description: "a development server is published on the host",
+		run: CheckRun::Service(check_dev_server_published),
+		opt_in: None,
+		severity: Severity::High,
+	},
+	CheckDescriptor {
+		id: "dev_server_on_loopback",
+		description: "a development server is published on loopback",
+		run: CheckRun::Service(check_dev_server_on_loopback),
+		opt_in: None,
+		severity: Severity::Low,
+	},
+	CheckDescriptor {
+		id: "dev_script_unknown",
+		description: "a package script named like a development server is published on the host, and its content is not visible",
+		run: CheckRun::Service(check_dev_script_unknown),
+		opt_in: None,
+		severity: Severity::Low,
 	},
 	CheckDescriptor {
 		id: "default_network",
@@ -323,7 +355,7 @@ pub(super) const CHECK_REGISTRY: &[CheckDescriptor] = &[
 	},
 	CheckDescriptor {
 		id: "network_not_internal",
-		description: "a service is attached to a network that is not internal (no internal setting, or internal false); off by default, enable with --network-not-internal.",
+		description: "a service is attached to a network that is not internal (no internal setting, or internal false), or sets a network_mode other than none, host, service:* or container:*; off by default, enable with --network-not-internal.",
 		run: CheckRun::Service(check_network_not_internal),
 		opt_in: Some("--network-not-internal"),
 		severity: Severity::Medium,
@@ -404,6 +436,76 @@ pub(super) const CHECK_REGISTRY: &[CheckDescriptor] = &[
 		run: CheckRun::Host(check_bind_outside_project),
 		opt_in: None,
 		severity: Severity::High,
+	},
+	CheckDescriptor {
+		id: "tmpfs_unbounded",
+		description: "a tmpfs mount has no size limit; off by default, enable with --extended-hardening",
+		run: CheckRun::Service(check_tmpfs_unbounded),
+		opt_in: Some("--extended-hardening"),
+		severity: Severity::Medium,
+	},
+	CheckDescriptor {
+		id: "mount_missing_hardening",
+		description: "a writable mount lacks noexec, nosuid or nodev; off by default, enable with --extended-hardening",
+		run: CheckRun::Service(check_mount_missing_hardening),
+		opt_in: Some("--extended-hardening"),
+		severity: Severity::Low,
+	},
+	CheckDescriptor {
+		id: "custom_confinement_profile",
+		description: "a custom seccomp or AppArmor profile is configured; off by default, enable with --extended-hardening",
+		run: CheckRun::Service(check_custom_confinement_profile),
+		opt_in: Some("--extended-hardening"),
+		severity: Severity::Low,
+	},
+	CheckDescriptor {
+		id: "custom_selinux_label",
+		description: "a custom SELinux label is configured; off by default, enable with --extended-hardening",
+		run: CheckRun::Service(check_custom_selinux_label),
+		opt_in: Some("--extended-hardening"),
+		severity: Severity::Medium,
+	},
+	CheckDescriptor {
+		id: "unmasked_system_paths",
+		description: "a system path is unmasked in the container; off by default, enable with --extended-hardening",
+		run: CheckRun::Service(check_unmasked_system_paths),
+		opt_in: Some("--extended-hardening"),
+		severity: Severity::High,
+	},
+	CheckDescriptor {
+		id: "custom_dns",
+		description: "custom DNS settings are configured; off by default, enable with --extended-hardening",
+		run: CheckRun::Service(check_custom_dns),
+		opt_in: Some("--extended-hardening"),
+		severity: Severity::Low,
+	},
+	CheckDescriptor {
+		id: "sysctl_override",
+		description: "custom sysctl values are configured; off by default, enable with --extended-hardening",
+		run: CheckRun::Service(check_sysctl_override),
+		opt_in: Some("--extended-hardening"),
+		severity: Severity::Low,
+	},
+	CheckDescriptor {
+		id: "ulimit_unbounded",
+		description: "an ulimit is set to unlimited (-1); off by default, enable with --extended-hardening",
+		run: CheckRun::Service(check_ulimit_unbounded),
+		opt_in: Some("--extended-hardening"),
+		severity: Severity::Low,
+	},
+	CheckDescriptor {
+		id: "profile_no_user",
+		description: "the service is in the hardened profile but declares no user: the process runs as the image's user, which is root in most images.",
+		run: CheckRun::Service(check_profile_no_user),
+		opt_in: None,
+		severity: Severity::Medium,
+	},
+	CheckDescriptor {
+		id: "profile_no_healthcheck",
+		description: "the service is in the hardened profile but declares no healthcheck: nothing detects a container that stopped serving.",
+		run: CheckRun::Service(check_profile_no_healthcheck),
+		opt_in: None,
+		severity: Severity::Low,
 	},
 ];
 

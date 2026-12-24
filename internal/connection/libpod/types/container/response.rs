@@ -237,6 +237,11 @@ pub struct ContainerHostConfig {
 	/// The restart policy the container was created with.
 	#[serde(rename = "RestartPolicy")]
 	pub restart_policy: Option<ContainerRestartPolicy>,
+
+	/// The memory limit the container was created with, in bytes. Zero or
+	/// absent means the container was created without a limit.
+	#[serde(rename = "Memory", default, deserialize_with = "i64_or_unknown")]
+	pub memory: Option<i64>,
 }
 
 /// A container's restart policy, by name.
@@ -260,9 +265,30 @@ pub struct ContainerState {
 	#[serde(rename = "ExitCode")]
 	pub exit_code: Option<i64>,
 
+	/// Whether the engine says the kernel killed the container for running out
+	/// of memory; `None` when the engine does not say, which is not the same as
+	/// `false`.
+	#[serde(rename = "OOMKilled", default, deserialize_with = "bool_or_unknown")]
+	pub oom_killed: Option<bool>,
+
 	/// Aggregated healthcheck state; absent when the container has no healthcheck.
 	#[serde(rename = "Health")]
 	pub health: Option<HealthState>,
+}
+
+fn bool_or_unknown<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+	let value = serde_json::Value::deserialize(d)?;
+	Ok(value.as_bool())
+}
+
+/// Read a number the runtime may not send as one.
+///
+/// A value that is not a number reads as `None` rather than failing the whole
+/// inspect: one field of an unexpected type must not cost the caller every
+/// other field it came for.
+fn i64_or_unknown<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+	let value = serde_json::Value::deserialize(d)?;
+	Ok(value.as_i64())
 }
 
 /// Container health state sub-object.

@@ -1,0 +1,74 @@
+# PHP behind nginx with a private FastCGI listener. See docs/php-deployment.md.
+# Run with: podup -f compose.yaml -p podup-php-guide up -d --build
+
+x-podup-private-ports:
+  fpm: ["9000/tcp"]
+
+services:
+  web:
+    image: docker.io/nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03 # nginx 1.30.6
+    # Same uid as fpm: the uploads volume takes the owner of the first container
+    # that mounts it, so both services must agree on it.
+    user: "82:82"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [edge, backend]
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - uploads:/var/lib/app/uploads:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    depends_on:
+      fpm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      x-podman-on-failure: restart
+
+  fpm:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: podup-php-guide-fpm:local
+    user: "82:82"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 1.0
+    pids_limit: 64
+    networks: [backend]
+    volumes:
+      - uploads:/var/lib/app/uploads
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777,uid=82,gid=82
+      - /var/lib/php/sessions:rw,noexec,nosuid,nodev,size=8m,mode=0700,uid=82,gid=82
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      x-podman-on-failure: restart
+
+networks:
+  edge: {}
+  backend:
+    internal: true
+
+volumes:
+  uploads: {}

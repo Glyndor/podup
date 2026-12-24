@@ -58,3 +58,40 @@ fn table_form_renders_libpod_verbs_as_docker_compat() {
 		"libpod `remove` must render as docker-compat `delete`: {out:?}"
 	);
 }
+
+#[test]
+fn table_form_marks_only_container_oom_deaths() {
+	let measured = json!({
+		"Type": "container",
+		"Action": "died",
+		"Actor": { "ID": "id", "Attributes": {
+			"containerExitCode": "137", "name": "web-1", "oomKilled": "true"
+		}},
+		"status": "died",
+		"time": 0
+	});
+	let out = format_event(&measured, false);
+	assert!(
+		out.contains("die (oom)"),
+		"OOM death was not marked: {out:?}"
+	);
+
+	let bool_true = json!({
+		"Type": "container", "status": "died", "Actor": {"Attributes": {"oomKilled": true}}
+	});
+	assert!(format_event(&bool_true, false).contains("die (oom)"));
+
+	for event in [
+		json!({ "Type": "container", "status": "died", "Actor": {"Attributes": {"oomKilled": "false", "containerExitCode": "137"}} }),
+		json!({ "Type": "container", "status": "died", "Actor": {"Attributes": {"containerExitCode": "137"}} }),
+		json!({ "Type": "image", "status": "died", "Actor": {"Attributes": {"oomKilled": "true"}} }),
+	] {
+		let out = format_event(&event, false);
+		assert!(!out.contains("oom"), "non-OOM event marked: {out:?}");
+	}
+
+	let json_out = format_event(&measured, true);
+	let json_value: Value = serde_json::from_str(&json_out).expect("event JSON should parse");
+	assert_eq!(json_value["Action"], "die");
+	assert_eq!(json_value["Actor"]["Attributes"]["oomKilled"], "true");
+}

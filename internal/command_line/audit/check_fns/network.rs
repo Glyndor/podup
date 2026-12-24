@@ -74,6 +74,23 @@ pub fn check_network_not_internal(
 	service: &Service,
 	file: &ComposeFile,
 ) -> Vec<Finding> {
+	if let Some(mode) = service.network_mode.as_deref() {
+		if mode == "none"
+			|| mode == "host"
+			|| mode.starts_with("service:")
+			|| mode.starts_with("container:")
+		{
+			return Vec::new();
+		}
+		let mode = podup::ui::sanitize_cell(mode);
+		return vec![finding(
+			service_name,
+			"network_not_internal",
+			&format!(
+				"network_mode `{mode}` gives the service a route the file does not mark as internal"
+			),
+		)];
+	}
 	if !joins_compose_networks(service) {
 		return Vec::new();
 	}

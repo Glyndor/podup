@@ -69,10 +69,12 @@ pub fn parse_file_with_env_files_interp(
 		None,
 	);
 	drop(budget);
-	let file = file?;
+	let mut file = file?;
 	// A single file stands alone, so its jobs have to declare their triggers.
 	// With several `-f` files the check waits for the merge.
 	jobs::check_triggers_declared(&file)?;
+	// The hardened profile, applied to the single file that was read.
+	super::profile::apply(&mut file)?;
 	Ok(file)
 }
 
@@ -257,6 +259,11 @@ pub fn parse_files_with_project_in(
 		merge_override(&mut merged, other, &directives, &resets, &nested);
 	}
 	drop(budget);
+	// The hardened profile is applied once, after every file has merged, so
+	// an explicit value in any file wins over the profile. It runs before
+	// the `default` network is synthesized, so a profiled service that names
+	// no network is refused instead of being quietly given one.
+	super::profile::apply(&mut merged)?;
 	// Each file passed on its own; a service in one `-f` file and a job of the
 	// same name in another only meet here.
 	jobs::check_structure(&merged)?;
@@ -489,6 +496,9 @@ pub fn parse_str(content: &str) -> Result<ComposeFile> {
 	extends::resolve_extends_same_file(&mut file)?;
 	jobs::check_relations(&file)?;
 	jobs::check_triggers_declared(&file)?;
+	// The hardened profile, so a file read from a string is hardened the
+	// same way a file read from disk is.
+	super::profile::apply(&mut file)?;
 	Ok(file)
 }
 

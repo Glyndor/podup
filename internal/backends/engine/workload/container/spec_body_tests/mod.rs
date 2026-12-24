@@ -65,6 +65,7 @@ mod network_order;
 mod one_off;
 mod pasta_options;
 mod platform_variant;
+mod profile;
 mod service_namespaces;
 mod spec_fields;
 mod tmpfs_owner;

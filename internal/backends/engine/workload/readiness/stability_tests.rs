@@ -36,7 +36,22 @@ fn a_running_container_says_whether_a_policy_can_start_it_again() {
 fn a_failure_with_no_restart_policy_is_an_exit() {
 	assert_eq!(
 		read(&parsed(&inspect("exited", 3, 0, "no"))),
-		Reading::Exited(3)
+		Reading::Exited {
+			code: 3,
+			oom_killed: None
+		}
+	);
+}
+
+#[test]
+fn an_exited_container_preserves_oom_killed() {
+	let info = parsed(r#"{"State":{"Status":"exited","ExitCode":137,"OOMKilled":true}}"#);
+	assert_eq!(
+		read(&info),
+		Reading::Exited {
+			code: 137,
+			oom_killed: Some(true)
+		}
 	);
 }
 
@@ -72,7 +87,10 @@ fn a_stopped_container_a_policy_keeps_starting_is_a_crash_loop() {
 	);
 	assert_eq!(
 		read(&parsed(&inspect("stopped", 3, 0, "no"))),
-		Reading::Exited(3),
+		Reading::Exited {
+			code: 3,
+			oom_killed: None
+		},
 		"no restarts and no policy: it simply ended"
 	);
 }
@@ -192,6 +210,35 @@ mod waits {
 			"{error}"
 		);
 		assert_eq!(reads.load(Ordering::SeqCst), 1);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn an_oom_exit_returns_the_memory_error_at_the_first_look() {
+		let json = r#"{"State":{"Status":"exited","ExitCode":137,"OOMKilled":true},"RestartCount":0,"HostConfig":{"RestartPolicy":{"Name":"no"},"Memory":536870912},"Config":{}}"#;
+		let (fake, _) = fake_sequence(vec![json.to_string()]);
+		let error = engine(&fake)
+			.wait_stable("proj-web-1", None)
+			.await
+			.expect_err("confirmed OOM must fail the wait");
+		assert!(
+			matches!(error, ComposeError::WaitServiceOutOfMemory { container, code: 137, limit: Some(536870912) } if container == "proj-web-1")
+		);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn an_oom_exit_during_an_always_restart_window_is_not_a_restart() {
+		let first = inspect("running", 0, 0, "always");
+		let second = r#"{"State":{"Status":"exited","ExitCode":9,"OOMKilled":true},"RestartCount":1,"HostConfig":{"RestartPolicy":{"Name":"always"},"Memory":536870912},"Config":{}}"#;
+		let (fake, _) = fake_sequence(vec![first, second.to_string()]);
+		let error = engine(&fake)
+			.wait_stable("proj-web-1", None)
+			.await
+			.expect_err("an OOM exit during the window must fail");
+		assert!(matches!(
+			error,
+			ComposeError::WaitServiceOutOfMemory { container, code: 9, limit: Some(536870912) }
+				if container == "proj-web-1"
+		));
 	}
 
 	/// A one-shot that finished well, and a service whose policy never restarts it,

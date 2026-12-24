@@ -6,6 +6,7 @@ pub mod types;
 pub(crate) mod diagnostics;
 pub(crate) mod jobs;
 mod merging;
+mod profile;
 mod resolve;
 
 use merging::{anchor, extends, include, merge, nested_resets, tags};
