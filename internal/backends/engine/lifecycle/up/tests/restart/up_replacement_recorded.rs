@@ -38,7 +38,7 @@ async fn settle<F: Future>(operation: &mut Pin<&mut F>) -> F::Output {
 }
 
 /// The config hashes of a first `up` of `yaml` over an empty daemon.
-async fn first_hashes(
+pub(super) async fn first_hashes(
 	yaml: &str,
 	base: &std::path::Path,
 ) -> std::collections::HashMap<String, String> {

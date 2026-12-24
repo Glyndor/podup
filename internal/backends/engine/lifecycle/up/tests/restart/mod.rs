@@ -34,6 +34,8 @@ mod up_restart_outcomes;
 /// holds this lock for its whole body.
 pub(super) static LOG_CAPTURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[cfg(all(test, unix))]
+mod replicas;
+#[cfg(all(test, unix))]
 mod up_cascade_partial;
 #[cfg(all(test, unix))]
 mod up_failed_dependent_kept;

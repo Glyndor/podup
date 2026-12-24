@@ -246,6 +246,11 @@ impl Local {
 	}
 
 	/// Whether a request whose line contains `needle` was read.
+	/// Every request the daemon read, in the order it read them, as `METHOD target`.
+	pub(super) fn requests(&self) -> Vec<String> {
+		self.shared.requests.lock().unwrap().clone()
+	}
+
 	pub(super) fn requested(&self, needle: &str) -> bool {
 		self.shared
 			.requests
