@@ -250,6 +250,8 @@ mod cli_mode_forms;
 mod cli_output;
 #[path = "engine_integration/cli/inspect/cli_port.rs"]
 mod cli_port;
+#[path = "engine_integration/cli/inspect/cli_port_assigned.rs"]
+mod cli_port_assigned;
 #[path = "engine_integration/cli/inspect/cli_ps.rs"]
 mod cli_ps;
 #[path = "engine_integration/cli/images_files/cli_pull.rs"]
