@@ -2,7 +2,7 @@
 //! of a level, the implicit `network_mode` edge, and the progress rows of a
 //! blocked service with two replicas.
 
-use super::restart_fixtures::*;
+use super::super::restart_fixtures::*;
 use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 use crate::engine::Engine;
 use crate::ui::progress::capture::Capture;
@@ -325,7 +325,7 @@ async fn unnamed_optional_dependency_is_still_tolerated() {
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = daemon(fpm_stale(&hashes), &[("proj-web-1", "restart refused")], 0);
 	let targets = ["fpm".to_string(), "api".to_string()];
 	Engine::with_base_dir(fake.client(), "proj".into(), base.path().to_path_buf())
@@ -347,7 +347,7 @@ async fn up_without_names_keeps_the_tolerated_policy() {
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = daemon(fpm_stale(&hashes), &[("proj-web-1", "restart refused")], 0);
 	// No names: every enabled service is in scope, as before the explicit-target rule.
 	engine(&fake, base.path())
@@ -384,7 +384,7 @@ async fn a_dependent_outside_the_target_list_decides_the_cascade_optionality() {
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = daemon(listing, &[("proj-web-1", "restart refused")], 0);
 
 	engine(&fake, base.path())

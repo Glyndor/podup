@@ -4,7 +4,7 @@
 //! the state the test sets, so each replica can be a replaced, created, kept,
 //! stopped or one-off container, and every request is recorded.
 
-use super::restart_fixtures::*;
+use super::super::restart_fixtures::*;
 use crate::engine::Engine;
 use std::sync::Mutex;
 

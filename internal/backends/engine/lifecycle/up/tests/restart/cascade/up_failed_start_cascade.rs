@@ -2,7 +2,7 @@
 //! was replaced still restart, the original error is what `up` returns, and a
 //! dependent of the service that failed is not restarted.
 
-use super::restart_fixtures::*;
+use super::super::restart_fixtures::*;
 use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 use crate::engine::Engine;
 use std::collections::HashMap;

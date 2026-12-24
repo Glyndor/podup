@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use super::hook_fixtures::{hook_host, HookProbe};
-use super::restart_fixtures::{Listing, CURRENT};
+use super::super::hook_fixtures::{hook_host, HookProbe};
+use super::super::restart_fixtures::{Listing, CURRENT};
 use crate::compose::types::ComposeFile;
 use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 use crate::engine::Engine;
@@ -199,7 +199,7 @@ async fn hook_transport_error_is_not_inspected_as_success() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = exec_host(ok_create, truncated_start, inspect_zero);
 	let engine = engine_on(&fake);
 	let file = hook_file();
@@ -312,7 +312,7 @@ async fn hook_transport_quiet_stream_outlives_five_seconds() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let probe = HookProbe::new();
 	let listing = Listing::new(Mutex::new("[]".to_string()));
 	let fake = hook_host(listing, probe.clone(), None);

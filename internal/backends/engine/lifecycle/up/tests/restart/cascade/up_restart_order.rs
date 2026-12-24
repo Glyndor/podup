@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::restart_fixtures::*;
+use super::super::restart_fixtures::*;
 use crate::engine::fake_podman;
 use crate::engine::Engine;
 use crate::error::ComposeError;

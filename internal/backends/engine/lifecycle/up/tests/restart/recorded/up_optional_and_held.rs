@@ -3,9 +3,9 @@
 //! fails, a cancelled service's kept replica, and the two names a one-off or
 //! another service can hold.
 
-use super::post_start_daemon::{until_signalled, Hook, Local};
-use super::restart_fixtures::*;
-use super::up_failed_start_pins::{daemon, hashes_of};
+use super::super::cascade::up_failed_start_pins::{daemon, hashes_of};
+use super::super::post_start_daemon::{until_signalled, Hook, Local};
+use super::super::restart_fixtures::*;
 use crate::engine::fake_podman::FakePodman;
 use crate::engine::lifecycle::ExistingContainer;
 use crate::engine::Engine;
@@ -33,7 +33,7 @@ async fn optional_failed_start_does_not_block_its_dependents() {
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let base = tempfile::tempdir().expect("tempdir");
 	let file = crate::parse_str(TOLERATED_WORKER).expect("parse");
 	let hashes = hashes_of(&file, base.path()).await;
@@ -70,7 +70,7 @@ async fn tolerated_dependency_start_failure_keeps_the_dependent_restart() {
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let base = tempfile::tempdir().expect("tempdir");
 	let file = crate::parse_str(TOLERATED_WEB).expect("parse");
 	let hashes = hashes_of(&file, base.path()).await;

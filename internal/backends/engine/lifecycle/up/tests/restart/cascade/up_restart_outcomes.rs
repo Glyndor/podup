@@ -2,7 +2,7 @@
 //! `up_one_service` answers for a replaced, kept or created replica, a service
 //! outside the profiles or the targets, and which replica's error is returned.
 
-use super::restart_fixtures::*;
+use super::super::restart_fixtures::*;
 use crate::engine::fake_podman::{self, FakePodman};
 use crate::engine::lifecycle::ExistingContainer;
 use crate::engine::Engine;

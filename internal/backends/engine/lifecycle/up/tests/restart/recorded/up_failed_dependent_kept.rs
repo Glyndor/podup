@@ -2,9 +2,9 @@
 //! and so does a blocked dependent: a replica still bound to a container this run
 //! removed or replaced is restarted. Blocking holds back only starts and creates.
 
-use super::post_start_daemon::Local;
-use super::restart_fixtures::*;
-use super::restart_fixtures::{Rejection, Reply};
+use super::super::post_start_daemon::Local;
+use super::super::restart_fixtures::*;
+use super::super::restart_fixtures::{Rejection, Reply};
 use crate::engine::Engine;
 
 /// `web` scales to two and requires `db`, which is replaced.

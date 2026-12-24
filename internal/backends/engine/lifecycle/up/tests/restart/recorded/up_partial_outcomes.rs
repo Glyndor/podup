@@ -3,8 +3,8 @@
 //! replica or a `post_start` hook fails, and a required failure still fails
 //! `up` with the error it had.
 
-use super::hook_fixtures::{hook_host, HookProbe};
-use super::restart_fixtures::*;
+use super::super::hook_fixtures::{hook_host, HookProbe};
+use super::super::restart_fixtures::*;
 use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 use crate::engine::lifecycle::ExistingContainer;
 use crate::engine::Engine;
@@ -241,7 +241,7 @@ async fn optional_partial_failure_keeps_restart_candidates() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = hooked_host(
 		listing(),
 		Box::new(|| FakeReply::ChunkedEnd(Vec::new())),
@@ -284,7 +284,7 @@ async fn optional_replacement_survives_failed_post_start() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	// The hook's exec exits with 3 after db was replaced.
 	let fake = hooked_host(
 		listing,
@@ -321,7 +321,7 @@ async fn optional_replacement_survives_post_start_timeout() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let listing = Listing::new(Mutex::new("[]".to_string()));
 	set(
 		&listing,

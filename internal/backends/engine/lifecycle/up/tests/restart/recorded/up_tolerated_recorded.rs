@@ -2,8 +2,8 @@
 //! it stopped still counts: a replaced container is a cause for its dependents,
 //! whatever the start or the create answered.
 
-use super::post_start_daemon::{until_signalled, Hook, Local};
-use super::restart_fixtures::*;
+use super::super::post_start_daemon::{until_signalled, Hook, Local};
+use super::super::restart_fixtures::*;
 use crate::engine::Engine;
 
 use std::future::Future;
@@ -75,7 +75,7 @@ async fn optional_failed_start_after_removal_restarts_dependents() {
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let base = tempfile::tempdir().expect("tempdir");
 	let (local, result) = optional_db_run(base.path(), true, false).await;
 	result.expect("an optional db whose start is refused is a warning");
@@ -93,7 +93,7 @@ async fn optional_refused_create_after_removal_restarts_dependents() {
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let base = tempfile::tempdir().expect("tempdir");
 	let (local, result) = optional_db_run(base.path(), false, true).await;
 	result.expect("an optional db whose create is refused is a warning");

@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
 
-use super::hook_fixtures::{hook_host, HookProbe};
-use super::post_start_daemon::{until_signalled, Hook, Local};
-use super::restart_fixtures::Listing;
+use super::super::hook_fixtures::{hook_host, HookProbe};
+use super::super::post_start_daemon::{until_signalled, Hook, Local};
+use super::super::restart_fixtures::Listing;
 use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 use crate::engine::Engine;
 use crate::error::ComposeError;
@@ -113,7 +113,7 @@ async fn post_start_default_stop_budget() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let file = web_file();
 	let service = &file.services["web"];
 
@@ -219,7 +219,7 @@ async fn post_start_unlimited_differs_from_finite() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let file = crate::parse_str(
 		"services:\n  web:\n    image: x\n    stop_grace_period: 0s\n    post_start:\n      - command: hang\n",
 	)

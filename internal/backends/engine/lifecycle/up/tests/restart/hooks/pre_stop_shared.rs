@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use super::hook_fixtures::{hook_host, HookProbe};
-use super::post_start_daemon::{Hook, Local};
-use super::restart_fixtures::Listing;
+use super::super::hook_fixtures::{hook_host, HookProbe};
+use super::super::post_start_daemon::{Hook, Local};
+use super::super::restart_fixtures::Listing;
 use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 use crate::engine::Engine;
 use tokio::sync::Notify;
@@ -112,7 +112,7 @@ async fn pre_stop_stop_shares_one_budget() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let file = two_hooks();
 	let hooks = &file.services["web"].pre_stop;
 	let names = vec!["proj-web-1".to_string()];
@@ -213,7 +213,7 @@ async fn pre_stop_restart_shares_one_budget() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let file = two_hooks();
 	let hooks = &file.services["web"].pre_stop;
 	let budget = crate::engine::lifecycle::restart_deadline(0)
@@ -257,7 +257,7 @@ async fn pre_stop_teardown_shares_one_budget() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let file = two_hooks();
 	let hooks = &file.services["web"].pre_stop;
 
@@ -324,7 +324,7 @@ async fn pre_stop_request_retains_full_budget() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let file = two_hooks();
 	let hooks = &file.services["web"].pre_stop;
 
@@ -363,7 +363,7 @@ async fn pre_stop_unlimited_and_finite_are_distinct() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let file = two_hooks();
 	let hooks = &file.services["web"].pre_stop;
 	let names = vec!["proj-web-1".to_string()];

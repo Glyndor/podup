@@ -2,9 +2,9 @@
 //! still knows it even when a sibling's failure cancels the service's future.
 //! The same run with `create` (start off) restarts nothing on its failure path.
 
-use super::post_start_daemon::{until_signalled, Hook, Local};
-use super::restart_fixtures::{entry, STALE};
-use super::restart_fixtures::{Rejection, Reply};
+use super::super::post_start_daemon::{until_signalled, Hook, Local};
+use super::super::restart_fixtures::{entry, STALE};
+use super::super::restart_fixtures::{Rejection, Reply};
 use super::up_failed_dependent_kept::FPM_WEB;
 use crate::engine::Engine;
 use std::future::Future;
@@ -38,7 +38,7 @@ async fn settle<F: Future>(operation: &mut Pin<&mut F>) -> F::Output {
 }
 
 /// The config hashes of a first `up` of `yaml` over an empty daemon.
-pub(super) async fn first_hashes(
+pub(in crate::backends::engine::lifecycle::up::tests::restart) async fn first_hashes(
 	yaml: &str,
 	base: &std::path::Path,
 ) -> std::collections::HashMap<String, String> {

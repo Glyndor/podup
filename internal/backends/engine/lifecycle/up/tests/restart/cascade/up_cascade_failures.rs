@@ -3,7 +3,7 @@
 //! cascade services once each, and lets unrelated branches finish. The direct
 //! `restart` command keeps its own policy.
 
-use super::restart_fixtures::*;
+use super::super::restart_fixtures::*;
 use crate::engine::Engine;
 use crate::ui::progress::capture::Capture;
 use std::collections::HashMap;
@@ -86,7 +86,7 @@ async fn optional_cascade_failure_warns_and_continues() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = host_refusing_restart_of(stale_db(&hashes), "proj-web-1");
 	engine(&fake, base.path())
 		.up(&file)
@@ -124,7 +124,7 @@ async fn required_cascade_failure_skips_dependent() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let capture = Capture::start();
 
 	let fake = host_refusing_restart_of(stale_db(&hashes), "proj-web-1");
@@ -190,7 +190,7 @@ async fn required_cascade_failure_blocks_a_diamond_once() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = host_refusing_restart_of(listing, "proj-web-1");
 
 	engine(&fake, base.path())
@@ -243,7 +243,7 @@ async fn required_cascade_failure_crosses_unplanned_intermediate() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = host_refusing_restart_of(listing, "proj-web-1");
 
 	engine(&fake, base.path())
@@ -330,7 +330,7 @@ async fn mixed_consumers_make_cascade_failure_required() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = host_refusing_restart_of(listing, "proj-web-1");
 
 	engine(&fake, base.path())
@@ -386,7 +386,7 @@ async fn paused_replica_does_not_hide_optional_failure() {
 	// A thread that installs its own capture rebuilds the callsite cache, so a
 	// callsite first seen by another test thread still reaches this subscriber.
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = host_refusing_restart_of(listing, "proj-web-1");
 
 	Engine::with_base_dir(fake.client(), "proj".into(), base.path().to_path_buf())

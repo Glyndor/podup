@@ -2,11 +2,11 @@
 //! its removal was issued: the failed run restarts the live replicas of its
 //! dependents that were there before the run, and nothing the run created.
 
-use super::post_start_daemon::{until_signalled, Hook, Local};
-use super::restart_fixtures::*;
-use super::restart_fixtures::{Rejection, Reply};
+use super::super::cascade::up_failed_start_pins::{daemon, hashes_of};
+use super::super::post_start_daemon::{until_signalled, Hook, Local};
+use super::super::restart_fixtures::*;
+use super::super::restart_fixtures::{Rejection, Reply};
 use super::up_failed_dependent_kept::FPM_WEB;
-use super::up_failed_start_pins::{daemon, hashes_of};
 use crate::engine::lifecycle::ExistingContainer;
 use crate::engine::Engine;
 use std::collections::{HashMap, HashSet};

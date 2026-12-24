@@ -2,9 +2,9 @@
 //! surplus replica is pruned and not restarted, and each kept replica restarts
 //! exactly once, because it still lives on the replaced `c`.
 
-use super::post_start_daemon::Local;
-use super::restart_fixtures::{entry, STALE};
-use super::up_replacement_recorded::first_hashes;
+use super::super::post_start_daemon::Local;
+use super::super::recorded::up_replacement_recorded::first_hashes;
+use super::super::restart_fixtures::{entry, STALE};
 use crate::engine::Engine;
 
 /// `b` runs two replicas and depends on `c` with a restart edge; `a` depends on `b`.

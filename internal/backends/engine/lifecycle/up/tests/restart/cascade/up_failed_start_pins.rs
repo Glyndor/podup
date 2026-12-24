@@ -3,7 +3,7 @@
 //! the original start error is what `up` returns, and a dependent of a failed
 //! service is reported once.
 
-use super::restart_fixtures::*;
+use super::super::restart_fixtures::*;
 use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 use crate::engine::Engine;
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ pub(super) type Refusal = (&'static str, &'static str);
 /// A daemon whose starts named in `starts` and restarts named in `restarts` answer
 /// 500 with their message. Execs are created as `exec-1`, start cleanly, and exit
 /// with `exit`. Creates succeed; the container list is `listing`.
-pub(super) fn daemon(
+pub(in crate::backends::engine::lifecycle::up::tests::restart) fn daemon(
 	listing: Listing,
 	starts: &'static [Refusal],
 	restarts: &'static [Refusal],
@@ -65,7 +65,7 @@ pub(super) fn daemon(
 }
 
 /// The config hashes of a first `up` over an empty daemon whose hooks succeed.
-pub(super) async fn hashes_of(
+pub(in crate::backends::engine::lifecycle::up::tests::restart) async fn hashes_of(
 	file: &crate::compose::types::ComposeFile,
 	base: &std::path::Path,
 ) -> HashMap<String, String> {
@@ -180,7 +180,7 @@ async fn refused_cascade_restart_is_logged_after_a_failed_start() {
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let fake = daemon(
 		listing,
 		&[("proj-worker-1", "start refused")],
@@ -215,7 +215,7 @@ const WEB_SCALED_API: &str = "services:\n  web:\n    image: alpine:latest\n    p
 async fn failed_replica_of_a_replaced_service_restarts_its_blocked_dependents() {
 	let base = tempfile::tempdir().expect("tempdir");
 	let file = crate::parse_str(WEB_SCALED_API).expect("parse");
-	let first = super::post_start_daemon::Local::with(vec![], "[]", None, None);
+	let first = super::super::post_start_daemon::Local::with(vec![], "[]", None, None);
 	Engine::with_base_dir(first.client(), "proj".into(), base.path().to_path_buf())
 		.up(&file)
 		.await
@@ -227,7 +227,8 @@ async fn failed_replica_of_a_replaced_service_restarts_its_blocked_dependents() 
 		entry("proj-api-1", "api", &hashes["proj-api-1"], "running", false),
 	])
 	.to_string();
-	let local = super::post_start_daemon::Local::with(vec![], &listing, Some("proj-web-2"), None);
+	let local =
+		super::super::post_start_daemon::Local::with(vec![], &listing, Some("proj-web-2"), None);
 	let err = Engine::with_base_dir(local.client(), "proj".into(), base.path().to_path_buf())
 		.up(&file)
 		.await
@@ -256,7 +257,7 @@ const DB_WEB_SCALED: &str = "services:\n  db:\n    image: alpine:latest\n    pul
 async fn refused_create_of_a_replica_still_restarts_its_kept_replica() {
 	let base = tempfile::tempdir().expect("tempdir");
 	let file = crate::parse_str(DB_WEB_SCALED).expect("parse");
-	let first = super::post_start_daemon::Local::with(vec![], "[]", None, None);
+	let first = super::super::post_start_daemon::Local::with(vec![], "[]", None, None);
 	Engine::with_base_dir(first.client(), "proj".into(), base.path().to_path_buf())
 		.up(&file)
 		.await
@@ -268,7 +269,8 @@ async fn refused_create_of_a_replica_still_restarts_its_kept_replica() {
 		entry("proj-web-1", "web", &hashes["proj-web-1"], "running", false),
 	])
 	.to_string();
-	let local = super::post_start_daemon::Local::with(vec![], &listing, Some("proj-web-2"), None);
+	let local =
+		super::super::post_start_daemon::Local::with(vec![], &listing, Some("proj-web-2"), None);
 	let err = Engine::with_base_dir(local.client(), "proj".into(), base.path().to_path_buf())
 		.up(&file)
 		.await
@@ -354,7 +356,7 @@ async fn a_failing_cascade_listing_after_a_failed_start_keeps_the_start_error() 
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
-	let _serial = super::LOG_CAPTURE.lock().await;
+	let _serial = super::super::LOG_CAPTURE.lock().await;
 	// The listing answers 500 once the run has created something.
 	let created = Arc::new(std::sync::atomic::AtomicBool::new(false));
 	let seen_create = created.clone();
