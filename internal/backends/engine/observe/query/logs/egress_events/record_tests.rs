@@ -246,7 +246,7 @@ fn the_table_has_fixed_columns() {
 	assert_eq!(
 		Record::table_header(),
 		format!(
-			"{:<26} {:<24} {:<14} {:<40} {:<5} {:<18} {:<20} DETAIL",
+			"{:<26} {:<24} {:<14} {:<40} {:<5} {:<23} {:<20} DETAIL",
 			"TIME", "SERVICE", "EVENT", "HOST", "PORT", "REASON", "LINES"
 		)
 	);
@@ -485,4 +485,69 @@ fn a_connection_line_without_a_time_is_a_malformed_gap() {
 	let log = r#"{"v":1,"event":"connect","host":"a","port":1,"verdict":"denied","reason":"rule"}
 "#;
 	assert_eq!(read(false, log), [MALFORMED_ONE]);
+}
+
+#[test]
+fn a_connection_line_missing_a_field_or_with_a_bad_time_is_one_malformed_gap() {
+	for line in [
+		r#"{"v":1,"time":1,"event":"connect","host":"a","port":1,"reason":"rule"}"#,
+		r#"{"v":1,"time":1,"event":"connect","host":"a","port":1,"verdict":"denied"}"#,
+		r#"{"v":1,"time":1,"event":"connect","port":1,"verdict":"denied","reason":"rule"}"#,
+		r#"{"v":1,"time":-1,"event":"connect","host":"a","port":1,"verdict":"denied","reason":"rule"}"#,
+		r#"{"v":1,"time":1.5,"event":"connect","host":"a","port":1,"verdict":"denied","reason":"rule"}"#,
+	] {
+		assert_eq!(read(false, &format!("{line}\n")), [MALFORMED_ONE], "{line}");
+	}
+}
+
+#[test]
+fn a_live_read_reports_the_first_malformed_line_at_once() {
+	let mut lines = Lines::new("demo", "web", false, false, true);
+	let first: Vec<String> = lines
+		.push(b"not json\n")
+		.iter()
+		.map(|r| r.json().unwrap())
+		.collect();
+	assert_eq!(first, [MALFORMED_ONE]);
+	let next: Vec<String> = lines
+		.push(DENIED.as_bytes())
+		.iter()
+		.map(|r| r.json().unwrap())
+		.collect();
+	assert_eq!(next, [DENIED_OUT]);
+	assert!(lines.finish().is_empty());
+}
+
+#[test]
+fn a_line_that_is_not_utf8_is_one_malformed_gap_and_the_next_line_is_read() {
+	let mut bytes = b"{\"v\":1,\"time\":1,\"event\":\"connect\",\"host\":\"\xff\",\"port\":1,\"verdict\":\"denied\",\"reason\":\"rule\"}\n".to_vec();
+	bytes.extend_from_slice(DENIED.as_bytes());
+	let mut lines = Lines::new("demo", "web", false, false, false);
+	let mut records = lines.push(&bytes);
+	records.extend(lines.finish());
+	let json: Vec<String> = records.iter().map(|r| r.json().unwrap()).collect();
+	assert_eq!(json, [DENIED_OUT, MALFORMED_ONE]);
+}
+
+#[test]
+fn skipped_lines_are_summarised_before_the_malformed_line_count() {
+	let log = format!("{DENIED}{{\"v\":1,\"time\":1,\"event\":\"tunnel\"}}\nnot json\n");
+	assert_eq!(
+		read(false, &log),
+		[
+			DENIED_OUT,
+			r#"{"v":1,"event":"egress_skipped","project":"demo","service":"web","reason":"unknown_kind","lines":1}"#,
+			MALFORMED_ONE
+		]
+	);
+}
+
+#[test]
+fn a_first_line_with_no_usable_version_from_the_start_is_one_skipped_count() {
+	assert_eq!(
+		read(true, "{\"time\":1,\"event\":\"connect\"}\n"),
+		[
+			r#"{"v":1,"event":"egress_skipped","project":"demo","service":"web","reason":"no_usable_version","lines":1}"#
+		]
+	);
 }

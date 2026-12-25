@@ -82,11 +82,23 @@ pub(super) async fn read(
 	services: &[&str],
 	opts: LogsOptions,
 ) -> (Vec<String>, Result<()>) {
+	read_profiled(fake, file, &[], services, opts).await
+}
+
+/// [`read`] with the profiles that are active.
+pub(super) async fn read_profiled(
+	fake: &FakePodman,
+	file: &ComposeFile,
+	profiles: &[&str],
+	services: &[&str],
+	opts: LogsOptions,
+) -> (Vec<String>, Result<()>) {
 	let engine = Engine::with_base_dir(fake.client(), "proj".into(), std::env::temp_dir());
+	let profiles: Vec<String> = profiles.iter().map(|p| p.to_string()).collect();
 	let services: Vec<String> = services.iter().map(|s| s.to_string()).collect();
 	let mut out = Vec::new();
 	let result = engine
-		.read_egress(file, &[], &services, &opts, &mut |record: &Record| {
+		.read_egress(file, &profiles, &services, &opts, &mut |record: &Record| {
 			out.push(record.json()?);
 			Ok(())
 		})
@@ -236,8 +248,12 @@ async fn a_selection_without_egress_reads_nothing() {
 #[tokio::test]
 async fn a_bad_window_is_refused_before_any_request() {
 	let fake = fake(&[], vec![]);
-	for (since, expected) in [("abc", "invalid --since"), ("-5m", "leading '-'")] {
-		let (_, result) = read(&fake, &project(""), &[], window(false, Some(since), None)).await;
+	for (opts, expected) in [
+		(window(false, Some("abc"), None), "invalid --since"),
+		(window(false, Some("-5m"), None), "leading '-'"),
+		(window(false, None, Some("abc")), "invalid --until"),
+	] {
+		let (_, result) = read(&fake, &project(""), &[], opts).await;
 		let message = result.unwrap_err().to_string();
 		assert!(message.contains(expected), "{message}");
 	}
@@ -411,3 +427,121 @@ async fn a_gap_known_before_the_reads_is_printed_before_a_later_proxy_fails() {
 
 /// A line of web with no time: malformed, so it is untimed.
 pub(super) const UNTIMED: &str = "{\"v\":1,\"event\":\"connect\",\"host\":\"a\",\"port\":1,\"verdict\":\"denied\",\"reason\":\"rule\"}\n";
+
+#[tokio::test]
+async fn a_profile_activates_the_proxy_of_its_owner() {
+	let file = project("    profiles: [debug]\n");
+	let fake = fake(
+		&[
+			entry("web-egress", "running"),
+			entry("api-egress", "running"),
+		],
+		vec![
+			("web-egress", format!("{LISTENING}{}", denied(5))),
+			("api-egress", LISTENING.to_string()),
+		],
+	);
+	let (out, _) = read(&fake, &file, &[], all()).await;
+	assert!(out.is_empty(), "web is off without its profile: {out:?}");
+	let (out, result) = read_profiled(&fake, &file, &["debug"], &[], all()).await;
+	result.unwrap();
+	assert_eq!(out.len(), 1, "{out:?}");
+	assert!(out[0].contains(r#""service":"web""#), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_followed_log_that_ends_cleanly_with_an_until_is_not_a_cut() {
+	let fake = fake(
+		&[entry("web-egress", "running")],
+		vec![("web-egress", format!("{LISTENING}{}", denied(5)))],
+	);
+	let (out, result) = read(
+		&fake,
+		&project(""),
+		&["web"],
+		window(true, None, Some("-1m")),
+	)
+	.await;
+	result.unwrap();
+	assert_eq!(out.len(), 1, "{out:?}");
+	assert!(out[0].contains("egress_denied"), "{out:?}");
+}
+
+#[tokio::test]
+async fn an_empty_log_is_a_history_gap_only_for_a_running_proxy() {
+	let running = fake(
+		&[entry("web-egress", "running")],
+		vec![("web-egress", String::new())],
+	);
+	let (out, result) = read(&running, &project(""), &["web"], all()).await;
+	result.unwrap();
+	assert_eq!(out.len(), 1, "{out:?}");
+	assert!(out[0].contains("history_truncated"), "{out:?}");
+	let stopped = fake(
+		&[entry("web-egress", "exited")],
+		vec![("web-egress", String::new())],
+	);
+	let (out, _) = read(&stopped, &project(""), &["web"], all()).await;
+	assert_eq!(out.len(), 1, "{out:?}");
+	assert!(out[0].contains("proxy_not_running") && !out[0].contains("history_truncated"));
+}
+
+#[tokio::test]
+async fn a_running_log_without_its_listening_line_says_its_start_is_cut() {
+	let fake = fake(
+		&[entry("web-egress", "running")],
+		vec![("web-egress", denied(5))],
+	);
+	let (out, result) = read(&fake, &project(""), &["web"], all()).await;
+	result.unwrap();
+	assert_eq!(out.len(), 2, "{out:?}");
+	assert!(
+		out[0].contains("history_truncated") && out[0].contains(r#""time":5"#),
+		"{out:?}"
+	);
+	assert!(out[1].contains("egress_denied"), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_followed_stream_cut_inside_a_line_is_a_stream_ended_gap() {
+	let listing = format!("[{}]", entry("web-egress", "running"));
+	let line = denied(5);
+	let cut = frames(&format!("{LISTENING}{}", &line[..line.len() / 2]));
+	let fake = fake_podman::start_replying(move |_, target| {
+		if target.contains("/containers/json") {
+			FakeReply::Body(200, listing.clone())
+		} else {
+			FakeReply::ChunkedTruncated(vec![cut.clone()])
+		}
+	});
+	let (out, result) = read(&fake, &project(""), &["web"], window(true, None, None)).await;
+	assert!(
+		matches!(result, Err(ComposeError::StreamTruncated(_))),
+		"{result:?}"
+	);
+	assert!(out.iter().any(|r| r.contains("stream_ended")), "{out:?}");
+	assert!(!out.iter().any(|r| r.contains("egress_denied")), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_followed_log_that_ends_while_its_container_cannot_be_checked_is_a_stream_ended_gap() {
+	let listings = AtomicUsize::new(0);
+	let listing = format!("[{}]", entry("web-egress", "running"));
+	let log = frames(&format!("{LISTENING}{}", denied(5)));
+	let fake = fake_podman::start(move |_, target| {
+		if !target.contains("/containers/json") {
+			(200, log.clone())
+		} else if listings.fetch_add(1, Ordering::SeqCst) == 0 {
+			(200, listing.clone())
+		} else {
+			(500, r#"{"message":"answered by the test"}"#.to_string())
+		}
+	});
+	let (out, result) = read(&fake, &project(""), &["web"], window(true, None, None)).await;
+	assert!(
+		matches!(result, Err(ComposeError::StreamTruncated(_))),
+		"{result:?}"
+	);
+	assert!(out.last().unwrap().contains("stream_ended"), "{out:?}");
+	assert!(!out.concat().contains("proxy_not_running"), "{out:?}");
+}

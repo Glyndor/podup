@@ -140,8 +140,9 @@ fn ordered(items: Vec<Placed>, project: &str, tail: Option<usize>) -> Vec<Record
 /// non-negative integer are the only values that are accepted, as for `logs`.
 fn tail_of(opts: &LogsOptions) -> Result<Option<usize>> {
 	match opts.tail.as_deref() {
-		None | Some("all") => Ok(None),
+		None => Ok(None),
 		Some(_) if opts.follow => Err(ComposeError::Unsupported(TAIL_WITH_FOLLOW.to_string())),
+		Some("all") => Ok(None),
 		Some(tail) => tail.parse::<usize>().map(Some).map_err(|_| {
 			ComposeError::Unsupported(format!(
 				"invalid --tail value {tail:?}: expected a non-negative integer or 'all'"

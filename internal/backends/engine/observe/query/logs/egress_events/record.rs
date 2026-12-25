@@ -180,7 +180,7 @@ impl Record {
 /// cut short.
 fn columns(cells: [&str; 8]) -> String {
 	// The LINES cell fits the longest count a `u64` can hold, so a count is never cut.
-	const WIDTHS: [usize; 8] = [26, 24, 14, 40, 5, 18, 20, 0];
+	const WIDTHS: [usize; 8] = [26, 24, 14, 40, 5, 23, 20, 0];
 	let fitted: Vec<String> = cells
 		.iter()
 		.zip(WIDTHS)
@@ -602,3 +602,7 @@ mod tests;
 #[cfg(test)]
 #[path = "record_reporting_tests.rs"]
 mod reporting_tests;
+
+#[cfg(test)]
+#[path = "record_reason_tests.rs"]
+mod reason_tests;

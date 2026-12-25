@@ -2,6 +2,8 @@
 
 use clap::ValueEnum;
 
+use super::EgressEventsArgs;
+
 /// Output rendering for list commands (`images`, `volumes`, `top`, `wait`,
 /// `stats`). `ps` has its own, [`PsFormat`], which adds NDJSON.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -137,6 +139,13 @@ pub(crate) enum AutostartCommands {
 		/// Rebuild only this service; omit to rebuild every built service.
 		service: Option<String>,
 	},
+}
+
+/// Subcommands of `egress`.
+#[derive(clap::Subcommand)]
+pub(crate) enum EgressCommands {
+	/// Show the connections this project's egress proxies refused or could not make.
+	Events(EgressEventsArgs),
 }
 
 /// How often the autostart `--auto-update` timer fires. The `as_str` form is

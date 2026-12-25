@@ -404,3 +404,103 @@ fn a_four_byte_character_split_after_one_two_or_three_bytes_decodes_whole() {
 		assert_eq!(details(&lines.finish()), ["😀"], "cut after {cut} bytes");
 	}
 }
+
+#[test]
+fn two_dropped_reports_in_a_row_are_two_gaps_and_a_cut_log() {
+	let log = "{\"v\":1,\"time\":3,\"event\":\"dropped\",\"lines\":7}\n{\"v\":1,\"time\":4,\"event\":\"dropped\",\"lines\":2}\n";
+	assert_eq!(
+		read(true, log),
+		[
+			r#"{"v":1,"event":"egress_gap","time":3,"project":"demo","service":"web","reason":"lines_dropped","lines":7}"#,
+			r#"{"v":1,"event":"egress_gap","time":3,"project":"demo","service":"web","reason":"history_truncated"}"#,
+			r#"{"v":1,"event":"egress_gap","time":4,"project":"demo","service":"web","reason":"lines_dropped","lines":2}"#,
+		]
+	);
+}
+
+#[test]
+fn a_project_and_a_service_name_are_cut_to_the_field_bound() {
+	let mut lines = Lines::new(&"p".repeat(300), &"s".repeat(300), false, false, false);
+	let json = lines.push(DENIED.as_bytes())[0].json().unwrap();
+	let bounded = format!(
+		r#""project":"{}","service":"{}""#,
+		"p".repeat(253),
+		"s".repeat(253)
+	);
+	assert!(json.contains(&bounded), "{json}");
+}
+
+/// The details of the records a proxy's standard error gives, fed in `chunks`.
+fn stderr_details(chunks: &[&[u8]]) -> Vec<String> {
+	let mut lines = Lines::new("demo", "web", false, false, false);
+	for chunk in chunks {
+		lines.stderr(chunk);
+	}
+	details(&lines.finish())
+}
+
+#[test]
+fn a_character_held_between_stderr_chunks_is_decoded_whole() {
+	assert_eq!(stderr_details(&[b"\xE2", b"a\n"]), ["\u{FFFD}a"]);
+	assert_eq!(stderr_details(&[b"ok\n\xE2", b"\x82\xAC\n"]), ["ok", "€"]);
+	assert_eq!(stderr_details(&[b"\xC3", b"", b"\xA9\n"]), ["é"]);
+	assert_eq!(stderr_details(&[b"x\xC3", b"\n"]), ["x", "\u{FFFD}"]);
+	assert_eq!(stderr_details(&[b"\x80", b"ok\n"]), ["\u{FFFD}", "ok"]);
+}
+
+#[test]
+fn the_five_kept_stderr_lines_are_counted_across_chunks() {
+	let kept = stderr_details(&[b"one\ntwo\nthree\n", b"four\nfive\nsix\n"]);
+	assert_eq!(kept, ["two", "three", "four", "five", "six"]);
+	let split = stderr_details(&[b"one\ntwo\nthree\nfour\npart", b"rest\n"]);
+	assert_eq!(split, ["two", "three", "four", "part", "rest"]);
+	let held = stderr_details(&[b"one\ntwo\nthree\nfour\nfive\n\xC3"]);
+	assert_eq!(held, ["two", "three", "four", "five", "\u{FFFD}"]);
+}
+
+#[test]
+fn only_the_carriage_return_of_a_stderr_line_is_trimmed() {
+	assert_eq!(stderr_details(&[b"ok\r\nnext\n"]), ["ok", "next"]);
+	assert_eq!(stderr_details(&[b"ok\r", b"\nnext\n"]), ["ok", "next"]);
+	assert_eq!(stderr_details(&[b"boom   \n"]), ["boom   "]);
+}
+
+#[test]
+fn the_stderr_text_is_reported_once_however_often_the_log_ends() {
+	let mut lines = Lines::new("demo", "web", false, false, false);
+	lines.stderr(b"boom\n");
+	assert_eq!(details(&lines.finish()), ["boom"]);
+	assert!(details(&lines.finish()).is_empty());
+}
+
+#[test]
+fn a_stderr_line_is_cut_to_the_field_bound_when_it_is_kept() {
+	let text = format!("{}\n", "x".repeat(300));
+	assert_eq!(stderr_details(&[text.as_bytes()]), ["x".repeat(253)]);
+	// The cut at 253 bytes falls inside the euro sign, which is then dropped whole.
+	let euro = format!("{}€\n", "a".repeat(252));
+	assert_eq!(stderr_details(&[euro.as_bytes()]), ["a".repeat(252)]);
+}
+
+#[test]
+fn unsafe_characters_at_the_edges_of_a_detail_are_escaped_and_parse_back() {
+	for text in [
+		"\u{202e}\u{200b}",
+		"\u{202e}é",
+		"\u{202e}boom",
+		"boom\u{202e}",
+		"\u{202e}",
+		"\u{202e}\nboom",
+		"x\u{e0001}",
+		"\u{202e}\u{202e}",
+		"\u{1f469}\u{200d}\u{1f4bb}",
+		"he said \"hi\" \\ bye",
+		"\u{202e}\"quoted\\path\"",
+	] {
+		let json = Record::proxy_error("demo", "web", text).json().unwrap();
+		let raw = |c: char| matches!(c, '\u{202e}' | '\u{200b}' | '\u{200d}' | '\u{e0001}' | '\n');
+		assert!(!json.contains(raw), "{text:?} is raw in {json}");
+		let value: Value = serde_json::from_str(&json).unwrap();
+		assert_eq!(value["detail"], text, "{json}");
+	}
+}
