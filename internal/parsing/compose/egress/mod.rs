@@ -52,11 +52,12 @@ pub(crate) const MARK: &str = "x-podup-egress-proxy";
 const IN_PREFIX: &str = "egress-in-";
 const OUT_PREFIX: &str = "egress-out-";
 
-// The one place the proxy's image reference is written. Once the image is
-// published, this becomes `ghcr.io/glyndor/podup-egress@sha256:<digest>`, with
-// the digest taken from the record the egress image workflow writes; until
-// then the tag stands in for it.
-const IMAGE: &str = "ghcr.io/glyndor/podup-egress:v0.1.0";
+// The one place the proxy's image reference is written. It names the image by
+// digest: the manifest list for linux/amd64 and linux/arm64 that the egress
+// image workflow built, published and attested at the tag `egress-v0.1.1`.
+// The digest is the one that run wrote to its summary. A new image is a new
+// tag, a new run and a new digest here.
+const IMAGE: &str = "ghcr.io/glyndor/podup-egress@sha256:2b43593d6a896a1680fe9b621f7b0fc6838063691602ac1825fe74607f61379b";
 
 /// One proxy to generate: what it is and what it needs from the file.
 struct Plan {
