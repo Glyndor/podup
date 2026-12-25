@@ -157,6 +157,29 @@ const FORMS: &[(&str, u16, &str)] = &[
 		200,
 		"",
 	),
+	// Windows readings outside the claim of the pack (see the comments of rules.policy): a trailing dot or space before
+	// the colon, and the default stream of a file written with the colon alone. No rule of the pack names them, and they
+	// pass today. The model does not read Windows names, and no clause refuses a colon inside a segment.
+	(
+		"GET /.git.:x HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	(
+		"GET /.git.%20:x HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	(
+		"GET /app.js.map: HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	(
+		"GET /app.js.map:$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
 	(
 		"GET /%2eenv HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		403,
