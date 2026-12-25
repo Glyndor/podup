@@ -18,6 +18,9 @@ features = ["test-helpers"]
 [dependencies.podup-egress]
 path = "../egress"
 
+[dependencies.podup-ingress]
+path = "../ingress"
+
 [[bin]]
 name = "parse_compose"
 path = "fuzz_targets/compose/parse_compose.rs"
@@ -153,6 +156,20 @@ bench = false
 [[bin]]
 name = "egress_head"
 path = "fuzz_targets/wire/egress_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ingress_policy"
+path = "fuzz_targets/wire/ingress_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ingress_head"
+path = "fuzz_targets/wire/ingress_head.rs"
 test = false
 doc = false
 bench = false

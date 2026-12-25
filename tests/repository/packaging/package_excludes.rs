@@ -28,6 +28,7 @@ const PUBLISHED: &[&str] = &["internal"];
 ///
 /// `egress` is a member of the workspace with its manifest at its top level, so the
 /// same holds for it.
+/// The same goes for `wire`, the crate the proxies share.
 ///
 /// `yaml` is a member of the workspace with its manifest at its top level, too.
 ///
@@ -37,7 +38,7 @@ const PUBLISHED: &[&str] = &["internal"];
 /// it here was the first version of this file, and deleting `/bench` from the
 /// manifest left the test green: a control that can be removed without the
 /// test noticing is not a control.
-const NESTED_PACKAGES: &[&str] = &["egress", "fuzz", "yaml"];
+const NESTED_PACKAGES: &[&str] = &["egress", "fuzz", "yaml", "wire", "ingress"];
 
 /// Read the `exclude` array that belongs to `[package]`, stopping at the next
 /// table header so a later `[workspace] exclude` cannot be mistaken for it.

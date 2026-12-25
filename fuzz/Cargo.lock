@@ -693,6 +693,7 @@ name = "podup-egress"
 version = "0.1.1"
 dependencies = [
  "httparse",
+ "podup-wire",
  "tokio",
 ]
 
@@ -704,6 +705,24 @@ dependencies = [
  "libfuzzer-sys",
  "podup",
  "podup-egress",
+ "podup-ingress",
+]
+
+[[package]]
+name = "podup-ingress"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+ "podup-wire",
+ "tokio",
+]
+
+[[package]]
+name = "podup-wire"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+ "tokio",
 ]
 
 [[package]]

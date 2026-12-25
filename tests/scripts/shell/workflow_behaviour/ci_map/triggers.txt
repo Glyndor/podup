@@ -133,6 +133,8 @@ docs/assets/bench.svg	-
 docs/assets/demo.sh	lint-shell
 docs/assets/podup-demo.gif	-
 egress/*	egress-image,fuzz
+wire/*	egress-image,fuzz
+ingress/*	fuzz
 fuzz/*	fuzz
 install.ps1	asset-contract,debian-build,lint-powershell
 install.sh	asset-contract,debian-build,lint-shell

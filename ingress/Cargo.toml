@@ -1,0 +1,21 @@
+[package]
+name = "podup-ingress"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT"
+description = "The filter podup places in front of a service that asks for one"
+repository = "https://github.com/Glyndor/podup"
+publish = false
+
+[lib]
+name = "podup_ingress"
+path = "src/lib.rs"
+
+[dependencies]
+httparse = "1.10.1"
+podup-wire = { path = "../wire" }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["test-util"] }

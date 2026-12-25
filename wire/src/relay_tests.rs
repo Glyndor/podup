@@ -2,7 +2,10 @@ use super::*;
 
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
@@ -468,4 +471,75 @@ async fn a_destination_that_resets_ends_the_relay() {
 	drop(upstream_far);
 	let relayed = timeout(WAIT, task).await.unwrap().unwrap();
 	assert_eq!(relayed.end, End::Upstream);
+}
+
+// Linux only: the client reads after the relay is gone, so what it has not received yet must still be delivered by the
+// closed socket. That needs the drain to have taken all the client sent before the close, which depends on how the stack
+// paces the upload; on Windows only the first 128 KiB arrived. The portable case reads while the relay is up.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_answer_reaches_a_client_that_is_still_sending() {
+	const UPLOAD: usize = 512 * 1024;
+	const ANSWER: usize = 1024 * 1024;
+	let (client_far, client_near) = pair().await;
+	let (upstream_near, upstream_far) = pair().await;
+	let task = tokio::spawn(async move {
+		let (mut client_near, mut upstream_near) = (client_near, upstream_near);
+		relay(
+			&mut client_near,
+			&mut upstream_near,
+			Duration::from_millis(300),
+		)
+		.await
+	});
+	let (mut answer_far, mut upload_far) = client_far.into_split();
+	// The client sends part of its request, keeps its side open and never reads the answer.
+	let uploader = tokio::spawn(async move {
+		upload_far.write_all(&vec![5u8; UPLOAD]).await.unwrap();
+		upload_far
+	});
+	// The destination answers in full and keeps its side open.
+	let answerer = tokio::spawn(async move {
+		let mut upstream_far = upstream_far;
+		upstream_far.write_all(&vec![9u8; ANSWER]).await.unwrap();
+		upstream_far
+	});
+
+	let relayed = timeout(WAIT, task).await.unwrap().unwrap();
+	assert_eq!(relayed.end, End::Idle);
+	assert_eq!(relayed.down, ANSWER as u64);
+	let mut got = Vec::new();
+	timeout(WAIT, answer_far.read_to_end(&mut got))
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(got.len(), ANSWER);
+	assert!(got.iter().all(|&byte| byte == 9));
+	drop(uploader.await);
+	drop(answerer.await);
+}
+
+/// A reader that never runs out: each read fills the buffer and counts what it gave.
+struct Endless {
+	given: usize,
+}
+
+impl AsyncRead for Endless {
+	fn poll_read(
+		mut self: Pin<&mut Self>,
+		_: &mut Context<'_>,
+		buf: &mut ReadBuf<'_>,
+	) -> Poll<std::io::Result<()>> {
+		let fill = buf.remaining();
+		buf.put_slice(&vec![0u8; fill]);
+		self.given += fill;
+		Poll::Ready(Ok(()))
+	}
+}
+
+#[tokio::test]
+async fn the_drain_stops_at_its_byte_bound() {
+	let mut endless = Endless { given: 0 };
+	discard_leftover(&mut endless).await;
+	assert_eq!(endless.given, DRAIN_BYTES);
 }

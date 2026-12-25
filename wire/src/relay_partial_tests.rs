@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::time::{sleep, timeout, Sleep};
 
-use crate::serve::testkit::pair;
+use crate::testkit::pair;
 
 /// The longest any single wait in these tests may take before the test fails.
 const WAIT: Duration = Duration::from_secs(10);

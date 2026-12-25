@@ -21,6 +21,7 @@ on:
       - develop
     paths:
       - "egress/**"
+      - "wire/**"
       - ".github/workflows/egress-image.yml"
       - "Cargo.toml"
       - "Cargo.lock"

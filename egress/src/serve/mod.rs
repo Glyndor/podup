@@ -5,8 +5,8 @@ pub(crate) mod listen;
 pub(crate) mod outside;
 pub(crate) mod probe;
 pub(crate) mod reach;
-pub mod relay;
-pub mod sink;
+use podup_wire::stop::stopped;
+pub use podup_wire::{relay, sink};
 #[cfg(test)]
 pub(crate) mod testkit;
 
@@ -172,28 +172,6 @@ where
 			.finish(),
 	);
 	Ok(())
-}
-
-/// Ends when the process is told to stop.
-#[cfg(unix)]
-fn stopped() -> io::Result<impl Future<Output = ()>> {
-	use tokio::signal::unix::{signal, SignalKind};
-	let mut terminate = signal(SignalKind::terminate())?;
-	let mut interrupt = signal(SignalKind::interrupt())?;
-	Ok(async move {
-		tokio::select! {
-			_ = terminate.recv() => {}
-			_ = interrupt.recv() => {}
-		}
-	})
-}
-
-/// Ends when the process is told to stop.
-#[cfg(not(unix))]
-fn stopped() -> io::Result<impl Future<Output = ()>> {
-	Ok(async {
-		let _ = tokio::signal::ctrl_c().await;
-	})
 }
 
 #[cfg(test)]

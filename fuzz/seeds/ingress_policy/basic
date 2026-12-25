@@ -1,0 +1,9 @@
+podup-ingress 1
+listen 8080
+upstream app 3000
+public-host www.example.com
+deny a.x method=GET prefix=@r
+set r /admin
+limit client-rate 30/m
+upgrade allow websocket /ws
+except a.x seed
