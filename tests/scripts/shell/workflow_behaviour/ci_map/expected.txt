@@ -100,8 +100,11 @@ clippy.toml	R B B R V
 debian/*	R N B R N
 deny.toml	R B B R N
 docs/*	N N B N N
-egress/*	R B B R N
-wire/*	R B B R N
+egress/src/main.rs	R B B R N
+egress/tests/*	R B B R N
+egress/Containerfile	R B B R N
+egress/*	R B B R V
+wire/*	R B B R V
 ingress/*	R B B R N
 fuzz/*	R N B R N
 install.ps1	R N B R N
