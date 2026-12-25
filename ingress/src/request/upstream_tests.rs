@@ -381,9 +381,15 @@ fn a_client_ip_from_an_untrusted_client_is_relayed_unless_a_strip_rule_removes_i
 /// policy, and the policy accepts it: the headers are not the ones the program needs to frame the request.
 #[test]
 fn the_default_pack_strip_line_for_vendor_identity_headers_is_accepted() {
-	let line = "strip client-identity client-ip true-client-ip cf-connecting-ip x-client-ip x-cluster-client-ip fly-client-ip fastly-client-ip x-original-forwarded-for x-originating-ip x-real-client-ip x-forwarded-client-ip\n";
+	let line = crate::packs::find("baseline", "1.0.0")
+		.expect("the baseline is shipped")
+		.rules
+		.lines()
+		.find(|line| line.starts_with("strip "))
+		.map(|line| format!("{line}\n"))
+		.expect("the baseline carries a strip line");
 	let headers = "Client-IP: 9.9.9.9\r\nX-Original-Forwarded-For: 8.8.8.8\r\n";
-	let got = sent(line, "1.1.1.1", headers).to_ascii_lowercase();
+	let got = sent(&line, "1.1.1.1", headers).to_ascii_lowercase();
 	assert!(
 		!got.contains("client-ip") && !got.contains("x-original-forwarded-for"),
 		"{got}"

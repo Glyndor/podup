@@ -30,8 +30,8 @@ pub enum SourceKind {
 	/// The operator's file: everything but the generated directives.
 	User,
 	/// The one file the program reads: everything. It is the operator's own file, and every directive in it is obeyed,
-	/// `upstream`, `except` and `unlisted-host pass` among them. Pack content is never put in it: a pack keeps its own
-	/// source kind, `Pack`, and whoever writes this file writes the operator's rules only.
+	/// `upstream`, `except` and `unlisted-host pass` among them. A pack's rules reach the program only inside this file,
+	/// written into it by whoever composes the policy; a pack keeps its own source kind, `Pack`, while it is composed.
 	File,
 }
 
