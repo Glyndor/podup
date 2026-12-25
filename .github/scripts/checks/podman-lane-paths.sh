@@ -36,11 +36,18 @@ while IFS= read -r f; do
 		*.md | docs/* | .github/ISSUE_TEMPLATE/* | LICENSE | .editorconfig) ;;
 		.github/dependabot.yml | .github/CODEOWNERS) ;;
 		fuzz/* | bench/* | tests/scripts/*) ;;
-		# The proxy under egress/ is its own package and podup does not start it.
-		egress/*) ;;
+		# The proxy's own entry point, its integration tests and its container file are compiled only into the
+		# proxy's package, never into podup. Its library is linked into podup, so the rest of egress/ boots.
+		egress/src/main.rs | egress/tests/* | egress/Containerfile) ;;
+		# The filter under ingress/ is compiled only into its own package. The exemption holds only while the
+		# root package does not depend on it: the guard in podman-lane-paths.test.sh fails the day it does.
+		ingress/*) ;;
 		# The image of that proxy is built by a workflow of its own, which the
 		# VM does not read either.
 		.github/workflows/egress-image.yml) ;;
+		# The image of the filter is built by a workflow of its own, which the
+		# VM does not read either.
+		.github/workflows/ingress-image.yml) ;;
 		# The VM runs two test binaries, `engine_integration` and
 		# `integration_leak_scan`, and both live in tests/engine, which includes
 		# nothing from the folders below (the shell test checks that). A change
