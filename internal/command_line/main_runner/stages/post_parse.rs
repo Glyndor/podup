@@ -5,7 +5,9 @@
 
 use std::path::PathBuf;
 
-use crate::cli::{AuditFormat, AutostartCommands, Cli, Commands, ConfigArgs, UpArgs};
+use crate::cli::{
+	AuditFormat, AutostartCommands, Cli, Commands, ConfigArgs, EgressCommands, UpArgs,
+};
 use crate::startup::resolve::{absolute, resolve_base_dir, resolve_project_name};
 use crate::startup::validate_project_name;
 
@@ -234,6 +236,26 @@ pub(crate) async fn run_engine_command(
 	project: String,
 	base_dir: PathBuf,
 ) -> podup::Result<()> {
+	// `egress events` refuses what it can refuse without Podman (a bad option, an
+	// unknown service, a project with no proxy) before any connection is opened, so
+	// the refusal reads the same on a machine where Podman is not running.
+	if let Commands::Egress {
+		kind: EgressCommands::Events(args),
+	} = &cli.command
+	{
+		podup::check_egress_events(
+			file,
+			&cli.profile,
+			&args.services,
+			&podup::LogsOptions::new(
+				args.follow,
+				args.tail.clone(),
+				args.since.clone(),
+				args.until.clone(),
+				false,
+			),
+		)?;
+	}
 	let client =
 		connect_podman(cli.socket.as_deref(), cli.connection_pool_size, cli.dry_run).await?;
 	// The `-t/--timeout` shutdown-grace override applies to every command that

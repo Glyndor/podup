@@ -235,6 +235,39 @@ fn label<'a>(entry: &'a ContainerListEntry, key: &str) -> Option<&'a str> {
 	entry.labels.get(key).map(String::as_str)
 }
 
+/// The checks `read_egress` makes before it opens a connection, in the order it
+/// makes them: the options, then the services and the proxies they select. Gives
+/// back the `tail` count and the selected proxies.
+fn checked<'a>(
+	file: &'a ComposeFile,
+	profiles: &[String],
+	services: &[String],
+	opts: &LogsOptions,
+) -> Result<(Option<usize>, Vec<(&'a str, &'a str)>)> {
+	validate_log_filters(opts)?;
+	validate_events_since(opts.since.as_deref())?;
+	let tail = tail_of(opts)?;
+	let selected = selected_proxies(file, profiles, services)?;
+	Ok((tail, selected))
+}
+
+/// Runs the checks `egress_events` makes before it reads any log, without
+/// contacting Podman, so that a refusal comes before a connection is opened.
+/// `Engine::egress_events` makes the same checks, in the same order.
+///
+/// # Errors
+///
+/// The errors `egress_events` gives for a bad window, a bad `tail`, an unknown
+/// service, or a project that declares no egress proxy.
+pub fn check_egress_events(
+	file: &ComposeFile,
+	profiles: &[String],
+	services: &[String],
+	opts: &LogsOptions,
+) -> Result<()> {
+	checked(file, profiles, services, opts).map(|_| ())
+}
+
 impl Engine {
 	/// Print the connections the project's egress proxies refused or could not
 	/// make. Only `follow`, `since`, `until` and `tail` of `opts` are used.
@@ -288,10 +321,7 @@ impl Engine {
 		opts: &LogsOptions,
 		sink: &mut Sink<'_>,
 	) -> Result<()> {
-		validate_log_filters(opts)?;
-		validate_events_since(opts.since.as_deref())?;
-		let tail = tail_of(opts)?;
-		let selected = selected_proxies(file, profiles, services)?;
+		let (tail, selected) = checked(file, profiles, services, opts)?;
 		if selected.is_empty() {
 			tracing::warn!("{NOT_SELECTED}");
 			return Ok(());

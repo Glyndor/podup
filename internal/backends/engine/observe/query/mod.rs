@@ -32,6 +32,7 @@ pub use attach::{AttachOptions, AttachOutcome, AttachSummary};
 // lived in `query/mod.rs`. The item is `pub(in crate::backends::engine)` in
 // `logs/stream.rs`; the re-export documents the reach and keeps `mod.rs` as
 // the canonical place to look for engine query commands.
+pub use logs::check_egress_events;
 pub(in crate::backends::engine) use logs::stream_broke_mid_output;
 pub(in crate::backends::engine) use logs::stream_lost_output;
 

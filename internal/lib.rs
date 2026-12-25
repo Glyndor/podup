@@ -68,13 +68,14 @@ pub use compose::{
 /// project-name/listing helpers: the surface a CLI drives compose operations
 /// through.
 pub use engine::{
-	is_safe_project_name, list_projects, list_projects_filtered, resolve_image_digests,
-	resolve_network_name, retain_active_profiles, retain_active_profiles_with_targets,
-	retain_up_scope, surface_host_modes, validate_stop_timeout, AttachOptions, AttachOutcome,
-	AttachSummary, BuildOptions, CommitOptions, ContainerSnapshot, CpOptions, Engine,
-	EventsOptions, ExecOptions, ImagesOptions, LogsDisplay, LogsOptions, LsOptions, ProjectLock,
-	PsDisplayOptions, PsFilterOptions, PsOptions, PullOptions, PushOptions, RunOptions,
-	RunOverrides, StatsOptions, VolumesDisplayOptions, VolumesOptions, DEFAULT_LOG_TAIL,
+	check_egress_events, is_safe_project_name, list_projects, list_projects_filtered,
+	resolve_image_digests, resolve_network_name, retain_active_profiles,
+	retain_active_profiles_with_targets, retain_up_scope, surface_host_modes,
+	validate_stop_timeout, AttachOptions, AttachOutcome, AttachSummary, BuildOptions,
+	CommitOptions, ContainerSnapshot, CpOptions, Engine, EventsOptions, ExecOptions, ImagesOptions,
+	LogsDisplay, LogsOptions, LsOptions, ProjectLock, PsDisplayOptions, PsFilterOptions, PsOptions,
+	PullOptions, PushOptions, RunOptions, RunOverrides, StatsOptions, VolumesDisplayOptions,
+	VolumesOptions, DEFAULT_LOG_TAIL,
 };
 /// The image reference a service runs: its `image:`, or for a build-only service
 /// the tag the build step gives it (`build.tags[0]`, else `{project}-{service}:latest`).
