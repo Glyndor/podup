@@ -13,6 +13,7 @@ name = "podup_yaml"
 path = "src/lib.rs"
 
 [dependencies]
+indexmap = "2"
 serde = "1"
 yaml_serde = "0.10"
 

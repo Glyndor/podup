@@ -44,8 +44,15 @@ impl Policy for Legacy {
 			.or_else(|| negative(text, i128::from_str_radix).map(Integer::Signed128))
 	}
 
-	fn column_after_byte_order_mark(column: usize) -> usize {
-		column.saturating_add(1)
+	/// The library in use steps over the mark on any line and counts a column.
+	fn byte_order_mark(at: Mark) -> Result<usize, Error> {
+		Ok(at.column.saturating_add(1))
+	}
+
+	/// The library in use numbers an anchor by how many names it knows, so a
+	/// redefined name shares its id with the next one.
+	fn anchor_id(names: usize, _definitions: usize) -> usize {
+		names
 	}
 }
 

@@ -7,8 +7,12 @@
 	deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::panic)
 )]
 
+#[doc(hidden)]
+pub mod de;
 #[cfg(test)]
 mod differential;
+#[doc(hidden)]
+pub mod document;
 #[doc(hidden)]
 pub mod error;
 #[cfg(test)]
@@ -17,6 +21,8 @@ mod legacy;
 pub mod limits;
 #[doc(hidden)]
 pub mod number;
+#[doc(hidden)]
+pub mod parser;
 mod policy;
 #[doc(hidden)]
 pub mod reader;
@@ -24,5 +30,7 @@ pub mod reader;
 pub mod resolve;
 #[doc(hidden)]
 pub mod scanner;
+#[doc(hidden)]
+pub mod value;
 
 pub use yaml_serde::*;

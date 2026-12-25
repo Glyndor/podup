@@ -322,75 +322,11 @@ fn control_characters_are_refused_as_the_table_says() {
 	}
 }
 
-/// Rows of the table for byte order marks read by the shipped policy.
-const SHIPPED_BOM_ROWS: &[(&str, &str, &str)] = &[
-	(
-		"O01",
-		"\u{feff}- ",
-		r###"StreamStart 0:0:0-0:0:0 ; BlockSequenceStart 0:0:3-0:0:3 ; BlockEntry 0:0:3-0:1:4 ; BlockEnd 1:0:5-1:0:5 ; StreamEnd 1:0:5-1:0:5"###,
-	),
-	(
-		"O03",
-		"- \n\u{feff}- ",
-		r###"StreamStart 0:0:0-0:0:0 ; BlockSequenceStart 0:0:0-0:0:0 ; BlockEntry 0:0:0-0:1:1 ; BlockEntry 1:0:6-1:1:7 ; BlockEnd 2:0:8-2:0:8 ; StreamEnd 2:0:8-2:0:8"###,
-	),
-	(
-		"O05",
-		"\u{feff}- @",
-		r###"StreamStart 0:0:0-0:0:0 ; BlockSequenceStart 0:0:3-0:0:3 ; BlockEntry 0:0:3-0:1:4 ; ERR found character that cannot start any token at line 1 column 3, while scanning for the next token @5"###,
-	),
-];
-
-#[test]
-fn byte_order_marks_are_stepped_over_as_the_shipped_policy_does() {
-	for (id, input, expected) in SHIPPED_BOM_ROWS {
-		assert_eq!(dump(input, Limits::default()), *expected, "row {id}");
-	}
-}
-
-/// Rows of the table for byte order marks read by the legacy policy. The
-/// rows are read through `drain` with the `Legacy` policy.
-const LEGACY_BOM_ROWS: &[(&str, &str, &str)] = &[
-	(
-		"O02",
-		"\u{feff}- ",
-		r###"StreamStart 0:0:0-0:0:0 ; BlockSequenceStart 0:1:3-0:1:3 ; BlockEntry 0:1:3-0:2:4 ; BlockEnd 1:0:5-1:0:5 ; StreamEnd 1:0:5-1:0:5"###,
-	),
-	(
-		"O04",
-		"- \n\u{feff}- ",
-		r###"StreamStart 0:0:0-0:0:0 ; BlockSequenceStart 0:0:0-0:0:0 ; BlockEntry 0:0:0-0:1:1 ; BlockSequenceStart 1:1:6-1:1:6 ; BlockEntry 1:1:6-1:2:7 ; BlockEnd 2:0:8-2:0:8 ; BlockEnd 2:0:8-2:0:8 ; StreamEnd 2:0:8-2:0:8"###,
-	),
-	(
-		"O06",
-		"\u{feff}- @",
-		r###"StreamStart 0:0:0-0:0:0 ; BlockSequenceStart 0:1:3-0:1:3 ; BlockEntry 0:1:3-0:2:4 ; ERR found character that cannot start any token at line 1 column 4, while scanning for the next token @5"###,
-	),
-];
-
-fn drain_legacy(input: &str) -> String {
+pub(super) fn drain_legacy(input: &str) -> String {
 	drain(Scanner::with_reader(
 		Reader::with_policy::<crate::legacy::Legacy>(input),
 		Limits::default(),
 	))
-}
-
-#[test]
-fn byte_order_marks_are_stepped_over_as_the_legacy_policy_does() {
-	for (id, input, expected) in LEGACY_BOM_ROWS {
-		assert_eq!(drain_legacy(input), *expected, "row {id}");
-	}
-}
-
-/// The message of O06 is the one the library in use gives for the same input.
-#[test]
-fn the_legacy_error_of_o06_is_that_of_the_old_library() {
-	let error = yaml_serde::from_str::<yaml_serde::Value>("\u{feff}- @")
-		.expect_err("the library in use refuses the input");
-	assert_eq!(
-		error.to_string(),
-		"found character that cannot start any token at line 1 column 4, while scanning for the next token"
-	);
 }
 
 #[test]
@@ -446,4 +382,32 @@ fn a_long_run_of_spaces_is_skipped_in_one_pass() {
 		len = input.len()
 	);
 	assert_eq!(dump(&input, Limits::default()), expected);
+}
+
+/// Inputs whose plain scalars are read through runs of ASCII bytes, and across
+/// the ends of those runs, with the tokens each one gives.
+const RUN_ROWS: &[(&str, &str)] = &[
+	(
+		"a: b",
+		r###"StreamStart 0:0:0-0:0:0 ; BlockMappingStart 0:0:0-0:0:0 ; Key 0:0:0-0:0:0 ; Scalar(Plain,"a") 0:0:0-0:1:1 ; Value 0:1:1-0:2:2 ; Scalar(Plain,"b") 0:3:3-0:4:4 ; BlockEnd 1:0:4-1:0:4 ; StreamEnd 1:0:4-1:0:4"###,
+	),
+	(
+		"a b:c",
+		r###"StreamStart 0:0:0-0:0:0 ; Scalar(Plain,"a b:c") 0:0:0-0:5:5 ; StreamEnd 1:0:5-1:0:5"###,
+	),
+	(
+		"x\ty z",
+		r###"StreamStart 0:0:0-0:0:0 ; Scalar(Plain,"x\ty z") 0:0:0-0:5:5 ; StreamEnd 1:0:5-1:0:5"###,
+	),
+	(
+		"a#b",
+		r###"StreamStart 0:0:0-0:0:0 ; Scalar(Plain,"a#b") 0:0:0-0:3:3 ; StreamEnd 1:0:3-1:0:3"###,
+	),
+];
+
+#[test]
+fn plain_scalars_read_through_runs_give_the_tokens_of_the_table() {
+	for (input, expected) in RUN_ROWS {
+		assert_eq!(dump(input, Limits::default()), *expected, "{input:?}");
+	}
 }

@@ -1,0 +1,113 @@
+//! From the events of a document to values. Follows `yaml_serde`'s `de.rs`;
+//! see `yaml/LICENSE-libyaml`.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects, clippy::expect_used))]
+
+use crate::document::Loader;
+use crate::error::{Error, END_OF_STREAM, MORE_THAN_ONE_DOCUMENT};
+use crate::limits::{Budget, Limits};
+use crate::policy::{Policy, Shipped};
+use crate::reader::Reader;
+use crate::value::Value;
+use events::Events;
+use path::Path;
+
+pub mod count;
+pub mod events;
+pub mod path;
+pub mod prepass;
+mod tree;
+
+/// The value of the only document of `input`, read with `limits`.
+pub fn value_from_str(input: &str, limits: Limits) -> Result<Value, Error> {
+	value_with::<Shipped>(input, limits)
+}
+
+/// Read the only document of `input` and skip it, reading nothing of it.
+pub fn ignored_from_str(input: &str, limits: Limits) -> Result<(), Error> {
+	single::<Shipped, ()>(input, limits, |events| events.ignore_any())
+}
+
+pub(crate) fn value_with<P: Policy>(input: &str, limits: Limits) -> Result<Value, Error> {
+	single::<P, Value>(input, limits, |events| tree::build::<P>(events, Path::Root))
+}
+
+/// Read the one document of `input` with `visit`, and refuse what the limits do
+/// not allow. The loader and the pre-pass share the same limits, so a text the
+/// loader reads without error is one the pre-pass accepts, apart from the size
+/// rule of an alias document. That rule is run first when it can apply, and
+/// otherwise the pre-pass runs only to name the refusal of a failed reading.
+fn single<P: Policy, T>(
+	input: &str,
+	limits: Limits,
+	visit: impl FnOnce(&mut Events<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
+	if prepass::must_run_first(input, &limits) {
+		prepass::prepass(Reader::with_policy::<P>(input), input.len(), &limits)?;
+		return read_one::<P, T>(input, limits, visit);
+	}
+	match read_one::<P, T>(input, limits, visit) {
+		Ok(value) => Ok(value),
+		Err(error) => {
+			prepass::prepass(Reader::with_policy::<P>(input), input.len(), &limits)?;
+			Err(error)
+		}
+	}
+}
+
+/// Read the one document of `input` with `visit`, count its expansion when a
+/// ceiling is set, and refuse a second document after the first is read.
+fn read_one<P: Policy, T>(
+	input: &str,
+	limits: Limits,
+	visit: impl FnOnce(&mut Events<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
+	let mut loader = Loader::with_policy::<P>(input, limits);
+	let document = loader
+		.next_document()
+		.ok_or_else(|| Error::value(END_OF_STREAM, None))?;
+	// The expansion is counted before anything is built, so a bomb is refused
+	// without its nodes ever existing. Other count errors leave the build to
+	// stop at the same place, with the same message. The count runs when the
+	// document holds an alias node, so a `*` inside a scalar is not charged.
+	let expands = limits.expanded_nodes.is_some() || limits.expanded_bytes.is_some();
+	if expands && document.aliased {
+		let mut budget = Budget::new(&limits);
+		if let Err(error) = count::count(&mut Events::new(&document, &limits), &mut budget) {
+			if count::is_expansion_limit(&error) {
+				return Err(error);
+			}
+		}
+	}
+	let value = visit(&mut Events::new(&document, &limits))?;
+	if let Some(error) = document.error() {
+		return Err(error.clone());
+	}
+	if loader.next_document().is_some() {
+		return Err(Error::value(MORE_THAN_ONE_DOCUMENT, None));
+	}
+	Ok(value)
+}
+
+/// The reading in the order `single` had before a failed reading moved the
+/// pre-pass behind it: the pre-pass first, then the reading. The tests compare
+/// the two orders.
+#[cfg(test)]
+fn single_pre_first<P: Policy, T>(
+	input: &str,
+	limits: Limits,
+	visit: impl FnOnce(&mut Events<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
+	prepass::prepass(Reader::with_policy::<P>(input), input.len(), &limits)?;
+	read_one::<P, T>(input, limits, visit)
+}
+
+/// The value of `input` in the order of `single_pre_first`.
+#[cfg(test)]
+fn value_pre_first<P: Policy>(input: &str, limits: Limits) -> Result<Value, Error> {
+	single_pre_first::<P, Value>(input, limits, |events| tree::build::<P>(events, Path::Root))
+}
+
+#[cfg(test)]
+#[path = "d6_tests.rs"]
+mod d6_tests;

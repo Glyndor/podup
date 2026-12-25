@@ -9,7 +9,19 @@ use crate::reader::{is_break, is_printable, Reader};
 use crate::resolve::{plain_with, Integer, Resolved};
 
 mod corpus;
+mod events_corpus;
+mod events_tests;
+mod loader_ignored_tests;
+mod loader_tests;
 mod random_tests;
+mod value_core_tests;
+mod value_debug_tests;
+mod value_edge_tests;
+mod value_generate;
+mod value_hash_tests;
+mod value_helper_tests;
+pub(crate) mod value_mirror;
+mod value_ops_tests;
 
 fn read_all<P: Policy>(input: &str) -> Result<(), Error> {
 	let mut reader = Reader::with_policy::<P>(input);

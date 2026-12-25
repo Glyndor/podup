@@ -15,7 +15,7 @@ enum Repr {
 }
 
 /// An integer or a float.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Number(Repr);
 
 impl Number {
@@ -180,6 +180,13 @@ impl Hash for Number {
 				value.to_bits().hash(state);
 			}
 		}
+	}
+}
+
+/// `Number(42)`, the number written as `Display` writes it.
+impl fmt::Debug for Number {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "Number({self})")
 	}
 }
 

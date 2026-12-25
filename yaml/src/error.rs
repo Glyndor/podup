@@ -7,6 +7,9 @@ use std::fmt;
 
 /// A character the reader refuses.
 pub const CONTROL_CHARACTERS: &str = "control characters are not allowed";
+/// A byte order mark opens a line after the first character of the stream.
+pub const BYTE_ORDER_MARK_AFTER_START: &str =
+	"a byte order mark is only allowed at the start of the file";
 /// An alias names an anchor the document does not define.
 pub const UNKNOWN_ANCHOR: &str = "unknown anchor";
 /// A visitor went deeper than the depth ceiling.
@@ -22,6 +25,12 @@ pub const ALIAS_LIMIT_EXCEEDED: &str = "alias limit exceeded";
 /// A single document was asked for and the stream holds more.
 pub const MORE_THAN_ONE_DOCUMENT: &str =
 	"deserializing from YAML containing more than one document is not supported";
+/// A visitor asked for more than the document holds.
+pub const END_OF_STREAM: &str = "EOF while parsing a value";
+/// The tags of a document that declares handles are over the byte ceiling.
+pub const TAG_BYTES_LIMIT_EXCEEDED: &str = "tag expansion limit exceeded";
+/// A document that uses aliases is over the size ceiling.
+pub const ALIAS_DOCUMENT_BYTES_EXCEEDED: &str = "alias document size limit exceeded";
 
 /// A position counted from zero: byte offset, line, and column in characters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
