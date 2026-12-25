@@ -10,3 +10,8 @@
 # review of this directory is the mitigation for gate spoofing. The line stays
 # here so that requiring a code-owner review needs no further edit to this file.
 .github/workflows/      @Jaro-c
+
+# The rules that read the workflows, and the snapshot of the wiring they are held to, change only with the
+# owner's approval: a change that loosens a rule would otherwise pass on the approval of its own diff.
+.github/scripts/checks/ @Jaro-c
+tests/scripts/shell/workflow_behaviour/ci_wiring/snapshot.json @Jaro-c

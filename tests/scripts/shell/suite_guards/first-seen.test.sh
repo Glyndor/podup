@@ -51,9 +51,10 @@ tree() { # <old|new>
 }
 case "$*" in
 *"-X POST"*)
+	author="github-actions[bot]"; [ "${GH_TOKEN:-}" != app-token ] || author="glyndor-app[bot]"
 	[ ! -e "$CASE/readonly" ] || exit 1
-	jq -n --arg b "$body" --arg d "$(cat "$CASE/today")" \
-		'[{user:{login:"github-actions[bot]"},created_at:$d,updated_at:$d,body:$b}]' >"$CASE/new.json"
+	jq -n --arg b "$body" --arg d "$(cat "$CASE/today")" --arg u "$author" \
+		'[{user:{login:$u},created_at:$d,updated_at:$d,body:$b}]' >"$CASE/new.json"
 	jq -s add "$CASE/comments.json" "$CASE/new.json" >"$CASE/all.json"
 	mv "$CASE/all.json" "$CASE/comments.json"
 	;;
@@ -230,6 +231,18 @@ given crate Cargo.lock "$(lock sha2 0.10.8 aa)" "$(lock sha2 0.10.9 bb)"
 check "a held crate is held though only its version line is new" "held 0" "$(go crate $DAY1) $(marks crate)"
 given other Cargo.lock "$(lock rustls 0.1.0 aa)" "$(lock rustls 0.1.1 bb)"
 check "another crate is marked" "new" "$(go other $DAY1)"
+
+# The mark counts only when the Actions bot wrote it. A mark that the app's login wrote is not this job's
+# mark, so the proposal is new again on the next pass, and the job writes its mark with its own token.
+app_go() { # <case> <today at GitHub>
+	echo "$2" >"$WORK/$1/today"
+	PATH="$WORK/bin:$PATH" CASE="$WORK/$1" REPO=o/r HOLD_DEPS="sha2" HOLD_PATHS="scripts/release/" GH_TOKEN=app-token \
+		bash "$SCRIPT" 4 2222222222222222222222222222222222222222 main 2>/dev/null
+}
+given appmark "$W" "x" "uses: o/a@$SHA_B # v2"
+check "a mark the app's login wrote does not count: the next week it is new again" "new new" "$(app_go appmark $DAY1) $(app_go appmark $DAY8)"
+given jobmark "$W" "x" "uses: o/a@$SHA_B # v2"
+check "a mark the job's own token wrote counts a week later" "new ready" "$(go jobmark $DAY1) $(go jobmark $DAY8)"
 
 # A call with the wrong number of arguments is refused before anything is read: status 2, the usage on
 # stderr, nothing on stdout, and no call to gh. The wrapper records every call and then runs the stand-in.

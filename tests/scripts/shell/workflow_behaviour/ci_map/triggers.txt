@@ -1,6 +1,7 @@
 # pattern <TAB> the workflows with a paths: filter that start for it (see map.py; the first match decides)
 .cargo/*	binary-budget,debian-build,lint-powershell,lint-shell,linux-hardening,supply-chain,windows-arm64
 .editorconfig	-
+.gitattributes	-
 .github/CODEOWNERS	-
 .github/ISSUE_TEMPLATE/*	-
 .github/PULL_REQUEST_TEMPLATE.md	-

@@ -22,6 +22,14 @@ import yaml
 WORKFLOW_DIR = os.path.join(".github", "workflows")
 SKIP_DIRS = {".git", "target", "node_modules"}
 
+# A reference to a secret: `secrets.NAME`, or `secrets['NAME']` or `secrets["NAME"]`, with any spacing
+# around the dot and inside the brackets, in any letter case, as GitHub Actions reads it. The
+# declarations, `secrets: inherit` and the `secrets:` block of a call, are not followed by a dot or a
+# bracket, so they do not match.
+SECRET_REFERENCE = re.compile(
+    r"(?<!\w)secrets\s*(?:\.\s*[A-Za-z_]\w*|\[\s*['\"][A-Za-z_]\w*['\"]\s*\])", re.IGNORECASE
+)
+
 
 class StrictLoader(yaml.SafeLoader):
     """SafeLoader that raises on a duplicate mapping key."""
