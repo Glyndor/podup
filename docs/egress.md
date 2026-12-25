@@ -97,16 +97,16 @@ them. `network_mode: none` is not reported.
 The proxy image reference is the constant `IMAGE` in
 `internal/parsing/compose/egress/mod.rs`. It names the image by digest:
 
-    ghcr.io/glyndor/podup-egress@sha256:f5679aa7ccb55655b95e52949a66aa9005b126b057bfb7434b38442d790fe6b6
+    ghcr.io/glyndor/podup-egress@sha256:2b43593d6a896a1680fe9b621f7b0fc6838063691602ac1825fe74607f61379b
 
 That is the manifest list for linux/amd64 and linux/arm64 that the egress image
-workflow built, published and attested at the tag `egress-v0.1.0` (image tag
-`v0.1.0`). The run writes the digest to its summary. A new image is a new tag,
+workflow built, published and attested at the tag `egress-v0.1.1` (image tag
+`v0.1.1`). The run writes the digest to its summary. A new image is a new tag,
 a new run and a new digest in the constant.
 
 To check the provenance of the image podup starts:
 
     gh attestation verify \
-      oci://ghcr.io/glyndor/podup-egress@sha256:f5679aa7ccb55655b95e52949a66aa9005b126b057bfb7434b38442d790fe6b6 \
+      oci://ghcr.io/glyndor/podup-egress@sha256:2b43593d6a896a1680fe9b621f7b0fc6838063691602ac1825fe74607f61379b \
       --repo Glyndor/podup \
       --signer-workflow Glyndor/podup/.github/workflows/egress-image.yml
