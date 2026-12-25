@@ -42,9 +42,10 @@ jobs:
   ingress-image-build:
     name: Build and smoke-test the image
     runs-on: ${{ matrix.runner }}
-    # Bound: one musl build of a small crate and one image build, both of them
-    # minutes; ten times that, rounded up, never under ten minutes, and the
-    # six-hour default is what a hang would otherwise cost.
+    # Bound: one musl build of a small crate, one image build and one smoke
+    # test against a policy, all of them minutes; ten times that, rounded up,
+    # never under ten minutes, and the six-hour default is what a hang would
+    # otherwise cost.
     timeout-minutes: 20
     strategy:
       matrix:

@@ -38,6 +38,10 @@ while IFS= read -r f; do
 		fuzz/* | bench/* | tests/scripts/*) ;;
 		# The proxy under egress/ is its own package and podup does not start it.
 		egress/*) ;;
+		# The filter under ingress/ is its own package and podup does not start it.
+		ingress/*) ;;
+		# The crate under wire/ is the one both proxies share, and the root package does not depend on it.
+		wire/*) ;;
 		# The image of that proxy is built by a workflow of its own, which the
 		# VM does not read either.
 		.github/workflows/egress-image.yml) ;;
