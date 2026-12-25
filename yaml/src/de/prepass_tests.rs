@@ -3,11 +3,11 @@ use crate::de::{value_pre_first, value_with};
 use crate::policy::Shipped;
 use crate::value::Value;
 
-fn run(input: &str, limits: &Limits) -> Result<(), String> {
+pub(super) fn run(input: &str, limits: &Limits) -> Result<(), String> {
 	prepass(Reader::new(input), input.len(), limits).map_err(|error| error.to_string())
 }
 
-fn refused(input: &str, limits: &Limits) -> String {
+pub(super) fn refused(input: &str, limits: &Limits) -> String {
 	run(input, limits).expect_err("refused")
 }
 

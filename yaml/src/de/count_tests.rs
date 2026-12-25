@@ -1,6 +1,10 @@
 use super::*;
+use crate::de::{ignored_from_str, value_from_str};
 use crate::document::Loader;
-use crate::error::REPETITION_LIMIT_EXCEEDED;
+use crate::error::{
+	Kind, END_OF_STREAM, EXPANSION_LIMIT_EXCEEDED, RECURSION_LIMIT_EXCEEDED,
+	REPETITION_LIMIT_EXCEEDED,
+};
 use crate::limits::Limits;
 
 const C1: &str = "a: &x [1]\nb: *x\n";
@@ -225,4 +229,173 @@ fn c20_a_sequence_that_holds_itself_is_refused_where_it_starts_as_the_library_do
 		column_of(&error),
 		old.location().expect("a location").column()
 	);
+}
+
+/// An anchor of 6,666 small mappings replayed 100 times is past the node
+/// ceiling of `Limits::compose()` when it is built, so the reading that builds
+/// the values is refused. The reading that skips them builds nothing, expands
+/// nothing, and is accepted.
+#[test]
+fn c21_a_skipped_document_is_not_charged_for_an_expansion_it_never_builds() {
+	let input = format!(
+		"a: &a [{}]\nb: [{}]\n",
+		"{a},".repeat(6_666),
+		"*a,".repeat(100)
+	);
+	let error = value_from_str(&input, Limits::compose()).expect_err("refused");
+	assert!(is_expansion_limit(&error), "{error}");
+	assert!(ignored_from_str(&input, Limits::compose()).is_ok());
+}
+
+/// A local tag on a sequence costs two nodes and its name at each use, as a tag
+/// on a scalar does.
+#[test]
+fn c22_a_local_tag_on_a_sequence_costs_two_nodes_and_its_name() {
+	let input = "a: &x !seq [1]\nb: *x\n";
+	assert!(counted(input, nodes(11)).is_ok());
+	assert!(counted(input, nodes(10)).is_err());
+	assert!(counted(input, bytes(10)).is_ok());
+	assert!(counted(input, bytes(9)).is_err());
+}
+
+#[test]
+fn c23_an_alias_of_an_alias_is_counted_at_each_replay() {
+	let input = "a: &x [1]\nb: &y [*x]\nc: *y\n";
+	assert!(counted(input, nodes(12)).is_ok());
+	assert!(counted(input, nodes(11)).is_err());
+	assert!(counted(input, bytes(6)).is_ok());
+	assert!(counted(input, bytes(5)).is_err());
+}
+
+#[test]
+fn c24_a_scalar_is_charged_in_bytes_not_in_characters() {
+	let input = "a: &a €\nb: [*a]\n";
+	assert!(counted(input, bytes(8)).is_ok());
+	assert!(counted(input, bytes(7)).is_err());
+	assert!(counted(input, bytes(4)).is_err());
+}
+
+#[test]
+fn c25_only_the_expansion_limit_is_an_expansion_limit() {
+	assert!(!is_expansion_limit(&Error::limit(
+		RECURSION_LIMIT_EXCEEDED,
+		None
+	)));
+	assert!(!is_expansion_limit(&Error::limit(
+		REPETITION_LIMIT_EXCEEDED,
+		None
+	)));
+	assert!(!is_expansion_limit(&Error::value(END_OF_STREAM, None)));
+	assert!(is_expansion_limit(&Error::limit(
+		EXPANSION_LIMIT_EXCEEDED,
+		None
+	)));
+}
+
+#[test]
+fn c26_a_parsed_length_is_charged_for_an_escaped_scalar() {
+	let input = "a: &x \"a\\nb\"\nb: *x\n";
+	assert!(counted(input, bytes(8)).is_ok());
+	assert!(counted(input, bytes(7)).is_err());
+}
+
+/// Every node of the document is charged, not only the nodes an alias replays:
+/// the anchored scalar and the four plain nodes around it count as well as the
+/// one replay. The library in use has no ceiling to compare with.
+#[test]
+fn c27_the_plain_nodes_of_a_document_are_charged_with_its_aliases() {
+	let input = "a: &x 1\nb: 1\nc: 1\nd: *x\n";
+	assert!(counted(input, nodes(9)).is_ok());
+	assert!(counted(input, nodes(8)).is_err());
+}
+
+#[test]
+fn c28_the_cursor_past_the_last_node_is_the_end_error_and_no_expansion() {
+	let limits = Limits::default();
+	let document = Loader::new("[1]", limits)
+		.next_document()
+		.expect("a document");
+	let mut events = Events::new(&document, &limits);
+	events.read().expect("the sequence");
+	events.read().expect("the item");
+	let error = count(&mut events, &mut Budget::new(&limits)).expect_err("the end");
+	assert_eq!(
+		error.to_string(),
+		"EOF while parsing a value at line 1 column 3"
+	);
+	assert_eq!(error.kind(), Kind::Value);
+	assert!(!is_expansion_limit(&error));
+}
+
+#[test]
+fn c29_a_star_inside_a_quoted_scalar_is_not_an_alias_to_charge() {
+	let limits = Limits {
+		expanded_nodes: Some(2),
+		..Limits::default()
+	};
+	assert!(value_from_str("a: '*'\n", limits).is_ok());
+}
+
+#[test]
+fn c30_a_stored_syntax_error_is_not_turned_into_a_limit() {
+	let error = counted("a: [1\n", nodes(100)).expect_err("refused");
+	assert!(!is_expansion_limit(&error));
+}
+
+/// A local tag whose handle is declared costs its resolved name, which is the
+/// prefix and the suffix together: 23 bytes here, not the 3 of the suffix.
+#[test]
+fn c31_a_declared_local_tag_costs_its_resolved_name() {
+	let input = "%TAG !e! !tag:example.com,2000:\n---\na: &x !e!foo v\nb: *x\n";
+	assert!(counted(input, bytes(52)).is_ok());
+	assert!(counted(input, bytes(51)).is_err());
+}
+
+/// A verbatim tag is a global tag, so it costs nothing.
+#[test]
+fn c32_a_verbatim_tag_costs_nothing() {
+	let input = "a: &x !<tag:example.com,2000:x> v\nb: *x\n";
+	assert!(counted(input, bytes(4)).is_ok());
+}
+
+/// The non-specific tag `!` is a lone bang, a local name of one byte.
+#[test]
+fn c33_the_non_specific_tag_is_a_local_tag_of_one_byte() {
+	let input = "a: ! v\n";
+	assert!(counted(input, nodes(5)).is_ok());
+	assert!(counted(input, nodes(4)).is_err());
+	assert!(counted(input, bytes(3)).is_ok());
+	assert!(counted(input, bytes(2)).is_err());
+}
+
+#[test]
+fn c34_an_empty_scalar_costs_one_node_and_no_bytes() {
+	let input = "a: &x ''\nb: *x\n";
+	assert!(counted(input, nodes(5)).is_ok());
+	assert!(counted(input, nodes(4)).is_err());
+	assert!(counted(input, bytes(2)).is_ok());
+	assert!(counted(input, bytes(1)).is_err());
+}
+
+#[test]
+fn c35_a_merge_of_one_alias_costs_two_nodes_and_two_bytes_more_than_an_alias() {
+	let merge = "a: &a {k: 1}\nm: {<<: *a}\n";
+	assert!(counted(merge, nodes(11)).is_ok());
+	assert!(counted(merge, nodes(10)).is_err());
+	assert!(counted(merge, bytes(8)).is_ok());
+	assert!(counted(merge, bytes(7)).is_err());
+	let plain = "a: &a {k: 1}\nm: *a\n";
+	assert!(counted(plain, nodes(9)).is_ok());
+	assert!(counted(plain, nodes(8)).is_err());
+	assert!(counted(plain, bytes(6)).is_ok());
+	assert!(counted(plain, bytes(5)).is_err());
+}
+
+#[test]
+fn c36_three_hundred_siblings_that_merge_one_anchored_base_are_accepted() {
+	let mut input = String::from("x-base: &base\n  image: busybox\n  restart: always\nservices:\n");
+	for index in 0..300 {
+		input.push_str(&format!("  s{index}:\n    <<: *base\n"));
+	}
+	assert!(counted(&input, Limits::compose()).is_ok());
 }

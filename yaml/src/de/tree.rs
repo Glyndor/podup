@@ -162,7 +162,7 @@ fn typed<'a, P: Policy>(
 	}
 	// A tag with no usable name, such as one whose bytes are not UTF-8, is still
 	// untyped when the scalar is plain.
-	if style == ScalarStyle::Plain && tag.to_bytes().first() == Some(&b'!') {
+	if style == ScalarStyle::Plain && tag.starts_with_bang() {
 		return Ok(plain_with::<P>(value));
 	}
 	Ok(Resolved::String(value))
@@ -212,3 +212,7 @@ fn tagged(name: Option<String>, value: Value) -> Value {
 #[cfg(test)]
 #[path = "tree_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tree_cases_tests.rs"]
+mod cases_tests;

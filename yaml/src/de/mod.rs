@@ -25,11 +25,13 @@ pub fn value_from_str(input: &str, limits: Limits) -> Result<Value, Error> {
 
 /// Read the only document of `input` and skip it, reading nothing of it.
 pub fn ignored_from_str(input: &str, limits: Limits) -> Result<(), Error> {
-	single::<Shipped, ()>(input, limits, |events| events.ignore_any())
+	single::<Shipped, ()>(input, limits, false, |events| events.ignore_any())
 }
 
 pub(crate) fn value_with<P: Policy>(input: &str, limits: Limits) -> Result<Value, Error> {
-	single::<P, Value>(input, limits, |events| tree::build::<P>(events, Path::Root))
+	single::<P, Value>(input, limits, true, |events| {
+		tree::build::<P>(events, Path::Root)
+	})
 }
 
 /// Read the one document of `input` with `visit`, and refuse what the limits do
@@ -37,16 +39,19 @@ pub(crate) fn value_with<P: Policy>(input: &str, limits: Limits) -> Result<Value
 /// loader reads without error is one the pre-pass accepts, apart from the size
 /// rule of an alias document. That rule is run first when it can apply, and
 /// otherwise the pre-pass runs only to name the refusal of a failed reading.
+/// `builds` tells whether `visit` builds values, which is what the expansion
+/// ceiling is about.
 fn single<P: Policy, T>(
 	input: &str,
 	limits: Limits,
+	builds: bool,
 	visit: impl FnOnce(&mut Events<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
 	if prepass::must_run_first(input, &limits) {
 		prepass::prepass(Reader::with_policy::<P>(input), input.len(), &limits)?;
-		return read_one::<P, T>(input, limits, visit);
+		return read_one::<P, T>(input, limits, builds, visit);
 	}
-	match read_one::<P, T>(input, limits, visit) {
+	match read_one::<P, T>(input, limits, builds, visit) {
 		Ok(value) => Ok(value),
 		Err(error) => {
 			prepass::prepass(Reader::with_policy::<P>(input), input.len(), &limits)?;
@@ -56,10 +61,12 @@ fn single<P: Policy, T>(
 }
 
 /// Read the one document of `input` with `visit`, count its expansion when a
-/// ceiling is set, and refuse a second document after the first is read.
+/// ceiling is set and `visit` builds values, and refuse a second document after
+/// the first is read.
 fn read_one<P: Policy, T>(
 	input: &str,
 	limits: Limits,
+	builds: bool,
 	visit: impl FnOnce(&mut Events<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
 	let mut loader = Loader::with_policy::<P>(input, limits);
@@ -70,7 +77,8 @@ fn read_one<P: Policy, T>(
 	// without its nodes ever existing. Other count errors leave the build to
 	// stop at the same place, with the same message. The count runs when the
 	// document holds an alias node, so a `*` inside a scalar is not charged.
-	let expands = limits.expanded_nodes.is_some() || limits.expanded_bytes.is_some();
+	// A visitor that builds nothing expands nothing, so it is not charged.
+	let expands = builds && (limits.expanded_nodes.is_some() || limits.expanded_bytes.is_some());
 	if expands && document.aliased {
 		let mut budget = Budget::new(&limits);
 		if let Err(error) = count::count(&mut Events::new(&document, &limits), &mut budget) {
@@ -99,7 +107,7 @@ fn single_pre_first<P: Policy, T>(
 	visit: impl FnOnce(&mut Events<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
 	prepass::prepass(Reader::with_policy::<P>(input), input.len(), &limits)?;
-	read_one::<P, T>(input, limits, visit)
+	read_one::<P, T>(input, limits, true, visit)
 }
 
 /// The value of `input` in the order of `single_pre_first`.
