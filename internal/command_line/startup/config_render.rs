@@ -189,7 +189,7 @@ pub(crate) fn render_config_to<W: Write>(
 			let json = serde_json::to_string_pretty(&v).map_err(|e| {
 				podup::ComposeError::Unsupported(format!("failed to render config as JSON: {e}"))
 			})?;
-			super::control_escape::escape_json_controls(&json).into_owned()
+			podup::ui::escape_json(&json).into_owned()
 		}
 		ConfigFormat::Yaml => {
 			let mut v: serde_yaml::Value =

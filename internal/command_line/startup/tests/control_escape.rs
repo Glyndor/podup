@@ -1,6 +1,5 @@
-use super::super::control_escape::{
-	escape_json_controls, escape_log_controls, mark_yaml_unsafe, unmark_yaml,
-};
+use super::super::config_render::{render_config_to, ConfigOutput};
+use super::super::control_escape::{escape_log_controls, mark_yaml_unsafe, unmark_yaml};
 
 #[test]
 fn log_text_without_controls_is_borrowed_unchanged() {
@@ -25,25 +24,6 @@ fn log_text_keeps_line_feed_and_tab() {
 }
 
 #[test]
-fn json_del_and_c1_become_unicode_escapes_that_decode_to_the_same_value() {
-	let original = serde_json::json!({"k\u{7f}": "x\u{9b}2J\u{85}y", "plain": "ok é"});
-	let rendered = serde_json::to_string_pretty(&original).unwrap();
-	assert!(rendered.contains('\u{9b}'), "serde_json leaves C1 raw");
-	let escaped = escape_json_controls(&rendered);
-	assert!(!escaped.chars().any(|c| ('\u{7f}'..='\u{9f}').contains(&c)));
-	let back: serde_json::Value = serde_json::from_str(&escaped).unwrap();
-	assert_eq!(back, original);
-}
-
-#[test]
-fn json_without_those_characters_is_borrowed() {
-	assert!(matches!(
-		escape_json_controls("{\"a\": \"é✓\"}"),
-		std::borrow::Cow::Borrowed(_)
-	));
-}
-
-#[test]
 fn log_text_escapes_bidi_and_zero_width_characters() {
 	let out = escape_log_controls("a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{61c}f\u{200d}");
 	assert_eq!(
@@ -54,19 +34,6 @@ fn log_text_escapes_bidi_and_zero_width_characters() {
 		escape_log_controls("caf\u{e9} \u{4e2d}\u{6587}"),
 		"caf\u{e9} \u{4e2d}\u{6587}"
 	);
-}
-
-#[test]
-fn json_bidi_and_zero_width_become_unicode_escapes_that_decode_to_the_same_value() {
-	let original = serde_json::json!({"k\u{202e}": "x\u{200b}y\u{2066}", "plain": "ok \u{e9}"});
-	let rendered = serde_json::to_string_pretty(&original).unwrap();
-	let escaped = escape_json_controls(&rendered);
-	assert!(!escaped
-		.chars()
-		.any(|c| matches!(c, '\u{202e}' | '\u{200b}' | '\u{2066}')));
-	assert!(escaped.contains("\\u202e"));
-	let back: serde_json::Value = serde_json::from_str(&escaped).unwrap();
-	assert_eq!(back, original);
 }
 
 #[test]
@@ -126,4 +93,28 @@ fn yaml_line_separator_next_to_a_newline_stays_one_escaped_scalar() {
 		serde_yaml::from_str::<serde_yaml::Value>(&yaml).unwrap(),
 		original
 	);
+}
+
+#[test]
+fn a_tag_character_in_a_label_survives_config_json() {
+	// U+E0041 is a tag character, which a terminal would hide. The JSON output
+	// writes it as a surrogate pair, so a reader gets the same label back.
+	let file = podup::parse_str(
+		"services:\n  s:\n    image: alpine\n    labels:\n      note: \"a\\U000E0041b\"\n",
+	)
+	.unwrap();
+	let mut buf = Vec::new();
+	render_config_to(
+		&mut buf,
+		&file,
+		&crate::cli::ConfigFormat::Json,
+		&ConfigOutput::default(),
+		"proj",
+		std::path::Path::new("/proj"),
+	)
+	.unwrap();
+	let text = String::from_utf8(buf).unwrap();
+	assert!(!text.contains('\u{e0041}'), "{text}");
+	let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+	assert_eq!(json["services"]["s"]["labels"]["note"], "a\u{e0041}b");
 }

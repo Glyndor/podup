@@ -35,32 +35,6 @@ pub(super) fn escape_log_controls(s: &str) -> Cow<'_, str> {
 	Cow::Owned(out)
 }
 
-/// Rewrite DEL and the C1 controls (U+007F to U+009F) in rendered JSON as
-/// `\u00XX` escapes. `serde_json` escapes only the characters below U+0020, so
-/// these reach the terminal raw, where U+009B alone opens a control sequence.
-/// Outside a string these characters cannot occur in JSON, so the rewrite keeps
-/// the document valid and decoding it returns the same value.
-pub(super) fn escape_json_controls(json: &str) -> Cow<'_, str> {
-	if !json.chars().any(escaped_in_json) {
-		return Cow::Borrowed(json);
-	}
-	let mut out = String::with_capacity(json.len() + 8);
-	for c in json.chars() {
-		if escaped_in_json(c) {
-			out.push_str(&format!("\\u{:04x}", c as u32));
-		} else {
-			out.push(c);
-		}
-	}
-	Cow::Owned(out)
-}
-
-/// DEL, the C1 controls and the bidirectional and zero-width characters, none
-/// of which `serde_json` escapes.
-fn escaped_in_json(c: char) -> bool {
-	('\u{7f}'..='\u{9f}').contains(&c) || (podup::ui::is_terminal_unsafe(c) && !c.is_ascii())
-}
-
 /// Brackets a character that the YAML emitter would print raw. A control
 /// character inside a string makes the emitter double-quote it and write the
 /// character as an escape, so this carries the code point through that escape.
