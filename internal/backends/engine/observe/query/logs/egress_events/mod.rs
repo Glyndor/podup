@@ -199,12 +199,15 @@ fn steps(feed: Feed) -> BoxStream<'static, Step> {
 	.boxed()
 }
 
+/// A proxy service and its owner.
+type Selected<'a> = Vec<(&'a str, &'a str)>;
+
 /// The `(proxy service, owner)` pairs to read, in the order of the file.
 fn selected_proxies<'a>(
 	file: &'a ComposeFile,
 	profiles: &[String],
 	services: &[String],
-) -> Result<Vec<(&'a str, &'a str)>> {
+) -> Result<Selected<'a>> {
 	if let Some(unknown) = services.iter().find(|s| !file.services.contains_key(*s)) {
 		return Err(ComposeError::ServiceNotFound(unknown.clone()));
 	}
@@ -243,7 +246,7 @@ fn checked<'a>(
 	profiles: &[String],
 	services: &[String],
 	opts: &LogsOptions,
-) -> Result<(Option<usize>, Vec<(&'a str, &'a str)>)> {
+) -> Result<(Option<usize>, Selected<'a>)> {
 	validate_log_filters(opts)?;
 	validate_events_since(opts.since.as_deref())?;
 	let tail = tail_of(opts)?;
