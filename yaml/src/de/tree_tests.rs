@@ -8,7 +8,7 @@ use crate::error::{
 use crate::limits::Limits;
 
 /// The value of `input` as the reader builds it, rendered with its error place.
-fn ours(input: &str, limits: Limits) -> String {
+pub(super) fn ours(input: &str, limits: Limits) -> String {
 	match value_from_str(input, limits) {
 		Ok(value) => format!("ok {value:?}"),
 		Err(error) => format!(
@@ -21,7 +21,7 @@ fn ours(input: &str, limits: Limits) -> String {
 }
 
 /// The same rendering of the library in use, read with its own defaults.
-fn old(input: &str) -> String {
+pub(super) fn old(input: &str) -> String {
 	match yaml_serde::from_str::<yaml_serde::Value>(input) {
 		Ok(value) => format!("ok {value:?}"),
 		Err(error) => format!(
@@ -34,7 +34,7 @@ fn old(input: &str) -> String {
 }
 
 /// Each input reads the same way with the reader and with the library in use.
-fn same(inputs: &[&str]) {
+pub(super) fn same(inputs: &[&str]) {
 	for input in inputs {
 		assert_eq!(
 			ours(input, Limits::default()),

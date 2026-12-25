@@ -127,7 +127,10 @@ fn g11_a_prefix_of_one_mebibyte_is_held_once() {
 	assert!(tags.iter().all(|tag| tag.shares_prefix_with(first)));
 	// The table and the 10,000 tags are the only holders of the one prefix.
 	assert_eq!(
-		table.prefixes.get("!e!").map(Arc::strong_count),
+		table
+			.prefixes
+			.get("!e!")
+			.map(|prefix| Arc::strong_count(&prefix.bytes)),
 		Some(10_001)
 	);
 }
@@ -403,4 +406,145 @@ fn l09_a_local_name_with_a_two_byte_character_is_counted_in_bytes() {
 	assert_eq!(tag.len(), 3);
 	assert_eq!(tag.local_name_len(), Some(2));
 	assert_eq!(local(&tag), Some("é".to_string()));
+}
+
+/// The bytes judged as UTF-8 while `input` is read by value, on this thread.
+fn judged_by(input: &str) -> usize {
+	JUDGED.with(|judged| judged.set(0));
+	crate::de::value_from_str(input, Limits::default()).expect("a value");
+	JUDGED.with(std::cell::Cell::get)
+}
+
+/// A tag of 1 MiB that starts with `!` and ends in the escape `%C0%AF`, which
+/// spells bytes that are not UTF-8. The scanner refuses an escape such as `%FF`
+/// in a tag, so this is the nearest text it reads. Anchored once, the tag is
+/// judged once, however many aliases replay it.
+#[test]
+fn g17_a_long_tag_is_judged_once_however_often_it_is_replayed() {
+	let anchor = format!("- &x !<!{}%C0%AF> 1\n", "a".repeat(1 << 20));
+	let once = judged_by(&format!("{anchor}- *x\n"));
+	let many = judged_by(&format!("{anchor}{}", "- *x\n".repeat(500)));
+	assert_eq!(many, once);
+	assert!((1 << 20..2 << 20).contains(&once), "{once}");
+}
+
+/// A prefix of 1 MiB is judged once when it is declared, not once per node that
+/// uses it: a thousand nodes cost the same judgement as one.
+#[test]
+fn g18_a_long_prefix_is_judged_once_for_a_thousand_nodes() {
+	let head = format!("%TAG !e! {}\n---\n", "p".repeat(1 << 20));
+	let one = judged_by(&format!("{head}!e!n 1\n"));
+	let thousand = judged_by(&format!("{head}[{}]\n", "!e!n 1,".repeat(1_000)));
+	assert!(one >= 1 << 20, "{one}");
+	assert!(thousand.saturating_sub(one) < 1 << 20, "{one} {thousand}");
+}
+
+/// A prefix that is not UTF-8 makes the tag global for the name of a local tag,
+/// whatever its suffix spells.
+#[test]
+fn h01_a_prefix_that_is_not_utf8_has_no_local_name() {
+	let mut table = TagTable::default();
+	assert!(table.declare("!e!", b"\xff"));
+	let tag = table
+		.resolve("!e!", b"a".to_vec())
+		.expect("the handle is declared");
+	assert_eq!(tag.local_name_len(), None);
+	assert_eq!(local(&tag), None);
+}
+
+/// The defaults make `!t` a local tag whose name is `t`.
+#[test]
+fn h02_a_primary_handle_suffix_is_a_local_name_of_one_byte() {
+	let mut table = TagTable::default();
+	table.add_defaults();
+	let tag = table
+		.resolve("!", b"t".to_vec())
+		.expect("the default handle");
+	assert_eq!(full(Some(tag.clone())), Some(b"!t".to_vec()));
+	assert_eq!(tag.len(), 2);
+	assert_eq!(tag.local_name_len(), Some(1));
+	assert_eq!(local(&tag), Some("t".to_string()));
+}
+
+/// A lone bang reached through a prefix keeps its bang as its name, so the name is
+/// never empty.
+#[test]
+fn h03_a_lone_bang_through_a_prefix_is_its_own_name() {
+	let mut table = TagTable::default();
+	assert!(table.declare("!e!", b"!"));
+	let tag = table
+		.resolve("!e!", Vec::new())
+		.expect("the handle is declared");
+	assert_eq!(tag.local_name_len(), Some(1));
+	assert_eq!(local(&tag), Some("!".to_string()));
+}
+
+/// The empty tag is the empty text, and the lone bang is not.
+#[test]
+fn h04_is_matches_the_empty_text_only_for_the_empty_tag() {
+	assert!(Tag::verbatim(b"").is(b""));
+	assert!(!Tag::verbatim(b"!").is(b""));
+}
+
+/// `is` compares bytes, so bytes that are not UTF-8 match as they are.
+#[test]
+fn h05_is_compares_bytes_that_are_not_utf8() {
+	let tag = Tag::verbatim(&[0xC0, 0xAF]);
+	assert!(tag.is(&[0xC0, 0xAF]));
+	assert!(!tag.is(&[0xC0, 0xB0]));
+}
+
+/// A tag whose prefix is empty is its suffix, whatever the handle.
+#[test]
+fn h06_an_empty_prefix_leaves_the_suffix_as_the_whole_tag() {
+	let mut table = TagTable::default();
+	assert!(table.declare("!e!", b""));
+	let tag = table
+		.resolve("!e!", b"x".to_vec())
+		.expect("the handle is declared");
+	assert!(tag.is(b"x"));
+	assert!(!tag.is(b""));
+}
+
+#[test]
+fn h07_the_length_of_a_mebibyte_prefix_is_found_without_making_the_tag() {
+	let mut table = TagTable::default();
+	assert!(table.declare("!e!", &vec![b'p'; 1 << 20]));
+	let tag = table
+		.resolve("!e!", b"n".to_vec())
+		.expect("the handle is declared");
+	assert_eq!(tag.len(), (1 << 20) + 1);
+	assert_eq!(tag.len(), tag.to_bytes().len());
+}
+
+#[test]
+fn h08_a_mebibyte_of_bangs_is_a_local_name_of_its_length_found_without_a_copy() {
+	let mut table = TagTable::default();
+	assert!(table.declare("!e!", &vec![b'!'; 1 << 20]));
+	let tag = table
+		.resolve("!e!", b"a".to_vec())
+		.expect("the handle is declared");
+	assert_eq!(tag.local_name_len(), Some(1 << 20));
+}
+
+#[test]
+fn h09_a_local_name_of_a_prefix_with_a_multibyte_character_is_counted_in_bytes() {
+	let mut table = TagTable::default();
+	assert!(table.declare("!e!", "!é:".as_bytes()));
+	let tag = table
+		.resolve("!e!", b"a".to_vec())
+		.expect("the handle is declared");
+	assert_eq!(local(&tag), Some("é:a".to_string()));
+	assert_eq!(tag.local_name_len(), Some(4));
+}
+
+#[test]
+fn h10_an_empty_suffix_gives_the_length_of_the_prefix() {
+	let mut table = TagTable::default();
+	assert!(table.declare("!e!", b"x:"));
+	let tag = table
+		.resolve("!e!", Vec::new())
+		.expect("the handle is declared");
+	assert_eq!(tag.len(), 2);
+	assert_eq!(tag.len(), tag.to_bytes().len());
 }

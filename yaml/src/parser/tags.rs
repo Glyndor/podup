@@ -6,8 +6,22 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(test)]
+thread_local! {
+	/// The bytes the tests have seen judged as UTF-8 on this thread.
+	pub(crate) static JUDGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The handles every document has unless it declares them itself.
 const DEFAULTS: [(&str, &str); 2] = [("!", "!"), ("!!", "tag:yaml.org,2002:")];
+
+/// Whether `bytes` is UTF-8. The bytes are judged here and nowhere else, so the
+/// tests can count them.
+fn judged(bytes: &[u8]) -> bool {
+	#[cfg(test)]
+	JUDGED.with(|judged| judged.set(judged.get().saturating_add(bytes.len())));
+	std::str::from_utf8(bytes).is_ok()
+}
 
 /// A tag of a node: the prefix its handle stood for, and the suffix that
 /// followed the handle. The prefix is shared with the table of the document
@@ -15,20 +29,42 @@ const DEFAULTS: [(&str, &str); 2] = [("!", "!"), ("!!", "tag:yaml.org,2002:")];
 /// copy; the events of a document keep the prefix alive after the table has
 /// forgotten it. A verbatim tag has no prefix and holds its whole text as the
 /// suffix.
+///
+/// The tag also keeps whether it names a local type, judged once when it is
+/// made: its first byte is `!` and its prefix and suffix are each UTF-8. The
+/// prefix is judged once by the table when it is declared, so a node costs its
+/// suffix and not the prefix it shares.
 #[derive(Clone, Debug)]
 pub struct Tag {
 	prefix: Option<Arc<[u8]>>,
 	suffix: Vec<u8>,
+	local: bool,
 }
 
 impl Tag {
+	/// A tag from its parts. `prefix_utf8` is the judgement the table made of
+	/// the prefix when it was declared; a verbatim tag has no prefix to judge.
+	fn new(prefix: Option<(Arc<[u8]>, bool)>, suffix: Vec<u8>) -> Self {
+		let (prefix, prefix_utf8) = match prefix {
+			Some((prefix, utf8)) => (Some(prefix), utf8),
+			None => (None, true),
+		};
+		let first = prefix
+			.as_deref()
+			.and_then(|prefix| prefix.first())
+			.or(suffix.first());
+		let local = first == Some(&b'!') && prefix_utf8 && judged(&suffix);
+		Tag {
+			prefix,
+			suffix,
+			local,
+		}
+	}
+
 	/// A verbatim tag: the text is the suffix, and there is no prefix.
 	#[cfg(test)]
 	pub(crate) fn verbatim(text: &[u8]) -> Self {
-		Tag {
-			prefix: None,
-			suffix: text.to_vec(),
-		}
+		Tag::new(None, text.to_vec())
 	}
 
 	/// The whole tag as bytes. The bytes are made on request: a tag holds its
@@ -57,19 +93,24 @@ impl Tag {
 			.saturating_add(self.suffix.len())
 	}
 
+	/// Whether the first byte of the whole tag is `!`, read without making the
+	/// tag.
+	pub fn starts_with_bang(&self) -> bool {
+		self.bytes().next() == Some(&b'!')
+	}
+
 	/// Whether the whole tag is exactly `text`, found without making it.
 	pub fn is(&self, text: &[u8]) -> bool {
 		self.bytes().eq(text.iter())
 	}
 
-	/// The length of [`Tag::local_name`], found without building it. The prefix
-	/// and the suffix each hold whole characters, so they are checked apart.
+	/// The length of [`Tag::local_name`], found without building it. Whether the
+	/// tag names a local type was judged when it was made, so this is constant
+	/// in the length of the prefix.
 	pub fn local_name_len(&self) -> Option<usize> {
-		if self.bytes().next() != Some(&b'!') {
+		if !self.local {
 			return None;
 		}
-		std::str::from_utf8(self.prefix.as_deref().unwrap_or_default()).ok()?;
-		std::str::from_utf8(&self.suffix).ok()?;
 		let length = self.len();
 		Some(if length == 1 {
 			1
@@ -117,11 +158,18 @@ impl PartialEq for Tag {
 
 impl Eq for Tag {}
 
+/// A handle's prefix, with whether it is UTF-8, judged when it is declared.
+#[derive(Clone, Debug)]
+struct Prefix {
+	bytes: Arc<[u8]>,
+	utf8: bool,
+}
+
 /// Handle to prefix. A hash table with the standard random seed, so that many
 /// directives cost linear time and cannot be made to collide.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TagTable {
-	prefixes: HashMap<String, Arc<[u8]>>,
+	prefixes: HashMap<String, Prefix>,
 }
 
 impl TagTable {
@@ -130,7 +178,10 @@ impl TagTable {
 	pub(crate) fn declare(&mut self, handle: &str, prefix: &[u8]) -> bool {
 		match self.prefixes.entry(handle.to_owned()) {
 			Entry::Vacant(slot) => {
-				slot.insert(Arc::from(prefix));
+				slot.insert(Prefix {
+					bytes: Arc::from(prefix),
+					utf8: judged(prefix),
+				});
 				true
 			}
 			Entry::Occupied(_) => false,
@@ -153,16 +204,13 @@ impl TagTable {
 	/// bytes of a whole tag are one `Tag::to_bytes` away.
 	pub(crate) fn resolve(&self, handle: &str, suffix: Vec<u8>) -> Option<Tag> {
 		if handle.is_empty() {
-			return Some(Tag {
-				prefix: None,
-				suffix,
-			});
+			return Some(Tag::new(None, suffix));
 		}
 		let prefix = self.prefixes.get(handle)?;
-		Some(Tag {
-			prefix: Some(Arc::clone(prefix)),
+		Some(Tag::new(
+			Some((Arc::clone(&prefix.bytes), prefix.utf8)),
 			suffix,
-		})
+		))
 	}
 
 	/// Forget every handle, at the end of a document. The table is replaced

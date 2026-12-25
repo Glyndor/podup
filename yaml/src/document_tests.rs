@@ -11,11 +11,11 @@ fn collect(mut loader: Loader<'_>) -> Vec<Document> {
 	documents
 }
 
-fn documents(input: &str, limits: Limits) -> Vec<Document> {
+pub(super) fn documents(input: &str, limits: Limits) -> Vec<Document> {
 	collect(Loader::new(input, limits))
 }
 
-fn with_expanded_bytes(bytes: usize) -> Limits {
+pub(super) fn with_expanded_bytes(bytes: usize) -> Limits {
 	Limits {
 		expanded_bytes: Some(bytes),
 		..Limits::default()
@@ -45,7 +45,7 @@ fn line(node: &Node) -> String {
 }
 
 /// The lines of every node of the document, joined by commas.
-fn shape(document: &Document) -> String {
+pub(super) fn shape(document: &Document) -> String {
 	(0..document.len())
 		.filter_map(|at| document.event(at))
 		.map(|(node, _)| line(node))
@@ -54,7 +54,7 @@ fn shape(document: &Document) -> String {
 }
 
 /// The message, the line and the column of the document's error.
-fn error_of(document: &Document) -> (String, usize, usize) {
+pub(super) fn error_of(document: &Document) -> (String, usize, usize) {
 	let error = document.error().expect("an error");
 	let location = error.location().expect("a location");
 	(error.to_string(), location.line(), location.column())

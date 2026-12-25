@@ -220,3 +220,7 @@ fn boxed(
 #[cfg(test)]
 #[path = "document_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "document_nodes_tests.rs"]
+mod nodes_tests;

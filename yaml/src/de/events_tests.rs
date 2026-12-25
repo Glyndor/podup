@@ -1,5 +1,6 @@
 use super::*;
 use crate::document::Loader;
+use crate::error::{RECURSION_LIMIT_EXCEEDED, REPETITION_LIMIT_EXCEEDED};
 
 /// The document of `input`, read with the default limits.
 fn document(input: &str) -> Document {
@@ -111,4 +112,170 @@ fn e8_ignore_any_skips_a_collection_that_holds_an_alias_to_itself() {
 	let mut events = Events::new(&document, &Limits::default());
 	events.ignore_any().expect("skipped");
 	assert!(yaml_serde::from_str::<serde::de::IgnoredAny>(input).is_ok());
+}
+
+/// Read `count` nodes of `document`, and give back the events positioned after them.
+fn read_n<'d>(events: &mut Events<'d>, count: usize) {
+	for _ in 0..count {
+		events.read().expect("a node");
+	}
+}
+
+#[test]
+fn r01_a_replay_that_fails_leaves_the_cursor_after_the_alias() {
+	let document = document("a: &x 1\nb: *x\n");
+	let mut events = Events::new(&document, &Limits::default());
+	read_n(&mut events, 5);
+	let error = events
+		.replay(0, |_| Err::<(), Error>(Error::value("boom", None)))
+		.expect_err("the visit fails");
+	assert_eq!(error.to_string(), "boom");
+	assert!(matches!(events.read(), Ok((Node::MappingEnd, _))));
+}
+
+#[test]
+fn r02_ignore_any_skips_the_value_of_a_key_and_no_more() {
+	let document = document("a: [1, 2]\nb: 3\n");
+	let mut events = Events::new(&document, &Limits::default());
+	read_n(&mut events, 2);
+	events.ignore_any().expect("skipped");
+	match events.read() {
+		Ok((Node::Scalar { value, .. }, _)) => assert_eq!(&**value, "b"),
+		other => panic!("{other:?}"),
+	}
+}
+
+#[test]
+fn r03_a_replay_visit_reads_the_anchored_node_itself() {
+	let document = document("a: &x [1, 2]\nb: *x\n");
+	let mut events = Events::new(&document, &Limits::default());
+	read_n(&mut events, 8);
+	let node = events
+		.replay(0, |events| events.read().map(|(node, _)| node.clone()))
+		.expect("replayed");
+	assert!(matches!(node, Node::SequenceStart { .. }));
+	assert!(matches!(events.read(), Ok((Node::MappingEnd, _))));
+}
+
+#[test]
+fn r04_a_replay_gives_back_no_depth_to_the_jump() {
+	let document = document("a: &x 1\nb: *x\n");
+	let limits = Limits {
+		depth: 1,
+		..Limits::default()
+	};
+	let mut events = Events::new(&document, &limits);
+	read_n(&mut events, 4);
+	events.enter(Mark::default()).expect("the first level");
+	let error = events
+		.replay(0, |events| events.enter(Mark::default()))
+		.expect_err("refused");
+	assert!(error.to_string().starts_with(RECURSION_LIMIT_EXCEEDED));
+}
+
+#[test]
+fn r05_an_unknown_anchor_gives_no_location_and_no_move() {
+	let document = document("a: &x 1\nb: *x\n");
+	let mut events = Events::new(&document, &Limits::default());
+	read_n(&mut events, 4);
+	let error = events.replay(9, |_| Ok(())).expect_err("unknown");
+	assert_eq!(error.to_string(), UNKNOWN_ANCHOR);
+	assert!(error.location().is_none());
+	assert!(matches!(events.read(), Ok((Node::Alias(0), _))));
+}
+
+#[test]
+fn r06_leave_frees_exactly_one_level() {
+	let document = document("a: 1\n");
+	let mut events = Events::new(&document, &Limits::default());
+	for _ in 0..128 {
+		events.enter(Mark::default()).expect("a level");
+	}
+	events.leave();
+	events.enter(Mark::default()).expect("the freed level");
+	let error = events.enter(Mark::default()).expect_err("refused");
+	assert!(error.to_string().starts_with(RECURSION_LIMIT_EXCEEDED));
+}
+
+#[test]
+fn r07_ignore_any_on_an_alias_consumes_only_that_node() {
+	let document = document("a: &x [1, 2]\nb: *x\n");
+	let mut events = Events::new(&document, &Limits::default());
+	read_n(&mut events, 7);
+	events.ignore_any().expect("skipped");
+	assert!(matches!(events.read(), Ok((Node::MappingEnd, _))));
+}
+
+#[test]
+fn r08_ignore_any_on_a_document_without_nodes_is_the_end_error() {
+	let document = Document::default();
+	let mut events = Events::new(&document, &Limits::default());
+	let error = events.ignore_any().expect_err("no node");
+	assert_eq!(error.to_string(), END_OF_STREAM);
+}
+
+#[test]
+fn r09_peek_does_not_move_the_cursor() {
+	let document = document("a: 1\n");
+	let mut events = Events::new(&document, &Limits::default());
+	let first = events.peek().expect("a node");
+	let second = events.peek().expect("a node");
+	assert!(matches!(first.0, Node::MappingStart { .. }));
+	assert_eq!(first.1.index, second.1.index);
+	assert!(matches!(events.read(), Ok((Node::MappingStart { .. }, _))));
+}
+
+#[test]
+fn r10_the_empty_stream_is_skipped_once_and_then_is_the_end() {
+	let document = document("");
+	let mut events = Events::new(&document, &Limits::default());
+	events.ignore_any().expect("the void node is skipped");
+	let error = events.read().expect_err("no node is left");
+	assert_eq!(error.to_string(), END_OF_STREAM);
+}
+
+#[test]
+fn r11_a_replay_inside_a_replay_returns_to_the_outer_alias() {
+	let document = document("a: &x 1\nb: &y 2\nc: *x\n");
+	let mut events = Events::new(&document, &Limits::default());
+	read_n(&mut events, 7);
+	let inner = events
+		.replay(0, |events| {
+			events.read()?;
+			events.replay(1, |events| {
+				events
+					.read()
+					.map(|(node, _)| matches!(node, Node::Scalar { value, .. } if &**value == "2"))
+			})
+		})
+		.expect("replayed");
+	assert!(inner);
+	assert!(matches!(events.read(), Ok((Node::MappingEnd, _))));
+}
+
+#[test]
+fn r12_a_replay_of_the_largest_anchor_id_is_unknown_and_moves_nothing() {
+	let document = document("a: &x 1\nb: *x\n");
+	let mut events = Events::new(&document, &Limits::default());
+	read_n(&mut events, 4);
+	let error = events.replay(usize::MAX, |_| Ok(())).expect_err("unknown");
+	assert_eq!(error.to_string(), UNKNOWN_ANCHOR);
+	assert!(matches!(events.read(), Ok((Node::Alias(0), _))));
+}
+
+#[test]
+fn r13_the_allowance_of_replays_is_spent_by_an_unknown_one_too() {
+	let document = document("a: &x 1\nb: *x\n");
+	let limits = Limits {
+		repetition_per_event: 1,
+		..Limits::default()
+	};
+	let mut events = Events::new(&document, &limits);
+	read_n(&mut events, 4);
+	assert!(events.replay(9, |_| Ok(())).is_err());
+	for _ in 0..5 {
+		events.replay(0, |_| Ok(())).expect("within the allowance");
+	}
+	let error = events.replay(0, |_| Ok(())).expect_err("refused");
+	assert_eq!(error.to_string(), REPETITION_LIMIT_EXCEEDED);
 }
