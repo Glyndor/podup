@@ -29,20 +29,23 @@ pub fn fit_cell(cell: &str, width: usize) -> String {
 
 /// Whether a character must be shown escaped rather than printed: a control
 /// character, or one that reorders or hides the text around it. The second
-/// group is the bidirectional marks, embeddings, overrides and isolates (a
-/// right-to-left override makes `web-evil` read as something else) and the
-/// zero-width spaces, joiners and byte order mark (two names that differ only
-/// by one look identical).
+/// group is the line separators, the bidirectional marks, embeddings, overrides
+/// and isolates (a right-to-left override makes `web-evil` read as something
+/// else), the zero-width spaces, joiners and byte order mark (two names that
+/// differ only by one look identical), the interlinear annotation marks and the
+/// tag block. The JSON form of a record escapes the same characters, so there is
+/// one list.
 pub fn is_terminal_unsafe(c: char) -> bool {
 	c.is_control()
 		|| matches!(
 			c,
 			'\u{61c}'
 				| '\u{200b}'..='\u{200f}'
-				| '\u{202a}'..='\u{202e}'
-				| '\u{2060}'..='\u{2064}'
-				| '\u{2066}'..='\u{2069}'
+				| '\u{2028}'..='\u{202e}'
+				| '\u{2060}'..='\u{2069}'
 				| '\u{feff}'
+				| '\u{fff9}'..='\u{fffb}'
+				| '\u{e0000}'..='\u{e007f}'
 		)
 }
 

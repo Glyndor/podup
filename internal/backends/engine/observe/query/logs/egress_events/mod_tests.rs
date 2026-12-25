@@ -3,16 +3,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 
-const LISTENING: &str = "{\"v\":1,\"time\":1,\"event\":\"listening\",\"doors\":1}\n";
+pub(super) const LISTENING: &str = "{\"v\":1,\"time\":1,\"event\":\"listening\",\"doors\":1}\n";
 
-fn denied(time: u64) -> String {
+pub(super) fn denied(time: u64) -> String {
 	format!(
         "{{\"v\":1,\"time\":{time},\"event\":\"connect\",\"host\":\"b.example\",\"port\":443,\"verdict\":\"denied\",\"reason\":\"rule\"}}\n"
     )
 }
 
 /// `web` and `api` declare egress, `db` does not.
-fn project(web_extra: &str) -> ComposeFile {
+pub(super) fn project(web_extra: &str) -> ComposeFile {
 	let yaml = format!(
         "services:\n  web:\n    image: alpine\n    networks: [inner]\n{web_extra}    x-podup-egress:\n      - host: a.example\n  api:\n    image: alpine\n    networks: [inner]\n    x-podup-egress:\n      - host: a.example\n  db:\n    image: alpine\n    networks: [inner]\nnetworks:\n  inner:\n    internal: true\n"
     );
@@ -22,20 +22,22 @@ fn project(web_extra: &str) -> ComposeFile {
 	file
 }
 
-fn entry(service: &str, state: &str) -> String {
+/// The listing entry of a proxy container: its ID is `id-<service>`.
+pub(super) fn entry(service: &str, state: &str) -> String {
 	format!(
 		r#"{{"Id":"id-{service}","Names":["/proj-{service}-1"],"State":"{state}","Labels":{{"podup.project":"proj","podup.service":"{service}"}}}}"#
 	)
 }
 
-/// The log as stdout frames of at most 100 bytes, so lines are split between
-/// frames and every length byte is ASCII.
-fn frames(log: &str) -> String {
+/// The log as frames of one stream at most 100 bytes long, so lines are split
+/// between frames and every length byte is ASCII. `stream` is `\u{1}` for
+/// stdout and `\u{2}` for stderr.
+pub(super) fn frames_of(stream: char, log: &str) -> String {
 	log.as_bytes()
 		.chunks(100)
 		.map(|chunk| {
 			format!(
-				"\u{1}\0\0\0\0\0\0{}{}",
+				"{stream}\0\0\0\0\0\0{}{}",
 				char::from(chunk.len() as u8),
 				std::str::from_utf8(chunk).unwrap()
 			)
@@ -43,7 +45,12 @@ fn frames(log: &str) -> String {
 		.collect()
 }
 
-fn fake(containers: &[String], logs: Vec<(&'static str, String)>) -> FakePodman {
+/// The log as stdout frames.
+pub(super) fn frames(log: &str) -> String {
+	frames_of('\u{1}', log)
+}
+
+pub(super) fn fake(containers: &[String], logs: Vec<(&'static str, String)>) -> FakePodman {
 	let listing = format!("[{}]", containers.join(","));
 	fake_podman::start(move |_, target| {
 		if target.contains("/containers/json") {
@@ -51,7 +58,7 @@ fn fake(containers: &[String], logs: Vec<(&'static str, String)>) -> FakePodman 
 		}
 		let found = logs
 			.iter()
-			.find(|(name, _)| target.contains(&format!("/containers/proj-{name}-1/logs")));
+			.find(|(name, _)| target.contains(&format!("/containers/id-{name}/logs")));
 		match found {
 			Some((_, log)) => (200, frames(log)),
 			None => (404, r#"{"message":"no such container"}"#.to_string()),
@@ -59,7 +66,7 @@ fn fake(containers: &[String], logs: Vec<(&'static str, String)>) -> FakePodman 
 	})
 }
 
-fn window(follow: bool, since: Option<&str>, until: Option<&str>) -> LogsOptions {
+pub(super) fn window(follow: bool, since: Option<&str>, until: Option<&str>) -> LogsOptions {
 	LogsOptions::new(
 		follow,
 		None,
@@ -69,7 +76,7 @@ fn window(follow: bool, since: Option<&str>, until: Option<&str>) -> LogsOptions
 	)
 }
 
-async fn read(
+pub(super) async fn read(
 	fake: &FakePodman,
 	file: &ComposeFile,
 	services: &[&str],
@@ -87,16 +94,16 @@ async fn read(
 	(out, result)
 }
 
-fn all() -> LogsOptions {
+pub(super) fn all() -> LogsOptions {
 	window(false, None, None)
 }
 
-fn requests(fake: &FakePodman) -> Vec<String> {
+pub(super) fn requests(fake: &FakePodman) -> Vec<String> {
 	fake.requests.lock().unwrap().clone()
 }
 
 #[tokio::test]
-async fn records_of_two_proxies_keep_the_order_of_the_file() {
+async fn records_of_two_proxies_are_in_time_order() {
 	let fake = fake(
 		&[
 			entry("web-egress", "running"),
@@ -111,17 +118,17 @@ async fn records_of_two_proxies_keep_the_order_of_the_file() {
 	result.unwrap();
 	assert_eq!(out.len(), 2, "{out:?}");
 	assert!(
-		out[0].contains(r#""time":200,"project":"proj","service":"web""#),
+		out[0].contains(r#""time":100,"project":"proj","service":"api""#),
 		"{out:?}"
 	);
 	assert!(
-		out[1].contains(r#""time":100,"project":"proj","service":"api""#),
+		out[1].contains(r#""time":200,"project":"proj","service":"web""#),
 		"{out:?}"
 	);
 }
 
 #[tokio::test]
-async fn one_log_is_printed_in_the_order_it_holds() {
+async fn one_log_is_printed_in_time_order() {
 	let dropped = "{\"v\":1,\"time\":300,\"event\":\"dropped\",\"lines\":2}\n";
 	let fake = fake(
 		&[entry("web-egress", "running")],
@@ -131,11 +138,11 @@ async fn one_log_is_printed_in_the_order_it_holds() {
 	result.unwrap();
 	assert_eq!(out.len(), 2, "{out:?}");
 	assert!(
-		out[0].contains(r#""time":300"#) && out[0].contains("lines_dropped"),
+		out[0].contains(r#""time":100"#) && out[0].contains("egress_denied"),
 		"{out:?}"
 	);
 	assert!(
-		out[1].contains(r#""time":100"#) && out[1].contains("egress_denied"),
+		out[1].contains(r#""time":300"#) && out[1].contains("lines_dropped"),
 		"{out:?}"
 	);
 }
@@ -281,7 +288,7 @@ async fn another_project_and_a_one_off_are_not_read() {
 }
 
 /// The first listing says running; later ones say `after`.
-fn followed(after: &'static str) -> FakePodman {
+pub(super) fn followed(after: &'static str) -> FakePodman {
 	let listings = AtomicUsize::new(0);
 	let log = frames(&format!("{LISTENING}{}", denied(5)));
 	fake_podman::start(move |_, target| {
@@ -317,7 +324,7 @@ async fn a_followed_log_that_ends_while_running_is_an_error() {
 
 /// Two proxies: `web` (first in the file) and `api`. `web` answers its log
 /// request with `web_status`; `api` answers with one denied line.
-fn two_proxies(web_status: u16) -> FakePodman {
+pub(super) fn two_proxies(web_status: u16) -> FakePodman {
 	let listing = format!(
 		"[{},{}]",
 		entry("web-egress", "running"),
@@ -327,7 +334,7 @@ fn two_proxies(web_status: u16) -> FakePodman {
 	fake_podman::start(move |_, target| {
 		if target.contains("/containers/json") {
 			(200, listing.clone())
-		} else if target.contains("/containers/proj-web-egress-1/logs") {
+		} else if target.contains("/containers/id-web-egress/logs") {
 			(
 				web_status,
 				r#"{"message":"answered by the test"}"#.to_string(),
@@ -377,10 +384,9 @@ async fn the_window_is_the_engines_and_a_record_keeps_its_own_time() {
 		out[0].contains(r#""time":5,"project":"proj","service":"web""#),
 		"{out:?}"
 	);
-	assert!(requests(&fake)
-		.iter()
-		.any(|r| r.contains("/containers/proj-web-egress-1/logs")
-			&& r.contains("&since=10m&until=-1m")));
+	assert!(requests(&fake).iter().any(
+		|r| r.contains("/containers/id-web-egress/logs") && r.contains("&since=10m&until=-1m")
+	));
 }
 
 #[tokio::test]
@@ -402,3 +408,6 @@ async fn a_gap_known_before_the_reads_is_printed_before_a_later_proxy_fails() {
 		"{out:?}"
 	);
 }
+
+/// A line of web with no time: malformed, so it is untimed.
+pub(super) const UNTIMED: &str = "{\"v\":1,\"event\":\"connect\",\"host\":\"a\",\"port\":1,\"verdict\":\"denied\",\"reason\":\"rule\"}\n";

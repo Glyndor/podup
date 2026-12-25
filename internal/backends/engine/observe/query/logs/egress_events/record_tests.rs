@@ -1,7 +1,7 @@
 use super::*;
 
 /// Every record of a whole log, as JSON.
-fn read(from_start: bool, log: &str) -> Vec<String> {
+pub(super) fn read(from_start: bool, log: &str) -> Vec<String> {
 	let mut lines = Lines::new("demo", "web", from_start, false, false);
 	let mut records = lines.push(log.as_bytes());
 	records.extend(lines.finish());
@@ -11,10 +11,10 @@ fn read(from_start: bool, log: &str) -> Vec<String> {
 		.collect()
 }
 
-const DENIED: &str = r#"{"v":1,"time":1766000000,"event":"connect","client":"10.89.0.5","host":"api.example.com","port":443,"verdict":"denied","reason":"rule","up":0,"down":0,"secs":0}
+pub(super) const DENIED: &str = r#"{"v":1,"time":1766000000,"event":"connect","client":"10.89.0.5","host":"api.example.com","port":443,"verdict":"denied","reason":"rule","up":0,"down":0,"secs":0}
 "#;
-const DENIED_OUT: &str = r#"{"v":1,"event":"egress_denied","time":1766000000,"project":"demo","service":"web","host":"api.example.com","port":443,"reason":"rule"}"#;
-const LISTENING: &str = r#"{"v":1,"time":1,"event":"listening","doors":2}
+pub(super) const DENIED_OUT: &str = r#"{"v":1,"event":"egress_denied","time":1766000000,"project":"demo","service":"web","host":"api.example.com","port":443,"reason":"rule"}"#;
+pub(super) const LISTENING: &str = r#"{"v":1,"time":1,"event":"listening","doors":2}
 "#;
 
 #[test]
@@ -101,19 +101,25 @@ const UNKNOWN: &str = r#"{"v":2,"time":1,"event":"connect"}
 fn unknown_versions_and_kinds_are_counted_once() {
 	assert_eq!(
 		read(false, UNKNOWN),
-		[r#"{"v":1,"event":"egress_skipped","project":"demo","service":"web","lines":4}"#]
+		[
+			r#"{"v":1,"event":"egress_skipped","project":"demo","service":"web","reason":"unknown_kind","lines":1}"#,
+			r#"{"v":1,"event":"egress_skipped","project":"demo","service":"web","reason":"unknown_verdict","detail":"lines with a verdict this podup does not read: a newer proxy wrote them, update podup","lines":1}"#,
+			r#"{"v":1,"event":"egress_skipped","project":"demo","service":"web","reason":"line_version_2","detail":"lines written in format version 2, which this podup does not read: update podup","lines":1}"#,
+			r#"{"v":1,"event":"egress_skipped","project":"demo","service":"web","reason":"no_usable_version","lines":1}"#,
+		]
 	);
 }
 
 #[test]
-fn a_live_read_reports_the_first_skipped_line_at_once() {
+fn a_live_read_reports_the_first_skipped_line_of_each_class_at_once() {
 	let mut lines = Lines::new("demo", "web", false, false, true);
 	let first = lines.push(UNKNOWN.as_bytes());
-	assert_eq!(first.len(), 1);
-	assert!(first[0].json().unwrap().ends_with(r#""lines":1}"#));
+	assert_eq!(first.len(), 4, "one per class");
+	assert!(first
+		.iter()
+		.all(|record| record.json().unwrap().ends_with(r#""lines":1}"#)));
 	let rest = lines.finish();
-	assert_eq!(rest.len(), 1);
-	assert!(rest[0].json().unwrap().ends_with(r#""lines":3}"#));
+	assert!(rest.is_empty(), "every line was one of the four first ones");
 }
 
 #[test]
@@ -147,7 +153,9 @@ fn a_hostile_host_is_escaped_in_both_forms() {
 	let mut lines = Lines::new("demo", "web", false, false, false);
 	let records = lines.push(log.as_bytes());
 	let json = records[0].json().unwrap();
-	assert!(json.contains(r#""host":"a\\u{7}b""#), "{json}");
+	// The JSON carries the value the proxy wrote: the BEL is a control character,
+	// which JSON escapes as the value's own six-character escape.
+	assert!(json.contains(r#""host":"a\u0007b""#), "{json}");
 	assert!(records[0].row().contains(r"a\u{7}b"));
 	assert!(!json.contains('\u{7}') && !records[0].row().contains('\u{7}'));
 }
@@ -238,8 +246,8 @@ fn the_table_has_fixed_columns() {
 	assert_eq!(
 		Record::table_header(),
 		format!(
-			"{:<26} {:<24} {:<14} {:<40} {:<5} {:<18} LINES",
-			"TIME", "SERVICE", "EVENT", "HOST", "PORT", "REASON"
+			"{:<26} {:<24} {:<14} {:<40} {:<5} {:<18} {:<20} DETAIL",
+			"TIME", "SERVICE", "EVENT", "HOST", "PORT", "REASON", "LINES"
 		)
 	);
 	let mut lines = Lines::new("demo", "web", false, false, false);
@@ -361,7 +369,7 @@ fn a_carriage_return_counts_toward_the_line_bound() {
 	);
 }
 
-const MALFORMED_ONE: &str = r#"{"v":1,"event":"egress_gap","project":"demo","service":"web","reason":"malformed_line","lines":1}"#;
+pub(super) const MALFORMED_ONE: &str = r#"{"v":1,"event":"egress_gap","project":"demo","service":"web","reason":"malformed_line","lines":1}"#;
 
 fn host_line(host: &str) -> String {
 	format!(
@@ -401,7 +409,9 @@ fn a_first_line_of_another_version_from_the_start_is_one_skipped_count() {
 "#;
 	assert_eq!(
 		read(true, log),
-		[r#"{"v":1,"event":"egress_skipped","project":"demo","service":"web","lines":1}"#]
+		[
+			r#"{"v":1,"event":"egress_skipped","project":"demo","service":"web","reason":"line_version_2","detail":"lines written in format version 2, which this podup does not read: update podup","lines":1}"#
+		]
 	);
 }
 
@@ -457,7 +467,10 @@ fn a_line_separator_in_a_reason_gives_valid_json_and_a_whole_table_row() {
 	let records = lines.push(log.as_bytes());
 	let json = records[0].json().unwrap();
 	let value: Value = serde_json::from_str(&json).unwrap();
-	assert_eq!(value["reason"], "a?b?c", "{json}");
+	// The value is kept; the JSON writes the separators as escapes, so the
+	// record stays on one line.
+	assert_eq!(value["reason"], "a\u{2028}b\u{2029}c", "{json}");
+	assert!(json.contains(r"a\u2028b\u2029c"), "{json}");
 	assert!(!json.contains('\u{2028}') && !json.contains('\u{2029}'));
 	let row = records[0].row();
 	assert!(
