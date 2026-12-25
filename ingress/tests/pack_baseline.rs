@@ -232,8 +232,12 @@ const NAMED: &[(&str, &str)] = &[
 		"base.invalid-utf8",
 	),
 	(
-		"GET /.git::$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		"GET /.git::$INDEX_ROOT HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		"base.repository-stream",
+	),
+	(
+		"GET /index.html::$data HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		"base.alternate-stream",
 	),
 	(
 		"GET //login HTTP/1.1\r\nHost: www.example.com\r\n\r\n",

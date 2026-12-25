@@ -6,8 +6,9 @@ use crate::policy::{Clause, Form, PathTest, Policy, Source, SourceKind};
 /// The policy of the operator the tests compose with the pack.
 const P0: &str = "podup-ingress 1\nlisten 8080\nupstream app 3000\npublic-host www.example.com\n";
 
-/// The ids of the eleven deny rules of the baseline, in the order the judge reads them.
-const DENY_IDS: [&str; 11] = [
+/// The ids of the twelve deny rules of the baseline, in the order the judge reads them.
+const DENY_IDS: [&str; 12] = [
+	"base.alternate-stream",
 	"base.dot-segment",
 	"base.double-encoding",
 	"base.double-slash",
@@ -112,6 +113,10 @@ fn every_rule_of_the_baseline_carries_the_clause_it_names() {
 		clauses,
 		[
 			(
+				"base.alternate-stream".to_string(),
+				Clause::Path(PathTest::SegmentSuffix, vec!["::$data".to_string()])
+			),
+			(
 				"base.dot-segment".to_string(),
 				Clause::Form(Form::DotSegment)
 			),
@@ -148,7 +153,10 @@ fn every_rule_of_the_baseline_carries_the_clause_it_names() {
 			),
 			(
 				"base.repository-stream".to_string(),
-				Clause::Path(PathTest::SegmentSuffix, vec!["::$data".to_string()])
+				Clause::Path(
+					PathTest::SegmentPrefix,
+					vec![".git:".to_string(), ".svn:".to_string(), ".hg:".to_string()]
+				)
 			),
 			(
 				"base.source-map".to_string(),
@@ -188,7 +196,7 @@ fn an_excepted_rule_leaves_the_policy() {
 		.collect();
 	assert_eq!(
 		ids, want,
-		"the ten rules that stay are not the ones left in order"
+		"the eleven rules that stay are not the ones left in order"
 	);
 }
 
@@ -406,7 +414,7 @@ fn the_baseline_strips_exactly_the_fifteen_identity_headers() {
 }
 
 #[test]
-fn an_exception_removes_the_strip_and_keeps_the_eleven_deny_rules() {
+fn an_exception_removes_the_strip_and_keeps_the_twelve_deny_rules() {
 	let text = format!("{P0}except base.client-identity test\n");
 	let policy = Policy::compose(&[operator(&text), baseline()]).expect("the two compose");
 	assert!(
@@ -478,7 +486,7 @@ fn the_rules_are_lf_text_without_trailing_blanks() {
 }
 
 #[test]
-fn the_pack_composed_first_gives_the_same_eleven_ids() {
+fn the_pack_composed_first_gives_the_same_twelve_ids() {
 	let policy = Policy::compose(&[baseline(), operator(P0)]).expect("the two compose");
 	let ids: Vec<&str> = policy.denies.iter().map(|rule| rule.id.as_str()).collect();
 	assert_eq!(ids, DENY_IDS);

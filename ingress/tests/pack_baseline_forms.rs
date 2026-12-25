@@ -40,27 +40,120 @@ const FORMS: &[(&str, u16, &str)] = &[
 		403,
 		"base.repository",
 	),
-	// The alternate-stream name of a repository directory on an NTFS upstream. The 8.3 short name (.GIT~1) is not
-	// modelled and stays open by decision.
+	// Every NTFS stream of a repository folder: the folder's name followed by a colon, whatever follows the colon. The
+	// 8.3 short name (.GIT~1) is not modelled and stays open by decision.
+	// A repository folder with the ::$DATA stream is also a segment that ends in ::$DATA, so base.alternate-stream, which
+	// sorts before base.repository-stream, names it.
 	(
 		"GET /.git::$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		403,
-		"base.repository-stream",
+		"base.alternate-stream",
 	),
 	(
 		"GET /.svn::$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		403,
-		"base.repository-stream",
+		"base.alternate-stream",
 	),
 	(
 		"GET /a/.hg::$DATA/x HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		403,
+		"base.alternate-stream",
+	),
+	(
+		"GET /.git::$DATA/config HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.alternate-stream",
+	),
+	(
+		"GET /.git%3a%3a$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.alternate-stream",
+	),
+	(
+		"GET /.git::$INDEX_ALLOCATION HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
 		"base.repository-stream",
 	),
-	// A bare trailing colon names no segment the rules read: `.git:` is not `.git`, and no rule ends in a colon. The
-	// model does not read NTFS stream syntax beyond the `::$DATA` suffix, so this passes on the model's terms.
+	(
+		"GET /.git::$INDEX_ROOT HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
+	(
+		"GET /.git:$I30:$INDEX_ALLOCATION/config HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
+	(
+		"GET /.GIT:$i30:$index_allocation/HEAD HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
+	(
+		"GET /.git%3A$I30%3A$INDEX_ALLOCATION/config HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
+	(
+		"GET /a/.svn:x HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
+	(
+		"GET /.hg: HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
 	(
 		"GET /.git: HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
+	// The stream of a file is refused by its own rule.
+	(
+		"GET /app.js.map::$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.alternate-stream",
+	),
+	(
+		"GET /index.html::$data HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.alternate-stream",
+	),
+	// Names that hold a colon but are not a repository folder's stream pass. .gitignore and .github are not .git:.
+	(
+		"GET /.github/x HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	(
+		"GET /.gitignore HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	(
+		"GET /a:b HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	(
+		"GET /time/12:30 HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	(
+		"GET /urn:isbn:1 HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	(
+		"GET /x/git:y HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
+	),
+	// The invalid UTF-8 rule reads the decoded path, so a query is not read by it: /?q=%ff reaches the upstream.
+	(
+		"GET /?q=%ff HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		200,
 		"",
 	),
