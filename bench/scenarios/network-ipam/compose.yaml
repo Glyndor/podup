@@ -2,14 +2,14 @@
 # services, exercising network create + address assignment on up/down.
 services:
   a:
-    image: docker.io/library/alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    image: docker.io/library/alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     command: ["sleep", "3600"]
     init: true
     networks:
       app_net:
         ipv4_address: 10.137.0.10
   b:
-    image: docker.io/library/alpine@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    image: docker.io/library/alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     command: ["sleep", "3600"]
     init: true
     networks:
