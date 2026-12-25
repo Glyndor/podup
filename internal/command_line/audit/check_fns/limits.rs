@@ -55,3 +55,24 @@ pub fn check_no_memory_limit(name: &str, service: &Service, _file: &ComposeFile)
 		Vec::new()
 	}
 }
+
+/// `oom_kill_disable: true` turns the kernel's OOM killer off for the
+/// container: a process that runs past its memory limit hangs instead of
+/// being killed. On cgroups v2 the switch has no effect at all, so the key
+/// there promises a protection the runtime cannot deliver. Only an
+/// explicit `true` fires: an absent key and an explicit `false` both leave
+/// the OOM killer armed.
+///
+/// The cgroup version is not read here: the audit reads the compose file
+/// alone, and the answer does not depend on it.
+pub fn check_oom_kill_disable(name: &str, service: &Service, _file: &ComposeFile) -> Vec<Finding> {
+	if service.oom_kill_disable == Some(true) {
+		vec![finding(
+			name,
+			"oom_kill_disable",
+			"oom_kill_disable is true: where the kernel honours it, a container over its memory limit hangs instead of being killed; on cgroups v2 the switch has no effect",
+		)]
+	} else {
+		Vec::new()
+	}
+}

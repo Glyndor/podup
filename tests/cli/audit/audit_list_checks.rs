@@ -92,6 +92,12 @@ fn empty_dir() -> std::path::PathBuf {
 	dir
 }
 
+/// Whether a listing column holds one of the four severity words the audit
+/// prints: the same scale in the table and in the JSON listing.
+fn is_severity(column: &str) -> bool {
+	matches!(column, "low" | "medium" | "high" | "critical")
+}
+
 #[test]
 fn audit_list_checks_table_works_in_an_empty_directory() {
 	// Drop into a tempdir that has no compose file. Without `--list-checks`
@@ -108,11 +114,11 @@ fn audit_list_checks_table_works_in_an_empty_directory() {
 		String::from_utf8_lossy(&out.stdout),
 	);
 	let stdout = String::from_utf8_lossy(&out.stdout);
-	// An always-on check is `<id>\t<description>`, exactly the two columns
-	// 5.9.6 printed, so a reader that takes the description with `cut -f2`
-	// keeps working. An opt-in check appends `\topt-in: <flag>` as a third
-	// column. A regression that emitted JSON, or inserted a column in the
-	// middle, fails here.
+	// An always-on check is `<id>\t<description>\t<severity>`, so a reader
+	// that takes the description with `cut -f2` keeps working. An opt-in
+	// check appends `\topt-in: <flag>` as a fourth column. A regression
+	// that emitted JSON, or inserted a column before the description,
+	// fails here.
 	let lines: Vec<&str> = stdout.lines().filter(|l| !l.is_empty()).collect();
 	assert!(
 		!lines.is_empty(),
@@ -120,10 +126,12 @@ fn audit_list_checks_table_works_in_an_empty_directory() {
 	);
 	for line in &lines {
 		let cols: Vec<&str> = line.split('\t').collect();
-		let opt_in_row = cols.len() == 3 && cols[2].starts_with("opt-in: --");
+		let always_on_row = cols.len() == 3 && is_severity(cols[2]);
+		let opt_in_row =
+			cols.len() == 4 && is_severity(cols[2]) && cols[3].starts_with("opt-in: --");
 		assert!(
-			cols.len() == 2 || opt_in_row,
-			"a row is `id<TAB>description`, or that plus `<TAB>opt-in: --flag`: {line:?}"
+			always_on_row || opt_in_row,
+			"a row is `id<TAB>description<TAB>severity`, or that plus `<TAB>opt-in: --flag`: {line:?}"
 		);
 		assert!(
 			!cols[0].is_empty() && !cols[1].is_empty(),
@@ -196,8 +204,9 @@ fn audit_list_checks_json_emits_object_per_entry_in_a_directory_with_no_compose(
 		!arr.is_empty(),
 		"`--list-checks --format json` produced an empty array: {stdout}"
 	);
-	let wanted_keys: std::collections::HashSet<&str> =
-		["description", "id", "opt_in"].into_iter().collect();
+	let wanted_keys: std::collections::HashSet<&str> = ["description", "id", "opt_in", "severity"]
+		.into_iter()
+		.collect();
 	for entry in arr {
 		let keys: std::collections::HashSet<&str> = entry
 			.as_object()
@@ -211,14 +220,17 @@ fn audit_list_checks_json_emits_object_per_entry_in_a_directory_with_no_compose(
 			.get("description")
 			.and_then(|s| s.as_str())
 			.unwrap_or_default();
+		let severity = entry
+			.get("severity")
+			.and_then(|s| s.as_str())
+			.unwrap_or_default();
 		assert!(
-			!id.is_empty() && !desc.is_empty(),
-			"empty id or description: {entry:?}"
+			!id.is_empty() && !desc.is_empty() && is_severity(severity),
+			"empty id or description, or an unknown severity: {entry:?}"
 		);
 	}
-	// The wildcard check is the only opt-in check the registry carries
-	// today; its `opt_in` field must name `--wildcard-binds` exactly
-	// (`#1881`). Every other entry must have `null`.
+	// The wildcard check's `opt_in` field must name `--wildcard-binds` exactly
+	// (`#1881`). Every other entry must have `null`, except the network checks.
 	let wildcard_entry = arr
 		.iter()
 		.find(|e| e.get("id").and_then(|s| s.as_str()) == Some("port_published_on_wildcard"))
@@ -228,9 +240,32 @@ fn audit_list_checks_json_emits_object_per_entry_in_a_directory_with_no_compose(
 		.and_then(|v| v.as_str())
 		.unwrap_or_else(|| panic!("wildcard `opt_in` must be a string: {wildcard_entry:?}"));
 	assert_eq!(opt_in, "--wildcard-binds");
+	// The network checks are opt-in too, each behind its own flag.
+	let network_flags = [
+		("default_network", "--default-network"),
+		("network_not_internal", "--network-not-internal"),
+		("external_network_unknown", "--external-network-unknown"),
+		("tmpfs_unbounded", "--extended-hardening"),
+		("mount_missing_hardening", "--extended-hardening"),
+		("custom_confinement_profile", "--extended-hardening"),
+		("custom_selinux_label", "--extended-hardening"),
+		("unmasked_system_paths", "--extended-hardening"),
+		("custom_dns", "--extended-hardening"),
+		("sysctl_override", "--extended-hardening"),
+		("ulimit_unbounded", "--extended-hardening"),
+		("undeclared_outbound", "--undeclared-outbound"),
+	];
 	for entry in arr {
 		let id = entry.get("id").and_then(|s| s.as_str()).unwrap_or_default();
 		if id == "port_published_on_wildcard" {
+			continue;
+		}
+		if let Some((_, flag)) = network_flags.iter().find(|(name, _)| *name == id) {
+			assert_eq!(
+				entry.get("opt_in").and_then(|v| v.as_str()),
+				Some(*flag),
+				"`{id}` must name its flag: {entry:?}"
+			);
 			continue;
 		}
 		let opt_in = entry
@@ -337,13 +372,14 @@ services:
     cap_add: [SYS_ADMIN]
     read_only: false
     cap_drop: []
-    security_opt: [seccomp=unconfined]
+    security_opt: [seccomp=unconfined, unmask=/proc/kcore]
     devices: [/dev/kvm]
     device_cgroup_rules: [\"c 1:3 mr\"]
     secrets: [shadow]
     pids_limit: null
     mem_limit: 256m
     memswap_limit: \"-1\"
+    oom_kill_disable: true
     init: false
     cpus: not-a-number
     userns_mode: null
@@ -355,19 +391,54 @@ services:
     ports:
       - \"5432:5432\"
       - \"0.0.0.0:6379:6379\"
+    networks: [shared]
     volumes:
       - /run/user/1000/podman/podman.sock:/sock
       - ../outside:/outside
+    tmpfs: [\"/run\"]
+    dns: [1.1.1.1]
+    sysctls: {net.ipv4.ip_forward: \"1\"}
+    ulimits: {nofile: -1}
+  dev_server:
+    image: node
+    command: [\"next\", \"dev\"]
+    ports: [\"3000:3000\", \"127.0.0.1:3001:3001\"]
+  unknown_dev_script:
+    image: node
+    command: [\"npm\", \"run\", \"dev\"]
+    ports: [\"3002:3000\"]
+  profiled:
+    image: alpine
+    x-podup-profile: hardened
+    networks: [shared]
   naked:
     image: alpine
+    security_opt: [apparmor=my-profile, label=type:my_t]
 secrets:
   shadow:
     file: /etc/shadow
+networks:
+  shared:
+    external: true
+x-podup-private-ports:
+  web: [\"5432/tcp\"]
 ";
 	let path = write_compose(body);
 	let p = path.to_str().unwrap();
 	let findings = Command::new(bin())
-		.args(["-f", p, "audit", "--format", "json", "--wildcard-binds"])
+		.args([
+			"-f",
+			p,
+			"audit",
+			"--format",
+			"json",
+			"--wildcard-binds",
+			"--default-network",
+			"--network-not-internal",
+			"--external-network-unknown",
+			"--extended-hardening",
+			"--undeclared-outbound",
+		])
 		.env_remove("COMPOSE_FILE")
 		.env_remove("NO_COLOR")
 		.output()
@@ -400,6 +471,57 @@ secrets:
 		 listing: {:?}\nfindings: {:?}",
 		listing_ids, findings_ids,
 	);
+}
+
+#[test]
+fn extended_hardening_is_opt_in_and_list_checks_rejects_it() {
+	let body = "services:\n  web:\n    image: nginx:1.27@sha256:0e7bb5afc7e5e22ee46c4f2cd4a8b3fa63ad3f5d5e5e5e5e5e5e5e5e5e5e5e5e\n    read_only: true\n    cap_drop: [ALL]\n    security_opt: [no-new-privileges:true, apparmor=my-profile, label=type:spc_t, unmask=/proc/kcore]\n    pids_limit: 200\n    mem_limit: 512m\n    memswap_limit: 512m\n    init: true\n    restart: unless-stopped\n    cpus: \"1\"\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      x-podman-on-failure: restart\n    userns_mode: auto\n    tmpfs: [\"/run\"]\n    volumes: [data:/data]\n    dns: [1.1.1.1]\n    sysctls: {net.ipv4.ip_forward: \"1\"}\n    ulimits: {nofile: -1}\nvolumes:\n  data: {}\n";
+	let path = write_compose(body);
+	let p = path.to_str().unwrap();
+	let without_flag = Command::new(bin())
+		.args(["-f", p, "audit", "--strict"])
+		.output()
+		.expect("audit without extended flag");
+	assert_eq!(without_flag.status.code(), Some(0));
+	let with_flag = Command::new(bin())
+		.args([
+			"-f",
+			p,
+			"audit",
+			"--strict",
+			"--extended-hardening",
+			"--format",
+			"json",
+		])
+		.output()
+		.expect("audit with extended flag");
+	assert_eq!(with_flag.status.code(), Some(1));
+	let json: serde_json::Value = serde_json::from_slice(&with_flag.stdout).expect("audit JSON");
+	let ids: std::collections::BTreeSet<&str> = json["findings"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.filter_map(|f| f["check"].as_str())
+		.collect();
+	assert_eq!(
+		ids,
+		[
+			"custom_confinement_profile",
+			"custom_dns",
+			"custom_selinux_label",
+			"mount_missing_hardening",
+			"sysctl_override",
+			"tmpfs_unbounded",
+			"ulimit_unbounded",
+			"unmasked_system_paths"
+		]
+		.into_iter()
+		.collect()
+	);
+	let _ = fs::remove_file(path);
+	let dir = empty_dir();
+	let usage = run_in(&dir, &["audit", "--extended-hardening", "--list-checks"]);
+	assert_eq!(usage.status.code(), Some(2));
 }
 
 // `--wildcard-binds` only affects an audit run, so combining it with

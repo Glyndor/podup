@@ -113,7 +113,7 @@ impl Engine {
 /// once the poller is shared, even though the message and the exit code are
 /// identical: an invisible break of a frozen public API.
 ///
-/// `wait_healthy` fails exactly three ways. Two carry cheap owned data and are
+/// `wait_healthy` fails exactly four ways. Three carry cheap owned data and are
 /// reconstructed exactly, so a caller sees the variant it saw before the poller
 /// was shared. A [`ComposeError::Podman`] transport error holds a non-`Clone`
 /// payload and cannot be rebuilt, so it keeps the transparent wrapper, which is
@@ -128,6 +128,15 @@ pub(in crate::backends::engine::lifecycle) fn unshare_readiness_error(
 		ComposeError::WaitServiceExited { container, code } => ComposeError::WaitServiceExited {
 			container: container.clone(),
 			code: *code,
+		},
+		ComposeError::WaitServiceOutOfMemory {
+			container,
+			code,
+			limit,
+		} => ComposeError::WaitServiceOutOfMemory {
+			container: container.clone(),
+			code: *code,
+			limit: *limit,
 		},
 		_ => ComposeError::DependencyNotReady(Arc::clone(shared)),
 	}

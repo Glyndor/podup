@@ -165,7 +165,7 @@ jobs:
     # debian-build lane exercised. tests/repository/workflows/workflow_debian_image.rs asserts
     # the two are the same value on every pull request, and pin-watch.yml
     # compares them with the digest the registry serves.
-    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+    container: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     permissions:
       contents: read
     strategy:
@@ -203,9 +203,9 @@ jobs:
           # with no hash, into a shell, and what it installed compiled the package that is
           # signed. Each sum is the one static.rust-lang.org serves for that version and
           # architecture, checked against the file itself on 2026-11-23.
-          RUSTUP_VERSION: "1.29.3"
-          RUSTUP_SHA256_AMD64: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
-          RUSTUP_SHA256_ARM64: 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+          RUSTUP_VERSION: "1.29.4"
+          RUSTUP_SHA256_AMD64: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+          RUSTUP_SHA256_ARM64: 62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
@@ -607,6 +607,13 @@ jobs:
           # here to read it from.
           gen_sbom "podup_${VERSION}_amd64.deb" x86_64-unknown-linux-musl  --no-default-features --features watch,completions
           gen_sbom "podup_${VERSION}_arm64.deb" aarch64-unknown-linux-musl --no-default-features --features watch,completions
+
+          # cargo-cyclonedx writes one file per workspace member. Only the SBOMs of
+          # the members that ship nowhere go: `yaml` is part of podup, whose SBOM
+          # lists it, and `egress`, `wire` and `ingress` ship in no artifact of this
+          # release (the proxies are not shipped by this workflow). The next step
+          # still refuses any other file.
+          rm -f egress/*.cdx.json yaml/*.cdx.json wire/*.cdx.json ingress/*.cdx.json
 
           cargo about generate about.hbs > NOTICES.html
 

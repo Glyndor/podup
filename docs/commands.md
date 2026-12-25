@@ -48,6 +48,12 @@ Create and start all services (or only the named ones, plus their transitive `de
 
 A container that already exists is left in place when two facts both hold: its recorded config hash equals what the compose file renders now, and the image it is bound to is still the image its service resolves to. Either changing replaces it. `--no-recreate` keeps an existing container regardless; `--force-recreate` replaces it regardless.
 
+When `up` replaces an existing container, the services that declare `depends_on.<service>.restart: true` on it are restarted once it is up again, as `restart` does; `--no-deps` turns that off.
+
+During this cascade, an optional service's restart failure is reported as a warning naming the service and does not fail `up`. A service is optional when it has at least one enabled dependent and every enabled dependent declares it `required: false`. A required restart failure fails `up`; downstream services in the cascade are skipped and reported once each, while independent branches still finish. A failed optional restart does not block later cascade services.
+
+Dependency restarts are not persisted across failed `up` runs. If `up` replaces a dependency and then fails while removing surplus replicas or listing containers for the restart cascade, its dependents may remain running without a restart. A failure while starting another service does not lose the cascade: the dependents of what was replaced still restart, and `up` returns the original error. A later `up` may keep the replacement unchanged and therefore does not recover the missed restart. After correcting the failure, run `podup restart DEPENDENCY` without `--no-deps` to restart that dependency and its dependents that declare `restart: true`.
+
 | Flag | Description | Default |
 |---|---|---|
 | `-d, --detach` | Run containers in the background. | off |
@@ -80,6 +86,8 @@ A container that already exists is left in place when two facts both hold: its r
 | `-y, --yes` | Accepted for compatibility. `up` never asks for confirmation, so there is nothing to answer. | off |
 
 `--wait` implies `-d` and checks every replica of each selected service. Each service is polled for its own budget (interval × retries + start_period). `--wait-timeout` is the whole budget of the wait, as it is for `start --wait`: it extends a service's budget when it is longer and ends the wait when it is spent. The pull, build and create before the wait are not part of it, and a `service_healthy` wait that gates a dependent inside `up` keeps its own budget. `docker compose up --wait --wait-timeout` does not extend the budget: it fails as soon as the runtime marks the container unhealthy (1.8 s with two retries and a 30 s timeout, measured against the same Podman 6.2.0 socket) and caps the wait at the timeout while retries remain.
+
+A container that ends while podup waits for it fails the wait instead of waiting out the budget. When Podman reports that the kernel killed it for running out of memory, the error says so and names `mem_limit`; raise it, or lower what the service uses. An exit code of 137 on its own only means SIGKILL, so it is reported as an exit code and nothing more is claimed. Podman keeps that fact only while the container exists and has not restarted since, so it is no history: a container that was removed and created again is no longer known to have been killed for memory.
 
 A service with no healthcheck is ready when it is running. If its restart policy can start it again (`always`, `unless-stopped` or `on-failure`), podup keeps reading it for three seconds and fails the wait when the restart count rises or the container is between two runs, so a service in a crash loop does not pass; the error names the container, the restarts and the last exit code. A one-shot under `restart: "no"` that ends with status 0 passes and one that ends with another status fails. `docker compose up --wait` reads the state once: against the same Podman 6.2.0 socket it returns 0 for `sh -c 'sleep 1; exit 3'` under `restart: unless-stopped`, and it fails with `exited (N)` for any container that has ended when it looks, a status 0 included, which podup accepts.
 

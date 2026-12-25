@@ -469,6 +469,39 @@ pub struct Service {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub use_api_socket: Option<bool>,
 
+	/// `x-podup-profile:` the hardened baseline this service opted into.
+	/// `hardened` is the only value; anything else is refused when the
+	/// file is read, naming this key.
+	#[serde(
+		default,
+		rename = "x-podup-profile",
+		skip_serializing_if = "Option::is_none"
+	)]
+	pub profile: Option<String>,
+
+	/// The service keys the raw document declared, for the ones a typed
+	/// `Vec` cannot tell absent from an explicit empty list: `cap_drop: []`
+	/// and an absent `cap_drop` are both an empty `Vec`. Recorded from the
+	/// raw YAML before the document is typed, and kept through every merge.
+	#[serde(skip)]
+	pub(crate) declared_keys: std::collections::HashSet<String>,
+
+	/// The keys the hardened profile filled in, with the value each one
+	/// got, in the order the profile fills them. Metadata about the fill,
+	/// not configuration: never serialized, so a rendered `config` shows
+	/// the values and not the bookkeeping.
+	#[serde(skip)]
+	pub(crate) profile_filled: Vec<(String, String)>,
+	/// `x-podup-egress:` lists the outbound destinations this service is allowed
+	/// to reach. Each entry is either `{host, ports}` or `{tcp: "host:port"}`.
+	/// Parsed into a typed list; nothing enforces it yet.
+	#[serde(
+		default,
+		rename = "x-podup-egress",
+		skip_serializing_if = "Option::is_none"
+	)]
+	pub egress: Option<Vec<EgressRule>>,
+
 	/// Keys present in the YAML that don't map to a known service field. Captured
 	/// (rather than silently dropped) so the parser can warn about likely typos
 	/// while still tolerating compose-spec `x-*` extensions and forward-compatible
@@ -483,6 +516,12 @@ pub struct Service {
 /// `x-`-prefixed key, parsed from the service's captured `unknown` map so the
 /// compose file stays portable to docker compose.
 pub const X_PODMAN_AUTOUPDATE: &str = "x-podman-autoupdate";
+
+/// `x-podup-profile` extension key, the hardened baseline a service opts
+/// into. Mirrors the `x-podup-egress` shape: a Compose-spec `x-`-prefixed
+/// key, parsed into a typed field so the file stays portable to
+/// docker compose.
+pub const X_PODUP_PROFILE: &str = "x-podup-profile";
 
 /// What Podman's `auto-update` does with a container carrying the
 /// `io.containers.autoupdate` label.
@@ -544,6 +583,36 @@ impl Service {
 		};
 		text.parse().map(Some)
 	}
+
+	/// The keys the hardened profile filled in, with the value each got.
+	pub(crate) fn profile_fills(&self) -> &[(String, String)] {
+		&self.profile_filled
+	}
+
+	/// Whether the raw document declared `key`. The presence a typed `Vec`
+	/// cannot carry: `cap_drop: []` and an absent `cap_drop` are the same
+	/// empty list.
+	pub(crate) fn declared(&self, key: &str) -> bool {
+		self.declared_keys.contains(key)
+	}
+}
+
+/// One entry of a service's `x-podup-egress:` list: a host with optional ports,
+/// or a single `host:port` written as `tcp:`. An unknown key inside an entry is
+/// a parse error, so a misspelt field cannot silently allow nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressRule {
+	/// `host:` is the destination host name or address.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub host: Option<String>,
+	/// `ports:` lists the TCP ports allowed on `host`.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub ports: Vec<u16>,
+	/// `tcp:` is a single `host:port` destination, the short form of
+	/// `{host, ports}`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tcp: Option<String>,
 }
 
 /// `credential_spec:` is the source of a Windows managed-service-account credential

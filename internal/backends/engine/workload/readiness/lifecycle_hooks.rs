@@ -28,13 +28,77 @@ impl Engine {
 		container_name: &str,
 		service: &crate::compose::types::Service,
 	) -> Result<()> {
-		for hook in &service.post_start {
-			self.run_lifecycle_hook(container_name, hook).await?;
+		if service.post_start.is_empty() {
+			return Ok(());
 		}
-		Ok(())
+		let budget = crate::engine::lifecycle::stop_deadline(self.grace_period_secs(service));
+		let run = async {
+			for hook in &service.post_start {
+				self.run_lifecycle_hook(container_name, hook).await?;
+			}
+			Ok(())
+		};
+		match budget {
+			Some(limit) => tokio::time::timeout(limit, run)
+				.await
+				.map_err(|_| hook_timeout(container_name, limit))?,
+			None => run.await,
+		}
 	}
 
 	pub(in crate::backends::engine) async fn run_lifecycle_hook(
+		&self,
+		container_name: &str,
+		hook: &LifecycleHook,
+	) -> Result<()> {
+		self.run_lifecycle_hook_within(container_name, hook, None)
+			.await
+	}
+
+	/// As [`Self::run_lifecycle_hook`], but the complete exec operation, including
+	/// creation, output and inspection, is bounded by `budget`. The client's read
+	/// timeout bounds the wait for the response head only: a stream's body is not
+	/// cut by it, so the hook's own command is what ends the read. `budget` is the
+	/// ceiling that stops a hook that never returns from holding the caller
+	/// forever. `None` leaves the operation uncapped, which is what a `-1` grace
+	/// asks for. A hook that runs past its budget is abandoned with a warning, and
+	/// the error it returns is the caller's to decide: the `pre_stop` callers ignore
+	/// it, and the `post_start` caller fails the service with it.
+	pub(in crate::backends::engine) async fn run_lifecycle_hook_within(
+		&self,
+		container_name: &str,
+		hook: &LifecycleHook,
+		budget: Option<std::time::Duration>,
+	) -> Result<()> {
+		let run = self.run_lifecycle_hook_unbounded(container_name, hook);
+		match budget {
+			Some(limit) => tokio::time::timeout(limit, run)
+				.await
+				.map_err(|_| hook_timeout(container_name, limit))?,
+			None => run.await,
+		}
+	}
+
+	/// Test-only counter of the frames a hook's output loop has decoded, so a
+	/// test can observe that output arrived without changing a production
+	/// signature. `increment` adds one and the call returns the running total.
+	#[cfg(all(test, unix))]
+	pub(in crate::backends::engine) fn hook_test_frame_count(increment: bool) -> usize {
+		std::thread_local! {
+			static COUNT: std::cell::Cell<usize> =
+				const { std::cell::Cell::new(0) };
+		}
+		COUNT.with(|count| {
+			if increment {
+				count.set(count.get() + 1);
+			}
+			count.get()
+		})
+	}
+
+	/// The operation itself, with no deadline: exec creation, the output loop and
+	/// the exit-code inspection. [`Self::run_lifecycle_hook_within`] bounds it.
+	async fn run_lifecycle_hook_unbounded(
 		&self,
 		container_name: &str,
 		hook: &LifecycleHook,
@@ -91,20 +155,30 @@ impl Engine {
 		// whole stream, which serialised the hook behind any other writer for
 		// its entire lifetime (#1369). Flush after each frame so output
 		// stays prompt.
-		while let Some(msg) = stream.next().await {
-			match msg.map_err(ComposeError::Podman)? {
-				LogOutput::StdOut { message } => {
-					let mut out = std::io::stdout().lock();
-					let _ = write_frame(&mut out, &message);
-					let _ = out.flush();
-				}
-				LogOutput::StdErr { message } => {
-					let mut err = std::io::stderr().lock();
-					let _ = write_frame(&mut err, &message);
-					let _ = err.flush();
+		// The loop ends only when the hook's command ends, so it is raced against
+		// the budget: a hook that never returns is abandoned instead of holding
+		// the caller forever.
+		let drained = async {
+			while let Some(msg) = stream.next().await {
+				let msg = msg.map_err(ComposeError::Podman)?;
+				#[cfg(all(test, unix))]
+				Self::hook_test_frame_count(true);
+				match msg {
+					LogOutput::StdOut { message } => {
+						let mut out = std::io::stdout().lock();
+						let _ = write_frame(&mut out, &message);
+						let _ = out.flush();
+					}
+					LogOutput::StdErr { message } => {
+						let mut err = std::io::stderr().lock();
+						let _ = write_frame(&mut err, &message);
+						let _ = err.flush();
+					}
 				}
 			}
-		}
+			Ok::<(), ComposeError>(())
+		};
+		drained.await?;
 
 		// A hook that exits non-zero must surface as an error (matching
 		// `Engine::run`): otherwise a failing `post_start` readiness/init step is
@@ -130,3 +204,20 @@ impl Engine {
 		Ok(())
 	}
 }
+
+/// The timeout error of a hook that outlives its budget. Warns, then returns the
+/// error the caller sees.
+fn hook_timeout(container_name: &str, limit: std::time::Duration) -> ComposeError {
+	tracing::warn!(
+		"lifecycle hook in {container_name} did not finish within {:.1}s; abandoned",
+		limit.as_secs_f64()
+	);
+	ComposeError::Build(format!(
+		"lifecycle hook in {container_name} did not finish within {:.1}s",
+		limit.as_secs_f64()
+	))
+}
+
+#[cfg(all(test, unix))]
+#[path = "lifecycle_hooks_tests.rs"]
+mod tests;

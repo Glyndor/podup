@@ -1,3 +1,28 @@
+podup (7.2.0) unstable; urgency=medium
+
+  * x-podup-egress: a service that declares it gets a proxy of its own, generated when the file is loaded. The service joins an internal network with no route out, the proxy is its only way to the internet, and the proxy enforces the rules the service declared. A tcp: destination written by name is resolved once, at up. A declaration that could not be enforced is refused at load, naming the service and the reason.
+  * Add the podup-egress program, which the generated proxy runs. It reads a rules file, serves HTTP proxy requests and TCP forwards, and writes JSON log lines. Private rules do not allow cloud metadata addresses. Its image is ghcr.io/glyndor/podup-egress.
+  * x-podup-profile: hardened fills in what a service does not declare: a read-only root with a tmpfs /tmp, cap_drop ALL, no-new-privileges, 512 MiB of memory, one CPU, 256 processes and restart on-failure:3. It never overrides a key the file writes, and a profiled service must name its networks.
+  * audit: findings carry a severity, critical, high, medium or low. The table shows each service's worst severity, and the JSON and --list-checks output include it.
+  * audit: --fail-on LEVEL exits 1 when a finding is at that level or above. --strict still fails on any finding.
+  * audit: x-podup-private-ports maps service names to private listeners, such as web: ["9000/tcp"]. Publishing one on the host, including loopback, raises a finding. Invalid declarations and shared network namespaces are reported too.
+  * audit: --default-network, --network-not-internal, --external-network-unknown and --undeclared-outbound each enable one opt-in check. The first three look at the networks a service joins; the last reports a service that reaches beyond the project without declaring x-podup-egress.
+  * audit: --extended-hardening adds opt-in checks of mounts, tmpfs sizes, custom seccomp, AppArmor and SELinux profiles, unmasked paths, DNS, sysctls and ulimits.
+  * audit: three checks that always run look for a development server, on a published port or on loopback, and for a package script the audit cannot read, so audit --strict can fail on files it previously passed. A profiled service with no user or no working healthcheck is reported.
+  * audit: a port whose host port the engine assigns now counts as published on every interface when no host IP is given. audit --strict can fail on files it previously passed. config, up, create, run, scale, watch, generate quadlet and autostart warn about these entries, including with --no-warn.
+  * audit: --strict and --fail-on decide the exit status even when the reader closes the pipe. podup audit --strict | head -1 exited 0 with findings in the report.
+  * up: after replacing a dependency, restart the kept running replicas of direct dependents that declare depends_on.<service>.restart: true. --no-deps turns this off. The progress output names these restarts as Restarted (dependency).
+  * up: dependents of what was replaced before a failure are restarted too, and up returns the first error afterwards. A replica the same run created is never restarted.
+  * Bound the whole run of lifecycle hooks, not only their output. The post_start hooks of a container share its stop grace plus 30 seconds, and its pre_stop hooks share a budget of their own on stop, down, restart and the dependency restarts of up. A hook that exceeds its deadline is abandoned with a warning and the command continues. A grace of -1 leaves the wait unlimited.
+  * A container the kernel killed for memory fails the wait with that reason and its limit instead of a generic exit, and audit reports oom_kill_disable.
+  * Refuse a compose file that has NEL, LINE SEPARATOR or PARAGRAPH SEPARATOR outside a quoted string, naming the character, its line and its column. config writes the three as escapes. A file that has one of them outside quotes and loaded before no longer loads.
+  * --remove-orphans keeps scaled replicas and one-off containers whose podup.service label names a service or job still declared in the file. Containers without that label are still compared by name.
+  * Add docs/php-deployment.md, a guide with a tested fixture: FPM stays private, the runtime image is immutable and uploads never execute.
+  * Update ureq to 3.6.0, which changes the rustls provider to AWS-LC in builds with self-update enabled. Debian packages omit that feature. The native binary size budget rises from 9.80 to 11.80 MiB.
+  * Update rustls to 0.23.49, ureq-proto to 0.7.2, hyper-util to 0.1.22, indexmap to 2.15.0, tar to 0.4.47, tokio to 1.54.2 and tracing to 0.1.45.
+
+ -- Glyndor <packages@glyndor.net>  Thu, 24 Dec 2026 08:49:53 -0500
+
 podup (7.1.1) unstable; urgency=medium
 
   * Logging: the filter behind RUST_LOG and the diagnostic lines are podup's own code now, and the tracing-subscriber dependency is gone. What RUST_LOG accepts and what the command prints do not change.

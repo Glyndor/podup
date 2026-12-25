@@ -27,6 +27,9 @@ The sources sit in `fuzz_targets/<group>/` (`compose`, `values`, `wire`, `host`,
 | `parse_version` | Release version parser behind the self-update comparison: no panic on a malformed tag |
 | `expected_digest` | `SHA256SUMS` manifest lookup: no panic, and the digest handed back is 64 hex characters |
 | `parse_latest_tag` | Release-metadata parser: no panic on a body that is not the expected JSON |
+| `egress_head` | Request head of the egress proxy (`CONNECT` and absolute-form HTTP): no panic, the head limit holds, and the head sent on carries no line of the client's making |
+| `ingress_policy` | Policy of the ingress filter: no panic, and an accepted policy keeps its rules sorted and its client table bounded |
+| `ingress_head` | Request path of the ingress filter: no panic, and a head sent on has one blank line, at its end |
 
 `audit_bind_path` compiles `internal/command_line/audit/check_sensitive_bind.rs` into the fuzz crate
 (`fuzz/support/audit`), because the audit lives in the `podup` binary and a fuzz crate cannot link a binary.

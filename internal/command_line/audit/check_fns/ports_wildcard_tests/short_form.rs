@@ -150,3 +150,47 @@ services:
 		"container-only must not fire: {findings:#?}"
 	);
 }
+
+/// An explicit wildcard with an empty host port (`0.0.0.0::9000`): the engine
+/// picks the host port, and the bind is still a wildcard publication. The
+/// reason names the engine-assigned port and never an empty value.
+#[test]
+fn audit_port_published_on_wildcard_flags_short_wildcard_with_empty_host() {
+	let yaml = r#"
+services:
+  web:
+    image: nginx
+    ports:
+      - "0.0.0.0::9000"
+"#;
+	let findings = report_for(yaml);
+	let reasons = wildcard_reasons(&findings);
+	assert_eq!(
+		reasons.len(),
+		1,
+		"one wildcard finding expected: {findings:#?}"
+	);
+	assert!(
+		reasons[0].contains("an engine-assigned host port"),
+		"reason must name the engine-assigned host port: {}",
+		reasons[0]
+	);
+}
+
+/// Malformed `[::]::` has neither a host port nor a container port: no
+/// wildcard finding, and no empty label anywhere.
+#[test]
+fn audit_port_published_on_wildcard_ignores_malformed_empty_mapping() {
+	let yaml = r#"
+services:
+  web:
+    image: nginx
+    ports:
+      - "0.0.0.0::"
+"#;
+	let findings = report_for(yaml);
+	assert!(
+		wildcard_reasons(&findings).is_empty(),
+		"malformed mapping must not fire: {findings:#?}"
+	);
+}

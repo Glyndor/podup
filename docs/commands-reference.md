@@ -134,40 +134,95 @@ Print one row per container listing every hardening gap the compose file leaves 
 
 Services and jobs are audited, along with each `pre_start` step. An init step is reported under `<name>/pre_start[i]`, so a step that asks for `privileged: true` or mounts a host path is a finding about that step.
 
-Default output is a table. Services without findings show `-`; a project with no findings prints `no findings`. `--format json` emits an object with a `findings` array (`{"findings":[]}` when empty). `--strict` exits 1 when findings are present, 0 otherwise.
+Default output is a table. Services without findings show `-`; a project with no findings prints `no findings`. `--format json` emits an object with a `findings` array (`{"findings":[]}` when empty). `--strict` exits 1 when findings are present, 0 otherwise. The exit status is decided by the report and not by the output, so it is the same when the reader of a pipe closes it early.
 
 ```sh
 podup audit --list-checks --format json | jq -r '.checks[].id'
 ```
 
-`--list-checks` lists this build's checks without loading Compose. It conflicts with `--strict`/`--wildcard-binds`. `port_published_on_wildcard` is opt-in.
+`--list-checks` lists this build's checks without loading Compose. It conflicts with `--strict`/`--wildcard-binds`/`--extended-hardening`. `port_published_on_wildcard` is opt-in.
 
-| Check id | Fires when | Notes |
-|---|---|---|
-| `privileged` | `privileged: true` | Grants extended host privileges; under rootless Podman reduced but never incidental. |
-| `host_namespace` | `network_mode: host`, or `pid`/`ipc`/`uts`/`cgroup`/`userns_mode: host`; also the `container:<id>` form of `network_mode` and `ipc` | One finding per active mode. |
-| `dangerous_capability` | `cap_add` carries a capability from the dangerous list | The list includes `SYS_ADMIN`, `ALL`, `SYS_MODULE`, `DAC_READ_SEARCH`, `SYS_RAWIO`, `SYS_PTRACE`, `NET_ADMIN`, `SYS_BOOT`, `MKNOD`, `SYSLOG`, `AUDIT_CONTROL`, `AUDIT_WRITE`, `SETFCAP`; names are matched case-insensitively with a `CAP_` prefix stripped. |
-| `writable_root` | `read_only` is not `true` | Compose's default is writable. |
-| `no_cap_drop_all` | `cap_drop` does not contain `ALL` | Without it the runtime's default capability set stays. |
-| `no_new_privileges_off` | `security_opt` lacks `no-new-privileges:true` | Both spellings (`no-new-privileges:true` and `no-new-privileges` alone, the Podman form) are accepted. |
-| `no_pids_limit` | Effective PID cap is missing or unlimited (`-1`, any other negative number, or `0`: Podman reads all of them as no limit) | Reads `pids_limit`, then `deploy.resources.limits.pids` as a fallback. |
-| `no_memory_limit` | The effective memory limit is missing or negative (an unparseable amount never gets this far: loading the file refuses it) | A top-level `mem_limit` takes precedence over `deploy.resources.limits.memory`. |
-| `no_userns` | `userns_mode` unset | Set `auto` explicitly for a private subordinate UID range; see the migration guide. |
-| `secret_in_environment` | `environment:` key whose name contains a secret-bearing segment (`PASSWORD`, `SECRET`, `TOKEN`, `KEY`, case-insensitive) and a value is set | Every set value is flagged, including resolved `${VAR}` interpolations and empty strings. Bare inherited keys (no value) are not. A name ending in `FILE` is exempt only when its value starts with `/`, `./`, or `../`. |
-| `port_published_on_all_interfaces` | A port is published without a host IP | The bind falls on every host interface. |
-| `sensitive_bind_mount` | A bind mount exposes a sensitive host path: a container runtime socket, or `/proc`, `/sys`, `/dev`, `/etc`, `/boot`, `/root`, or a runtime directory holding a socket | |
-| `unpinned_image` | `image:` with no tag, with tag `latest`, or `latest` without a digest | An `@sha256:` digest counts as pinning regardless of the tag. A service with `build:` and `pull_policy: build` or `never` is skipped. |
-| `port_published_on_wildcard` | A port is published with an explicit wildcard host IP (`0.0.0.0` or `::`) | Off by default; enable with `--wildcard-binds`. |
-| `no_restart_policy` | Neither `restart:` nor `deploy.restart_policy:` is set | An explicit `restart: "no"` is a deliberate choice and stays silent. |
-| `no_init` | `init:` is not `true` | PID 1 is the app; orphans become zombies. |
-| `no_health_action` | A non-disabled `healthcheck:` has no `x-podman-on-failure` extension | An unhealthy container stays unhealthy. |
-| `swap_unbounded` | A memory limit is in effect but `memswap_limit` is absent, `-1`, or differs from the memory limit | The service can page to disk. |
-| `no_cpu_limit` | No positive effective CPU quota and no nonblank `cpuset` | Quota comes from `cpus:`, `deploy.resources.limits.cpus:` or `cpu_quota:`. |
-| `host_device` | `devices:` has an entry | One finding per device. |
-| `unconfined_security_opt` | `security_opt` has `seccomp` or `apparmor` set to `unconfined`, or `label` set to `disable` | Both `=` and `:` spellings match. A profile path such as `seccomp=/path/profile.json` does not fire. An option podup does not pass on, such as `systempaths`, does not fire either. |
-| `device_cgroup_rule` | `device_cgroup_rules:` has an entry | One finding per rule. |
-| `sensitive_host_source` | A secret or config `file:` the service uses, `env_file`, `build.context`, `build.dockerfile` or a local `build.additional_contexts` entry resolves to a sensitive host path | Sensitive means the `sensitive_bind_mount` paths, the home itself, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `/etc/shadow` and `/etc/sudoers`. Every path is judged as the engine reads it: `~` is expanded in a secret or config `file:` and left as written in the other fields. A path that lands on a sensitive place through a symbolic link fires too. |
-| `bind_outside_project` | A relative or `~` bind source resolves outside the project directory, or reaches outside through a symbolic link inside it | Absolute sources do not fire. The link test reads the host filesystem: a link that points back inside the project does not fire. |
+Each check has a severity, shown in the table, in the `--list-checks` output and on every finding's `severity` field:
+- `critical`: the container reaches the host kernel, devices or sensitive files (privileged mode, host namespaces, dangerous capabilities, sensitive mounts).
+- `high`: a host-facing exposure or missing isolation that a single setting fixes (published ports, secrets in `environment:`, `no_new_privileges`, `cap_drop`).
+- `medium`: a missing bound such as a read-only root, a PID, memory or swap limit, or an unpinned image.
+- `low`: an operational gap such as restart, init, health action or CPU limit.
+
+A finding in JSON looks like this:
+
+```json
+{"findings":[{"service":"web","check":"privileged","severity":"critical","reason":"privileged: true"}]}
+```
+
+| Check id | Severity | Fires when | Notes |
+|---|---|---|---|
+| `privileged` | critical | `privileged: true` | Grants extended host privileges; under rootless Podman reduced but never incidental. |
+| `host_namespace` | critical | `network_mode: host`, or `pid`/`ipc`/`uts`/`cgroup`/`userns_mode: host`; also the `container:<id>` form of `network_mode` and `ipc` | One finding per active mode. |
+| `dangerous_capability` | critical | `cap_add` carries a capability from the dangerous list | The list includes `SYS_ADMIN`, `ALL`, `SYS_MODULE`, `DAC_READ_SEARCH`, `SYS_RAWIO`, `SYS_PTRACE`, `NET_ADMIN`, `SYS_BOOT`, `MKNOD`, `SYSLOG`, `AUDIT_CONTROL`, `AUDIT_WRITE`, `SETFCAP`; names are matched case-insensitively with a `CAP_` prefix stripped. |
+| `writable_root` | medium | `read_only` is not `true` | Compose's default is writable. |
+| `no_cap_drop_all` | high | `cap_drop` does not contain `ALL` | Without it the runtime's default capability set stays. |
+| `no_new_privileges_off` | high | `security_opt` lacks `no-new-privileges:true`, or switches it off with `no-new-privileges:false` (either separator) | Both spellings of `true` (`no-new-privileges:true` and `no-new-privileges` alone, the Podman form) are accepted. A switched-off entry is reported as written; the hardened profile leaves it alone. |
+| `no_pids_limit` | medium | Effective PID cap is missing or unlimited (`-1`, any other negative number, or `0`: Podman reads all of them as no limit) | Reads `pids_limit`, then `deploy.resources.limits.pids` as a fallback. |
+| `no_memory_limit` | medium | The effective memory limit is missing or negative (an unparseable amount never gets this far: loading the file refuses it) | A top-level `mem_limit` takes precedence over `deploy.resources.limits.memory`. |
+| `oom_kill_disable` | medium | `oom_kill_disable: true` | Where the kernel honours it, a container over its memory limit hangs instead of being killed; on cgroups v2 the switch has no effect. |
+| `no_userns` | high | `userns_mode` unset | Set `auto` explicitly for a private subordinate UID range; see the migration guide. |
+| `secret_in_environment` | high | `environment:` key whose name contains a secret-bearing segment (`PASSWORD`, `SECRET`, `TOKEN`, `KEY`, case-insensitive) and a value is set | Every set value is flagged, including resolved `${VAR}` interpolations and empty strings. Bare inherited keys (no value) are not. A name ending in `FILE` is exempt only when its value starts with `/`, `./`, or `../`. |
+| `port_published_on_all_interfaces` | high | A port is published without a host IP, including `ports: ["9000"]`, `ports: [":9000"]` and long-form `{target: 9000}`, where the engine assigns the host port | The bind falls on every host interface. |
+| `sensitive_bind_mount` | critical | A bind mount exposes a sensitive host path: a container runtime socket, or `/proc`, `/sys`, `/dev`, `/etc`, `/boot`, `/root`, or a runtime directory holding a socket | |
+| `unpinned_image` | medium | `image:` with no tag, with tag `latest`, or `latest` without a digest | An `@sha256:` digest counts as pinning regardless of the tag. A service with `build:` and `pull_policy: build` or `never` is skipped. |
+| `port_published_on_wildcard` | high | A port is published with an explicit wildcard host IP (`0.0.0.0` or `::`) | Off by default; enable with `--wildcard-binds`. |
+| `private_port_published` | high | A declared private service port is published on the host | Declarations come only from the top-level `x-podup-private-ports` extension. Fires for any host address, including loopback and engine-assigned host ports. A service that shares a network namespace (`network_mode: host`, `service:*`, `container:*`) is reported as an unresolved boundary, never as private. A `ports` entry with no host port (`9000`) publishes the container port on a host port the engine assigns, and the finding says so. A `ports` entry the port parser cannot read is reported as unknown (whether the private port is published cannot be decided), never as a publication and never skipped. |
+| `dev_server_published` | high | A development server is published on the host | Detected from the service command, read as the words the engine runs. A runner's own options are skipped (`npx --yes next dev`, `npx -p vite vite`, `pnpm exec`, `bun x`, `yarn`, `exec`). `node` running a server script is matched by the script's name (`node ./node_modules/vite/bin/vite.js`). A server word inside the quotes of `sh -c` is not a server. A string `command:` is split as Compose splits it: an unquoted `;`, `&`, `|` or `<` ends the words, so the engine never runs what follows it. Long-form ports read `host_ip` like the short form; `[::]` and `0.0.0.0` are wildcards. A positional argument is not an option: `vite ./app` (the project root) is still a server. `build`, `preview` and `optimize` exclude vite only as the subcommand, so `vite --outDir build` is a server. A bare container port (`5173`), or an empty host port (`127.0.0.1::5173`), is published on a host port the engine assigns, and the finding says so. |
+| `dev_server_on_loopback` | low | A development server is published on loopback | A local development file can publish on `127.0.0.1` to lower the finding. |
+| `dev_script_unknown` | low | A package script named like a development server is published on the host, and its content is not visible | A wrapper script can hide the server. Silent when the command is a server the audit recognised. |
+| `default_network` | low | A service joins the default network: it names no network, an empty list or map, or `default` | Opt-in: enable with `--default-network`. A `network_mode` (`none`, `host`, `container:*`, `service:*`) replaces compose networks and is not judged. |
+| `network_not_internal` | medium | A service is attached to a network that is not internal: no `internal` setting, or `internal: false`; the default network counts unless the file declares it internal. A `network_mode` other than `none`, `host`, `service:*` or `container:*` (such as `bridge`) is reported as a route the file does not mark as internal | Opt-in: enable with `--network-not-internal`. Reported once per network name. External networks are left to `external_network_unknown`. |
+| `external_network_unknown` | low | A service is attached to a network declared `external: true`, whose definition is not in the compose file | Opt-in: enable with `--external-network-unknown`. The internal setting of such a network cannot be read here. |
+| `undeclared_outbound` | medium | A service that declares no `x-podup-egress` has a route beyond the project: a non-internal network, the host namespace, the default bridge, or a shared namespace that leads to one | Opt-in: enable with `--undeclared-outbound`. An external network, or a `service:`/`container:` link this file cannot resolve, is reported as `unknown`, never as safe. Generated egress proxies are not reported; their way out is the declaring service's. Not reported for `network_mode: none`. |
+| `no_restart_policy` | low | Neither `restart:` nor `deploy.restart_policy:` is set | An explicit `restart: "no"` is a deliberate choice and stays silent. |
+| `no_init` | low | `init:` is not `true` | PID 1 is the app; orphans become zombies. |
+| `no_health_action` | low | A non-disabled `healthcheck:` has no `x-podman-on-failure` extension | An unhealthy container stays unhealthy. |
+| `swap_unbounded` | medium | A memory limit is in effect but `memswap_limit` is absent, `-1`, or differs from the memory limit | The service can page to disk. |
+| `no_cpu_limit` | low | No positive effective CPU quota and no nonblank `cpuset` | Quota comes from `cpus:`, `deploy.resources.limits.cpus:` or `cpu_quota:`. |
+| `host_device` | critical | `devices:` has an entry | One finding per device. |
+| `unconfined_security_opt` | critical | `security_opt` has `seccomp` or `apparmor` set to `unconfined`, or `label` set to `disable` | Both `=` and `:` spellings match. A profile path such as `seccomp=/path/profile.json` does not fire. An option podup does not pass on, such as `systempaths`, does not fire either. |
+| `device_cgroup_rule` | critical | `device_cgroup_rules:` has an entry | One finding per rule. |
+| `sensitive_host_source` | high | A secret or config `file:` the service uses, `env_file`, `build.context`, `build.dockerfile` or a local `build.additional_contexts` entry resolves to a sensitive host path | Sensitive means the `sensitive_bind_mount` paths, the home itself, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gcloud`, `/etc/shadow` and `/etc/sudoers`. Every path is judged as the engine reads it: `~` is expanded in a secret or config `file:` and left as written in the other fields. A path that lands on a sensitive place through a symbolic link fires too. |
+| `bind_outside_project` | high | A relative or `~` bind source resolves outside the project directory, or reaches outside through a symbolic link inside it | Absolute sources do not fire. The link test reads the host filesystem: a link that points back inside the project does not fire. |
+| `profile_no_user` | medium | The service or job is in the hardened profile and declares no `user:` (a blank value counts as none) | The process runs as the image's user, which is root in most images. |
+| `profile_no_healthcheck` | low | The service is in the hardened profile and declares no `healthcheck:`, or one the engine disables: `healthcheck: {disable: true}` or `test: ["NONE"]` | Nothing detects a container that stopped serving. |
+
+| `tmpfs_unbounded` | medium | A declared tmpfs has no positive size | Off by default; enable with `--extended-hardening`. A size is a percentage, or a byte count with the suffixes the engine reads (`b`, `k`, `m`, `g`, `t`, `p`, with the `i` and `b` spellings, in any case): `1024b`, `64MiB` and `1g` are sized, `0` is not. Long-form `tmpfs: {size: 0}` is unbounded. |
+| `mount_missing_hardening` | low | A writable mount lacks `noexec`, `nosuid` or `nodev` | Off by default; enable with `--extended-hardening`. |
+| `custom_confinement_profile` | low | `seccomp` or `apparmor` names a profile | Off by default; enable with `--extended-hardening`. |
+| `custom_selinux_label` | medium | `label` sets `user`, `role`, `type`, `level` or `filetype`, the components Quadlet maps | Off by default; enable with `--extended-hardening`. |
+| `unmasked_system_paths` | high | `unmask` shows a path the runtime hides | Off by default; enable with `--extended-hardening`. The key and the value are read as the engine reads them: `unmask =ALL`, with a space before the separator, is a key the engine ignores, and the check ignores it too. |
+| `custom_dns` | low | The service sets `dns`, `dns_search` or `dns_opt` | Off by default; enable with `--extended-hardening`. |
+| `sysctl_override` | low | A sysctl is set | One finding per sysctl; off by default; enable with `--extended-hardening`. |
+| `ulimit_unbounded` | low | A ulimit is `-1` | Off by default; enable with `--extended-hardening`. |
+
+The command is read as written, so a wrapper script can hide a server; a file kept for local development can publish on `127.0.0.1` to lower the finding.
+
+Podman adds `nosuid` and `nodev` to a mount unless the options say `suid` or `dev`, and never adds `noexec`, so most writable mounts are reported for `noexec` only; a database or an application that runs files from a volume may keep it. Named profiles, labels, resolver and sysctls are reported, not assessed: the audit does not read the host. A service that sets no ulimit is not reported.
+
+Declare listener ports that must remain private with the top-level `x-podup-private-ports` extension. In this web-to-FPM example, the FPM listener is private and should be reachable only by its intended web service; publishing it on any host address triggers `private_port_published`:
+
+```yaml
+x-podup-private-ports:
+  fpm: ["9000/tcp"]
+services:
+  web:
+    image: nginx
+    networks: [backend]
+  fpm:
+    image: php-fpm
+    networks: [backend]
+networks:
+  backend:
+    internal: true
+```
+
+This declaration is an audit policy: it does not configure a firewall, prove peer isolation, or establish whether a listener is active. Shared or host namespaces remain unresolved boundaries.
 
 | Flag | Description | Default |
 |---|---|---|
@@ -175,6 +230,12 @@ podup audit --list-checks --format json | jq -r '.checks[].id'
 | `--strict` | Exit 1 when any finding is present, 0 otherwise. Conflicts with `--list-checks` at parse time. | off |
 | `--list-checks` | Enumerate the checks this build carries and exit. Takes no compose file. | off |
 | `--wildcard-binds` | Enable the `port_published_on_wildcard` check. Conflicts with `--list-checks` at parse time. | off |
+| `--default-network` | Enable the `default_network` check. Conflicts with `--list-checks` at parse time. | off |
+| `--network-not-internal` | Enable the `network_not_internal` check. Conflicts with `--list-checks` at parse time. | off |
+| `--external-network-unknown` | Enable the `external_network_unknown` check. Conflicts with `--list-checks` at parse time. | off |
+| `--extended-hardening` | Enable the extended hardening checks. Conflicts with `--list-checks` at parse time. | off |
+| `--undeclared-outbound` | Enable the `undeclared_outbound` check. Conflicts with `--list-checks` at parse time. | off |
+| `--fail-on <LEVEL>` | Exit 1 when any finding is at or above `low`, `medium`, `high` or `critical`; the threshold is inclusive. Combines with `--strict`: either condition exits 1. Conflicts with `--list-checks` at parse time. | off |
 
 ### `completions <SHELL>`
 Print a shell completion script to stdout for `bash`, `zsh`, `fish`, `powershell`, or `elvish`. The Debian package installs the bash/zsh/fish files automatically.
@@ -249,6 +310,8 @@ Progress is on stderr. A stderr terminal gets an animated board; other sinks get
 
 Warnings/errors go to stderr with a `podup:` prefix. A value taken from the compose file, such as the text of a `ports:` entry, is shown in an error clipped to 80 characters, control characters escaped, followed by the number of characters left out. Unsupported-field warnings are on by default; `RUST_LOG=debug` enables tracing. Internal errors request a bug report with secrets redacted. Invalid `umask` values name the service and advise quoting an octal string. Values containing `$` also report that the variable did not resolve. `config --no-interpolate` refuses an unresolved `umask` placeholder. `build.no_cache_filter` produces one warning per service: podup cannot filter the build cache per stage through the libpod build API, so the setting is ignored.
 
+`up` and `config` warn about a port published on every host interface. A container-only short port such as `"9000"` (or `":9000"`, or a long-form entry with no `published`) now warns too: the engine picks a host port and publishes it on every interface, so the warning names the container port and suggests `"127.0.0.1::9000"`.
+
 ## Jobs
 
 The top-level `jobs:` map declares containers that run to completion. A job takes every key a service takes, plus a required `triggers:` block. A `jobs:` that is empty or null declares nothing, the same as no key.
@@ -270,6 +333,14 @@ podup validates a schedule and does not fire it. `run`, `up` and `config` print 
 - `profiles` work as they do for services: the job is ignored unless one of its profiles is active. A job never activates a service: one that depends on a service behind an inactive profile is ignored with a warning, in `config`, `audit`, `generate quadlet` and `up` alike, and `podup run` starts that service with the job. `config` prints the jobs that remain, with their triggers, and `audit` checks them with the same checks as services.
 - `down` removes the containers a job left (a `run` of it, or one started for a job that depends on it), and `down --rmi` removes the images of jobs.
 - Variable interpolation, `include`, several `-f` files and `!override`/`!reset` treat a job like a service. Across `-f` files a later non-empty `schedule` replaces the earlier list; `schedule: !reset []` empties it, `schedule: !override [...]` and `triggers: !override {...}` replace the list or the whole block, and `triggers: !reset` clears it. A job left with no trigger is an error.
+
+### `post_start` hooks
+
+A container's `post_start` hooks run in order and share one budget: its effective stop grace (`stop_grace_period`, or the command's timeout override) plus 30 seconds, 40 seconds by default. A grace of `-1` leaves the sequence uncapped. The budget covers exec creation, output and inspection; later hooks do not receive a fresh budget. Expiration abandons the hook with a warning and fails startup through the existing required or optional service handling. Containers already created are retained. `--wait-timeout` starts after `up` and does not extend this hook budget.
+
+### `pre_stop` hooks
+
+A container's `pre_stop` hooks share one budget before it is stopped, restarted or torn down: the stop deadline (the effective stop grace plus 30 seconds) for `stop` and `down`, and the restart deadline (the same, but never less than `PODUP_SOCKET_TIMEOUT`) for `restart` and the cascade of `up`. Each hook receives the remaining budget; a hook reached after exhaustion is skipped with a warning. A running hook that exceeds the budget is abandoned with a warning. The following stop or restart request receives its own full deadline, and removal still proceeds after a failed teardown stop. A grace of `-1` leaves the hooks and request uncapped.
 
 ## Environment
 
@@ -310,7 +381,12 @@ podup validates a schedule and does not fire it. `run`, `up` and `config` print 
 | `x-podman-on-failure` | under a service's `healthcheck:` | `none`, `kill`, `restart` or `stop`. Default `none`. | yes |
 | `x-podman-pod` | top level | `true` puts every service of the project into one Podman pod named after the project. | yes |
 | `x-podman-autoupdate` | under a service | `registry` or `local`; see [Auto-update](#auto-update). | yes |
+| `x-podup-private-ports` | top level; a mapping from service names to lists of `PORT/PROTOCOL` strings, the protocol `tcp` or `udp` in any letter case (`9000/TCP`) | Declares service listener ports that must not be published on the host; audit reports `private_port_published` when they are. | no |
+| `x-podup-egress` | under a service | The destinations the service may reach: a generated proxy is the only route out; see [Egress declarations](egress.md). | no |
 | `noexec`, `nosuid`, `nodev` | under a long-form volume's `volume:` | mount-hardening flags; see [Per-mount hardening options](docker-migration.md#per-mount-hardening-options-noexec-nosuid-nodev). | no |
+| `x-podup-profile` | under a service | `hardened` fills the keys the service leaves out with a documented baseline. | no |
+
+The `Portable` column says whether the key keeps its meaning under docker compose. `x-podup-profile` is `no`: docker compose ignores an `x-` key, so the file still runs there, but the hardening does not, and the service runs with whatever the file declares. The values the profile fills, what each one does and what it breaks are listed in [the security model](security-model.md#the-hardened-profile-x-podup-profile-hardened).
 
 ### Auto-update
 
@@ -344,6 +420,8 @@ What is refused, before anything is created:
 When `up` waits on `depends_on: {condition: service_healthy}`, podup runs healthchecks itself so hosts without systemd timers can progress. It runs at the parsed interval (minimum 100ms, otherwise 2s), reads status every 150ms, and waits `interval × retries + start_period`. `--wait-timeout` does not extend this dependency budget.
 
 docker compose fails the moment the dependency reports `unhealthy`; podup keeps waiting for the whole budget above and then reports a health check timeout. The dependent is not started and the exit status is non-zero in both, so only the time and the message differ. This is deliberate and is not changed.
+
+A container that ends while podup waits for it fails the wait instead of waiting out the budget. When Podman reports that the kernel killed it for running out of memory, the error says so and names `mem_limit`: raise it, or lower what the service uses. An exit code of 137 on its own only means SIGKILL, so it is reported as an exit code and nothing more is claimed. Podman keeps that fact only while the container exists and has not restarted since, so it is no history: a container that was removed and created again is no longer known to have been killed for memory.
 
 For an unhealthy container that should recover, use `x-podman-on-failure: restart`. The reported Podman kill/unless-stopped combination leaves it exited; service-mode autostart does not supervise container exits. Invalid values error in `up`/`create`; Quadlet generation warns and omits them.
 

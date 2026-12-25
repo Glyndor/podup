@@ -34,7 +34,7 @@ enum HealthVerdict {
 	/// The container has already exited non-zero. It can never become healthy and
 	/// the service failed to start, so the wait must fail rather than report the
 	/// dependency satisfied. Carries the exit code.
-	Failed(i64),
+	Failed { code: i64, oom_killed: Option<bool> },
 	/// Not healthy yet; keep polling.
 	Pending,
 }
@@ -57,7 +57,10 @@ fn classify_health(info: &ContainerInspect) -> HealthVerdict {
 		if state.status.as_deref() == Some("exited") {
 			let code = state.exit_code.unwrap_or(0);
 			if code != 0 {
-				return HealthVerdict::Failed(code);
+				return HealthVerdict::Failed {
+					code,
+					oom_killed: state.oom_killed,
+				};
 			}
 		}
 		if let Some(health) = &state.health {
@@ -75,6 +78,36 @@ fn classify_health(info: &ContainerInspect) -> HealthVerdict {
 		return HealthVerdict::NoHealthcheck;
 	}
 	HealthVerdict::Pending
+}
+
+/// The memory limit the container was created with, in bytes; `None` when it
+/// was created without one. Podman reports `Memory: 0` for no limit.
+pub(super) fn memory_limit(info: &ContainerInspect) -> Option<i64> {
+	info.host_config
+		.as_ref()
+		.and_then(|h| h.memory)
+		.filter(|bytes| *bytes > 0)
+}
+
+/// Exit code 137 is only SIGKILL, so without the engine's word nothing is claimed.
+pub(super) fn exited_error(
+	container: &str,
+	code: i64,
+	oom_killed: Option<bool>,
+	limit: Option<i64>,
+) -> ComposeError {
+	if oom_killed == Some(true) {
+		ComposeError::WaitServiceOutOfMemory {
+			container: container.to_string(),
+			code,
+			limit,
+		}
+	} else {
+		ComposeError::WaitServiceExited {
+			container: container.to_string(),
+			code,
+		}
+	}
 }
 
 /// How often the health *status* is read while waiting between check runs.
@@ -285,11 +318,13 @@ impl Engine {
 				);
 				return Ok(());
 			}
-			HealthVerdict::Failed(code) => {
-				return Err(ComposeError::WaitServiceExited {
-					container: container_name.to_string(),
+			HealthVerdict::Failed { code, oom_killed } => {
+				return Err(exited_error(
+					container_name,
 					code,
-				});
+					oom_killed,
+					memory_limit(&info),
+				));
 			}
 			HealthVerdict::Pending => {}
 		}
@@ -348,11 +383,13 @@ impl Engine {
 							if matches!(verdict, HealthVerdict::Healthy) {
 								return Ok(());
 							}
-							if let HealthVerdict::Failed(code) = verdict {
-								return Err(ComposeError::WaitServiceExited {
-									container: container_name.to_string(),
+							if let HealthVerdict::Failed { code, oom_killed } = verdict {
+								return Err(exited_error(
+									container_name,
 									code,
-								});
+									oom_killed,
+									memory_limit(&info),
+								));
 							}
 						}
 					}
@@ -365,11 +402,13 @@ impl Engine {
 			{
 				match classify_health(&info) {
 					HealthVerdict::Healthy => return Ok(()),
-					HealthVerdict::Failed(code) => {
-						return Err(ComposeError::WaitServiceExited {
-							container: container_name.to_string(),
+					HealthVerdict::Failed { code, oom_killed } => {
+						return Err(exited_error(
+							container_name,
 							code,
-						})
+							oom_killed,
+							memory_limit(&info),
+						))
 					}
 					_ => {}
 				}

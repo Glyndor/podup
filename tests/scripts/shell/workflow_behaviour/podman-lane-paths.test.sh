@@ -68,6 +68,9 @@ run_case 1 $'.github/dependabot.yml\ninternal/x.rs'
 run_case 1 $'.github/scripts/hygiene/check-secrets.sh\n.github/scripts/podman_lane/coverage-floor.sh'
 run_case 0 $'.github/scripts/hygiene/check-secrets.sh\n.github/scripts/release/sign.py'
 run_case 1 $'tests/hostile/podman/z.rs\ntests/engine/engine_integration.rs'
+run_case 1 tests/fixtures/php-deployment/compose.yaml
+run_case 1 tests/fixtures/php-deployment/app/public/index.php
+run_case 0 tests/fixtures/releases/SHA256SUMS
 run_case 0 $'tests/hostile/podman/z.rs\ntests/compose/parsing/y.rs\ndocs/commands.md'
 run_case 1 $'internal/x.rs\n.github/dependabot.yml'
 run_case 0 $'.github/dependabot.yml\nfuzz/Cargo.lock\nbench/timeit/Cargo.lock'
@@ -139,7 +142,7 @@ BUMP_RC=0 decide_case pull_request $'Cargo.toml\nCargo.lock\ndebian/changelog' f
 # would make the exemption unsafe.
 check "tests/engine does not use the exempt test folders" 0 \
 	"$(grep -rnE 'tests/(cli|compose|fixtures|hostile|quadlet|repository)/|\.\./(cli|compose|fixtures|hostile|quadlet|repository)/' "$HERE/tests/engine" |
-		grep -cvE ':[0-9]+:[[:space:]]*//')"
+		grep -vE 'fixtures/php-deployment/' | grep -cvE ':[0-9]+:[[:space:]]*//')"
 
 # The exempt-workflow list must be reconsidered if the lane starts calling a
 # reusable workflow or a local action. Today its only uses are checkout, and the

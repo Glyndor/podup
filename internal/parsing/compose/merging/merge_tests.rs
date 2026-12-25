@@ -351,3 +351,50 @@ fn a_resolved_value_with_brackets_is_text_and_is_not_parsed() {
 fn a_plain_scalar_with_a_quote_hides_the_aliases_from_the_lexical_scan() {
 	assert_eq!(count_alias_refs("note: x 'y\nitems: [&a 1, *a, *a]\n"), 0);
 }
+
+#[test]
+fn an_explicit_empty_list_is_recorded_as_declared() {
+	let yaml = "services:\n  app:\n    image: x\n    cap_drop: []\n";
+	let file = deserialize_with_merge_interp(yaml, None).unwrap();
+	assert!(
+		file.services["app"].declared("cap_drop"),
+		"an explicit empty list is a declared key"
+	);
+	assert!(
+		!file.services["app"].declared("security_opt"),
+		"a key the file does not mention is not declared"
+	);
+}
+
+#[test]
+fn an_absent_list_key_is_not_recorded_as_declared() {
+	let yaml = "services:\n  app:\n    image: x\n";
+	let file = deserialize_with_merge_interp(yaml, None).unwrap();
+	assert!(!file.services["app"].declared("cap_drop"));
+}
+
+#[test]
+fn a_job_records_its_own_declared_list_keys() {
+	let yaml = "services:\n  app:\n    image: x\njobs:\n  j:\n    image: x\n    security_opt: []\n    triggers:\n      manual: true\n";
+	let file = deserialize_with_merge_interp(yaml, None).unwrap();
+	assert!(file.jobs["j"].service.declared("security_opt"));
+	assert!(!file.jobs["j"].service.declared("cap_drop"));
+}
+
+#[test]
+fn a_declared_non_empty_list_and_a_tmpfs_are_recorded_as_declared() {
+	let yaml = "services:\n  app:\n    image: x\n    cap_drop: [ALL]\n    tmpfs: [\"/run\"]\n";
+	let file = deserialize_with_merge_interp(yaml, None).unwrap();
+	assert!(file.services["app"].declared("cap_drop"));
+	assert!(file.services["app"].declared("tmpfs"));
+	assert!(!file.services["app"].declared("security_opt"));
+}
+
+#[test]
+fn a_job_and_a_service_sharing_a_name_is_refused_by_the_loader() {
+	// The declared-keys record is keyed by name alone, which is safe only
+	// because the loader refuses the shared name (`check_structure`).
+	let yaml = "services:\n  web:\n    image: x\n    cap_drop: []\njobs:\n  web:\n    image: x\n    triggers:\n      manual: true\n";
+	let err = crate::compose::parse_str(yaml).expect_err("a shared name is refused");
+	assert!(err.to_string().contains("'web'"), "{err}");
+}

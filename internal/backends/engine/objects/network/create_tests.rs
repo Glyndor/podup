@@ -333,3 +333,189 @@ async fn down_removes_a_network_labelled_for_this_project() {
 		"the labelled-for-us network must be removed: {seen:?}"
 	);
 }
+
+/// The fixture with its network declared `internal: true`.
+#[cfg(unix)]
+fn internal_network_file(project_key: &str, name: &str) -> ComposeFile {
+	let mut file = file_with_named_network("unused", project_key, name);
+	if let Some(Some(cfg)) = file.networks.get_mut(project_key) {
+		cfg.internal = Some(true);
+	}
+	file
+}
+
+/// A fake daemon for a project-owned network that exists already. Its live
+/// inspection answers with `inspect_body` (or the status given).
+#[cfg(unix)]
+fn reused_network_daemon(
+	name: &'static str,
+	inspect: (u16, String),
+) -> crate::engine::fake_podman::FakePodman {
+	fake_podman::start(move |method, target| {
+		if method == "POST" && target.ends_with("/networks/create") {
+			(409, r#"{"message":"network already exists"}"#.to_string())
+		} else if method == "GET" && target.contains("/networks/") && target.ends_with("/json") {
+			if target.contains(name) {
+				inspect.clone()
+			} else {
+				(404, r#"{"message":"not used"}"#.to_string())
+			}
+		} else {
+			(404, r#"{"message":"not used"}"#.to_string())
+		}
+	})
+}
+
+/// A reused, project-owned network is accepted when the daemon says it is
+/// internal, and no container or deletion reaches the daemon.
+#[cfg(unix)]
+#[tokio::test]
+async fn reused_internal_network_is_accepted_when_live_internal_is_true() {
+	let name = "reuse-int-ok";
+	let fake = reused_network_daemon(
+		name,
+		(
+			200,
+			format!(
+				r#"{{"name":"{name}","internal":true,"labels":{{"podup.project":"reuse-owner"}}}}"#
+			),
+		),
+	);
+	let e = engine_with(fake.client(), "reuse-owner");
+	run_create(&e, &internal_network_file("n1", name))
+		.await
+		.expect("a live internal network is reused");
+	let seen = fake.requests.lock().unwrap();
+	assert!(!seen.iter().any(|r| r.starts_with("DELETE")), "{seen:?}");
+}
+
+/// A reused network the daemon reports as routed is refused, and nothing is
+/// deleted or recreated.
+#[cfg(unix)]
+#[tokio::test]
+async fn reused_network_that_is_not_internal_is_refused() {
+	let name = "reuse-int-no";
+	let fake = reused_network_daemon(
+		name,
+		(
+			200,
+			format!(
+				r#"{{"name":"{name}","internal":false,"labels":{{"podup.project":"reuse-owner"}}}}"#
+			),
+		),
+	);
+	let e = engine_with(fake.client(), "reuse-owner");
+	let err = run_create(&e, &internal_network_file("n1", name))
+		.await
+		.expect_err("a routed network must not be reused as internal");
+	let msg = format!("{err:?}");
+	assert!(msg.contains("is not internal"), "{msg}");
+	assert!(msg.contains("podman network rm"), "{msg}");
+	let seen = fake.requests.lock().unwrap();
+	assert!(!seen.iter().any(|r| r.starts_with("DELETE")), "{seen:?}");
+}
+
+/// A daemon that gives no `internal` setting is refused too.
+#[cfg(unix)]
+#[tokio::test]
+async fn reused_network_with_missing_internal_is_refused() {
+	let name = "reuse-int-missing";
+	let fake = reused_network_daemon(
+		name,
+		(
+			200,
+			format!(r#"{{"name":"{name}","labels":{{"podup.project":"reuse-owner"}}}}"#),
+		),
+	);
+	let e = engine_with(fake.client(), "reuse-owner");
+	let err = run_create(&e, &internal_network_file("n1", name))
+		.await
+		.expect_err("a missing internal setting is not proof of isolation");
+	assert!(format!("{err:?}").contains("reports no internal setting"));
+}
+
+/// A failed inspection is a transport error, not a pass.
+#[cfg(unix)]
+#[tokio::test]
+async fn reused_network_whose_inspection_fails_is_refused() {
+	let name = "reuse-int-fail";
+	let fake = reused_network_daemon(name, (500, r#"{"message":"boom"}"#.to_string()));
+	let e = engine_with(fake.client(), "reuse-owner");
+	let err = run_create(&e, &internal_network_file("n1", name))
+		.await
+		.expect_err("a failed inspection must not pass");
+	assert!(matches!(err, ComposeError::Podman(_)), "{err:?}");
+}
+
+/// Reuse of a project network whose inspection answers `inspect` for the network
+/// `name`, with the same creation refusal as the other reuse tests.
+#[cfg(unix)]
+async fn reuse_with_inspection(name: &'static str, inspect: &'static str) -> Result<()> {
+	let fake = reused_network_daemon(name, (200, inspect.to_string()));
+	let e = engine_with(fake.client(), "reuse-owner");
+	run_create(&e, &internal_network_file("n1", name)).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reused_network_with_only_a_capital_internal_key_is_accepted_when_true() {
+	reuse_with_inspection(
+		"reuse-cap-true",
+		r#"{"name":"reuse-cap-true","Internal":true,"labels":{"podup.project":"reuse-owner"}}"#,
+	)
+	.await
+	.expect("the capitalised key is read when the lowercase one is absent");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_lowercase_internal_key_decides_when_both_keys_disagree() {
+	let err = reuse_with_inspection(
+		"reuse-both",
+		r#"{"name":"reuse-both","internal":false,"Internal":true,"labels":{"podup.project":"reuse-owner"}}"#,
+	)
+	.await
+	.expect_err("the lowercase key is authoritative");
+	assert!(err.to_string().contains("is not internal"), "{err}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_internal_setting_given_as_a_string_is_not_proof() {
+	let err = reuse_with_inspection(
+		"reuse-str",
+		r#"{"name":"reuse-str","internal":"true","labels":{"podup.project":"reuse-owner"}}"#,
+	)
+	.await
+	.expect_err("a string is not a boolean");
+	assert!(
+		err.to_string().contains("reports no internal setting"),
+		"{err}"
+	);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_reused_network_name_that_needs_encoding_is_inspected_encoded() {
+	let fake = fake_podman::start(|method, target| {
+		if method == "POST" && target.ends_with("/networks/create") {
+			(409, r#"{"message":"network already exists"}"#.to_string())
+		} else if method == "GET" && target.contains("reuse%20net%2Fx/json") {
+			(
+				200,
+				r#"{"name":"reuse net/x","internal":true,"labels":{"podup.project":"reuse-owner"}}"#.to_string(),
+			)
+		} else {
+			(404, r#"{"message":"not used"}"#.to_string())
+		}
+	});
+	let e = engine_with(fake.client(), "reuse-owner");
+	run_create(&e, &internal_network_file("n1", "reuse net/x"))
+		.await
+		.expect("the encoded name is found and reused");
+	let seen = fake.requests.lock().unwrap();
+	assert!(
+		seen.iter().any(|r| r.contains("reuse%20net%2Fx/json")),
+		"{seen:?}"
+	);
+}

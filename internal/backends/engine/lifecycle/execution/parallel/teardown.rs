@@ -31,11 +31,15 @@ impl Engine {
 		remove_volumes: bool,
 	) -> Result<()> {
 		crate::ui::progress::start("Container", container_name, "Stopping");
-		for hook in pre_stop {
-			if let Err(e) = self.run_lifecycle_hook(container_name, hook).await {
-				tracing::debug!("pre_stop hook {container_name}: {e}");
-			}
-		}
+		// The hooks share one budget per container. The following request
+		// receives its own full deadline.
+		self.run_pre_stop(
+			container_name,
+			container_name,
+			pre_stop,
+			stop_deadline(grace).map(|budget| tokio::time::Instant::now() + budget),
+		)
+		.await;
 
 		// Bound the stop by the grace window so a container ignoring SIGTERM
 		// does not pin recreation for the full client read timeout; the

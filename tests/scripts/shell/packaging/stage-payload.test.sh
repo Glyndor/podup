@@ -177,6 +177,71 @@ ok_case "the binary is 0755 and the rest 0644" \
 ok_case "every staged mtime is SOURCE_DATE_EPOCH" \
 	"$([ "$(find "$tmp/good/root" -printf '%T@\n' | sort -u | cut -d. -f1)" = 1795380000 ] && echo 0 || echo 1)"
 
+# --- the notices of the adapted YAML code ----------------------------------
+repository="$(cd "$here/../../../.." && pwd)"
+ok_case "the notices of the adapted code are staged byte for byte" \
+	"$(cmp -s "$repository/yaml/LICENSE-libyaml" "$tmp/good/root/usr/share/licenses/podup/LICENSE-libyaml" && echo 0 || echo 1)"
+notice_line="0644 usr/share/licenses/podup/LICENSE-libyaml $(sha256sum "$repository/yaml/LICENSE-libyaml" | cut -d' ' -f1) $(stat -c %s "$repository/yaml/LICENSE-libyaml")"
+ok_case "files.txt lists the notice once, as 0644 with its digest and size" \
+	"$([ "$(grep -c LICENSE-libyaml "$tmp/good/files.txt" || true)" = 1 ] && grep -Fxq -- "$notice_line" "$tmp/good/files.txt" && echo 0 || echo 1)"
+ok_case "the staged notice is 0644 on disk" \
+	"$([ "$(stat -c %a "$tmp/good/root/usr/share/licenses/podup/LICENSE-libyaml")" = 644 ] && echo 0 || echo 1)"
+ok_case "run from outside the repository, the notice is still taken from the tree" \
+	"$(cd / && python3 -I "$script" --deb "$tmp/good.deb" --version 6.0.0 --arch amd64 --license "$tmp/LICENSE" --out "$tmp/from-root" --source-date-epoch 1795380000 >/dev/null; cmp -s "$repository/yaml/LICENSE-libyaml" "$tmp/from-root/root/usr/share/licenses/podup/LICENSE-libyaml" && echo 0 || echo 1)"
+counted="$(stage counted "$tmp/good.deb" 6.0.0 amd64)" || true
+ok_case "the count names the notice once, with yaml/ (8 files)" \
+	"$([ "$counted" = "staged 8 files for podup 6.0.0 (x86_64)" ] && echo 0 || echo 1)"
+
+# A copy of the script in a tree of its own, so that tree decides.
+mkdir -p "$tmp/tree/.github/scripts/packaging"
+cp "$script" "$tmp/tree/.github/scripts/packaging/"
+staged_in_tree() { # output-name
+	python3 -I "$tmp/tree/.github/scripts/packaging/stage-payload.py" --deb "$tmp/good.deb" --version 6.0.0 --arch amd64 \
+		--license "$tmp/LICENSE" --out "$tmp/$1" --source-date-epoch 1795380000
+}
+staged_in_tree older >/dev/null
+ok_case "a tree without yaml/ stages without the notices" \
+	"$([ -f "$tmp/older/root/usr/share/licenses/podup/LICENSE" ] && [ ! -e "$tmp/older/root/usr/share/licenses/podup/LICENSE-libyaml" ] && echo 0 || echo 1)"
+ok_case "a tree without yaml/ lists no notice in files.txt" \
+	"$([ "$(grep -c LICENSE-libyaml "$tmp/older/files.txt" || true)" = 0 ] && echo 0 || echo 1)"
+older_counted="$(staged_in_tree older-counted)" || true
+ok_case "a tree without yaml/ counts seven files" \
+	"$([ "$older_counted" = "staged 7 files for podup 6.0.0 (x86_64)" ] && echo 0 || echo 1)"
+mkdir "$tmp/tree/yaml"
+if msg="$(staged_in_tree missing 2>&1)"; then
+	ok_case "a tree with yaml/ and no notices is refused" 1
+else
+	ok_case "a tree with yaml/ and no notices is refused" \
+		"$([[ "$msg" == *"is not a regular file"* ]] && [ ! -e "$tmp/missing" ] && echo 0 || echo 1)"
+fi
+: >"$tmp/tree/yaml/LICENSE-libyaml"
+if msg="$(staged_in_tree emptied 2>&1)"; then
+	ok_case "empty notices are refused" 1
+else
+	ok_case "empty notices are refused" "$([[ "$msg" == *"is empty or larger"* ]] && echo 0 || echo 1)"
+fi
+# notice_refused OUTPUT-NAME EXPECTED-TEXT DESCRIPTION: the tree refuses, and nothing is staged.
+notice_refused() {
+	local msg
+	if msg="$(staged_in_tree "$1" 2>&1)"; then
+		ok_case "$3" 1
+	else
+		ok_case "$3" "$([[ "$msg" == *"$2"* ]] && [ ! -e "$tmp/$1" ] && echo 0 || echo 1)"
+	fi
+}
+ln -sfn "$tmp/LICENSE" "$tmp/tree/yaml/LICENSE-libyaml"
+notice_refused notice-link "is not a regular file" "a notice that is a link out of the tree is refused, nothing staged"
+rm -f "$tmp/tree/yaml/LICENSE-libyaml"
+mkdir "$tmp/tree/yaml/LICENSE-libyaml"
+notice_refused notice-dir "is not a regular file" "a notice that is a directory is refused, nothing staged"
+rm -rf "$tmp/tree/yaml/LICENSE-libyaml"
+head -c 65537 /dev/zero | tr '\0' 'x' >"$tmp/tree/yaml/LICENSE-libyaml"
+notice_refused notice-too-big "empty or larger than 64 KiB" "a notice of 65537 bytes is refused, nothing staged"
+head -c 65536 /dev/zero | tr '\0' 'x' >"$tmp/tree/yaml/LICENSE-libyaml"
+staged_in_tree notice-max >/dev/null || true
+ok_case "a notice of exactly 64 KiB is staged whole and listed at 65536" \
+	"$(cmp -s "$tmp/tree/yaml/LICENSE-libyaml" "$tmp/notice-max/root/usr/share/licenses/podup/LICENSE-libyaml" && grep -Fxq -- "0644 usr/share/licenses/podup/LICENSE-libyaml $(sha256sum "$tmp/tree/yaml/LICENSE-libyaml" | cut -d' ' -f1) 65536" "$tmp/notice-max/files.txt" && echo 0 || echo 1)"
+
 # The same deb staged twice lists the same files.
 stage good2 "$tmp/good.deb" 6.0.0 amd64 >/dev/null
 ok_case "staging twice gives the same listing" "$(cmp -s "$tmp/good/files.txt" "$tmp/good2/files.txt" && echo 0 || echo 1)"

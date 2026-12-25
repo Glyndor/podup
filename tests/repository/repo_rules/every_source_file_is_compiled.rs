@@ -1,4 +1,4 @@
-//! Every `.rs` file under `internal/` and `tests/` is compiled.
+//! Every `.rs` file under `internal/`, `tests/` and `yaml/src/` is compiled.
 //!
 //! Cargo compiles only the files a `mod` declaration reaches from the crate
 //! roots, and says nothing about the rest. A test file whose declaration is
@@ -151,6 +151,29 @@ fn every_file_under_internal_is_reached_from_a_crate_root() {
 		orphans.is_empty(),
 		"these files are never compiled, so nothing in them runs; declare them \
 		 with `mod` (and `#[path]` for a sibling test file) or delete them: {orphans:#?}"
+	);
+}
+
+#[test]
+fn every_file_under_yaml_src_is_reached_from_its_lib() {
+	let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("yaml/src");
+	let mut sources = BTreeSet::new();
+	all_sources(&src, &mut sources);
+	let lib = src.join("lib.rs");
+	assert!(
+		sources.contains(&lib),
+		"no yaml/src/lib.rs; the scan is reading the wrong folder"
+	);
+	let (reached, unresolved) = reachable(vec![lib]);
+
+	assert!(
+		unresolved.is_empty(),
+		"declarations the walk could not resolve to a file: {unresolved:#?}"
+	);
+	let orphans: Vec<_> = sources.difference(&reached).collect();
+	assert!(
+		orphans.is_empty(),
+		"these files of the yaml crate are never compiled: {orphans:#?}"
 	);
 }
 

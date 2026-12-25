@@ -392,3 +392,117 @@ services:
 		]
 	);
 }
+
+#[test]
+fn the_profile_key_of_the_later_file_wins() {
+	let yaml = r#"
+services:
+  base:
+    image: alpine
+    x-podup-profile: hardened
+    networks: [front]
+  app:
+    extends: base
+    x-podup-profile: hardened
+networks:
+  front:
+"#;
+	let file = parse_str(yaml).unwrap();
+	assert_eq!(file.services["app"].profile.as_deref(), Some("hardened"));
+}
+
+#[test]
+fn the_profile_key_is_inherited_through_extends() {
+	let yaml = r#"
+services:
+  base:
+    image: alpine
+    x-podup-profile: hardened
+    networks: [front]
+  app:
+    extends: base
+networks:
+  front:
+"#;
+	let file = parse_str(yaml).unwrap();
+	assert_eq!(file.services["app"].profile.as_deref(), Some("hardened"));
+}
+
+#[test]
+fn extends_replaces_the_egress_list_and_never_appends() {
+	let yaml = r#"
+services:
+  base:
+    image: alpine
+    networks: [inside]
+    x-podup-egress:
+      - host: base.example.com
+  replaced:
+    extends: base
+    x-podup-egress:
+      - host: app.example.com
+  kept:
+    extends: base
+networks:
+  inside:
+    internal: true
+"#;
+	let file = parse_str(yaml).unwrap();
+	let hosts = |name: &str| -> Vec<String> {
+		file.services[name]
+			.egress
+			.iter()
+			.flatten()
+			.filter_map(|rule| rule.host.clone())
+			.collect()
+	};
+	assert_eq!(hosts("replaced"), ["app.example.com"]);
+	assert_eq!(hosts("kept"), ["base.example.com"]);
+}
+
+/// `!reset null` on `x-podup-egress` clears the base list through `extends`.
+#[test]
+fn reset_tag_clears_the_egress_list_through_extends() {
+	let yaml = r#"
+services:
+  base:
+    image: alpine
+    networks: [inside]
+    x-podup-egress:
+      - host: base.example.com
+  cleared:
+    extends: base
+    x-podup-egress: !reset null
+networks:
+  inside:
+    internal: true
+"#;
+	let file = parse_str(yaml).unwrap();
+	assert!(file.services["cleared"].egress.is_none());
+}
+
+/// `!override` on `x-podup-egress` replaces the base list whole.
+#[test]
+fn override_tag_replaces_the_egress_list() {
+	let base = parse_str(
+		"services:\n  web:\n    image: alpine\n    networks: [inside]\n    x-podup-egress:\n      - host: base.example.com\nnetworks:\n  inside:\n    internal: true\n",
+	)
+	.unwrap();
+	let over_yaml =
+		"services:\n  web:\n    x-podup-egress: !override\n      - host: app.example.com\n";
+	let over = parse_str(over_yaml).unwrap();
+	let raw: serde_yaml::Value = serde_yaml::from_str(over_yaml).unwrap();
+	let directives = crate::compose::tags::collect(&raw);
+	let merged = crate::compose::extends::merge_service_tagged(
+		base.services["web"].clone(),
+		over.services["web"].clone(),
+		directives.get("web"),
+	);
+	let hosts: Vec<_> = merged
+		.egress
+		.iter()
+		.flatten()
+		.filter_map(|rule| rule.host.clone())
+		.collect();
+	assert_eq!(hosts, ["app.example.com"]);
+}

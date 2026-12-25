@@ -22,6 +22,10 @@ Runtime privileges, trust boundaries and validation. The [threat model](threat-m
 
 A compose file is treated like a Makefile: running podup on one is equivalent to trusting its author. Path-valued keys the spec resolves relative to the compose file (`extends.file`, `env_file`, `label_file`, `include`) may reference paths outside the project directory, including `../`. Do not run podup on a compose file from an untrusted source. `include` accepts an absolute path and uses it as given; there is no containment to rely on.
 
+## Line breaks in a compose file
+
+podup refuses a compose file that has U+0085, U+2028 or U+2029 outside a quoted string. The YAML reader treats them as line breaks, so text that looks like part of a comment or of a value would be read as new lines of the file. Inside single or double quotes they are accepted, and in double quotes they can be written as `\N`, `\L` and `\P`. One quoted case is refused as well: a double-quoted value that uses one of the characters as a line continuation and is converted to a typed value (for example `!!bool`). Write the character as an escape instead, or remove it.
+
 ## Container hardening (compose security keys)
 
 The compose keys that constrain a container are translated onto Podman's `SpecGenerator` and take effect on the running container. Everything below remains bounded by the rootless ceiling: a key can only tighten, never widen, what the launching user already has.
@@ -37,6 +41,27 @@ A `podup audit` subcommand reads the project the same way `config` does and repo
 - `device_cgroup_rules` entries are parsed and applied as the container's device cgroup rules (a malformed entry is warned about and skipped, not fatal).
 - CDI devices (Container Device Interface, e.g. `nvidia.com/gpu=all`) requested under `devices:` are passed through to Podman, which resolves them by name.
 - Per-mount hardening (`noexec`, `nosuid` and `nodev`) is carried onto a volume's mount options. The short form spells them as raw mount options (`cache:/app/cache:noexec`); the long form takes them as booleans under `volume:`. See [Per-mount hardening options](docker-migration.md#per-mount-hardening-options-noexec-nosuid-nodev).
+
+A worked example that combines a read-only root, a private FastCGI listener and writable tmpfs and volume paths is in [php-deployment.md](php-deployment.md). It also shows what `noexec` does not stop.
+
+### The hardened profile (`x-podup-profile: hardened`)
+
+A service that declares `x-podup-profile: hardened` gets the keys it leaves out filled with the baseline below. The fill runs once, after every merge, so a value written in any file wins over the profile, and `config`, `up`, `audit` and the Quadlet export all read the same effective values.
+
+| Key | Value | What it does | What it breaks | Override |
+|---|---|---|---|---|
+| `cap_drop` | `[ALL]` | the container starts with no capability | binding a port below 1024, `chown`, raw sockets | `cap_add:`, or write `cap_drop` yourself |
+| `security_opt` | `no-new-privileges:true` appended | setuid binaries cannot regain privileges | a setuid helper that needs to elevate | write the key yourself; the profile does not add it twice |
+| `read_only` | `true` | the root filesystem cannot be written | a service that writes to an undeclared path | `read_only: false` |
+| `tmpfs` | `/tmp:size=64m,nosuid,nodev` | a writable, size-bounded `/tmp` under the read-only root | more than 64m in `/tmp`; executing from `/tmp` | write `tmpfs:` yourself |
+| `pids_limit` | `256` | a runaway loop cannot exhaust the host's process table | a service that forks more than 256 processes | `pids_limit:`, or `deploy.resources.limits.pids` |
+| `mem_limit` | `512m` | the service cannot exhaust the host's memory | a service that needs more | `mem_limit:`, or `deploy.resources.limits.memory` |
+| `memswap_limit` | the memory limit | the service hits its memory limit instead of paging to disk | a service that needs swap | `memswap_limit:` |
+| `cpus` | `1` | one service cannot take every core | a service that needs more than one core | `cpus:`, `cpu_quota:`, `cpuset:`, or `deploy.resources.limits.cpus` |
+| `restart` | `on-failure:3` | a service that keeps failing stops at the third attempt | a service that must come back after more failures or after a clean exit | `restart:`, or `deploy.restart_policy` |
+| `init` | `true` | PID 1 reaps orphans and forwards signals | — | `init: false` |
+
+The profile fills only the keys the service leaves out: every explicit value wins, including `false`, an empty list and an unlimited value. `userns_mode` is not one of the keys it fills, so the audit still reports a profiled service under `no_userns` until the file sets it. The profile requires the service to name its networks and refuses the synthesized `default` one, because a service on `default` reaches the host as an unprofiled one does; `network_mode: none` is accepted, any other `network_mode` is refused. A service that mounts a volume of its own on `/tmp` gets no `tmpfs`, so the mount and the tmpfs do not fight over the same path. A job runs to completion and a `pre_start` step runs once, so neither is ever restarted and the profile gives a job no restart policy at all. `podup config` prints one line per key the profile filled, so the effective values can be read before the stack starts. The limits are a starting point, not a sizing: 512 MB of memory, one CPU and 256 processes fit a small service, and a database or a Java service needs to declare more. Two keys the profile leaves to the operator are `user:` and `healthcheck:`, whose values belong to the image; a profiled service that leaves either out is reported by the audit under `profile_no_user` and `profile_no_healthcheck` (see [the audit checks](commands-reference.md#audit)). A value that is blank (`mem_limit: ""`, `cpus: "  "`, `user: ""`) counts as absent: the profile fills `mem_limit` and `cpus`, and the swap follows the limit it filled. A declared `cpu_quota:` or `deploy.resources.limits.cpus:` is a CPU limit the profile does not add to, and a declared `deploy.restart_policy:` is a restart the profile does not add to. `healthcheck: {disable: true}` and `healthcheck: {test: ["NONE"]}` detect nothing, the engine disables both, so the audit reports them as no healthcheck. `no-new-privileges:false` (either separator) is a value the file wrote: the profile leaves it as written, does not record it as filled, and the audit reports it under `no_new_privileges_off`.
 
 ## Secret and config handling
 

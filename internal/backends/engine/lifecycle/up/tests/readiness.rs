@@ -79,7 +79,7 @@ services:
 #[test]
 fn sharing_a_poller_preserves_the_error_variant() {
 	// Regression guard for the public error contract: sharing the poller must
-	// not change which variant `up()` returns. Both reconstructible causes are
+	// not change which variant `up()` returns. The reconstructible causes are
 	// asserted by variant, not by message: the wrapper displays transparently,
 	// so a message assertion would have passed while the contract was broken.
 	let timeout = Arc::new(ComposeError::HealthCheckTimeout("db-1".into()));
@@ -95,6 +95,19 @@ fn sharing_a_poller_preserves_the_error_variant() {
 	assert!(matches!(
 		unshare_readiness_error(&exited),
 		ComposeError::WaitServiceExited { container, code } if container == "db-1" && code == 3
+	));
+
+	// A container the kernel killed for memory has its own variant, so it must
+	// not be flattened into the generic "dependency not ready" wrapper: the
+	// caller tells the user to raise `mem_limit`.
+	let oom = Arc::new(ComposeError::WaitServiceOutOfMemory {
+		container: "db-1".into(),
+		code: 137,
+		limit: Some(536870912),
+	});
+	assert!(matches!(
+		unshare_readiness_error(&oom),
+		ComposeError::WaitServiceOutOfMemory { container, code, limit } if container == "db-1" && code == 137 && limit == Some(536870912)
 	));
 }
 

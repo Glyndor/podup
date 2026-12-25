@@ -69,7 +69,9 @@
 .github/workflows/commit-hygiene.yml	lint-shell
 .github/workflows/dco.yml	lint-shell
 .github/workflows/debian-build.yml	debian-build
+.github/workflows/dependabot-queue.yml	lint-shell
 .github/workflows/dependabot-security-watch.yml	dependabot-security-watch,lint-shell
+.github/workflows/egress-image.yml	egress-image
 .github/workflows/fuzz.yml	fuzz
 .github/workflows/line-limit.yml	lint-shell
 .github/workflows/lint-powershell.yml	lint-powershell
@@ -102,6 +104,7 @@
 .github/workflows/reusable-rust-fuzz.yml	fuzz
 .github/workflows/reusable-rust-supply-chain.yml	supply-chain
 .github/workflows/reusable-schedule-freshness.yml	lint-shell
+.github/workflows/scheduled-retry.yml	lint-shell
 .github/workflows/reusable-shell-ci.yml	lint-shell
 .github/workflows/reusable-stop-on-failure.yml	lint-shell
 .github/workflows/reusable-workflow-lint.yml	lint-shell
@@ -109,8 +112,8 @@
 .github/workflows/windows-arm64.yml	windows-arm64
 .github/workflows/workflow-lint.yml	lint-shell
 .gitignore	-
-Cargo.lock	binary-budget,debian-build,fuzz,linux-hardening,supply-chain,windows-arm64
-Cargo.toml	binary-budget,debian-build,fuzz,lint-powershell,lint-shell,linux-hardening,supply-chain,windows-arm64
+Cargo.lock	binary-budget,debian-build,egress-image,fuzz,linux-hardening,supply-chain,windows-arm64
+Cargo.toml	binary-budget,debian-build,egress-image,fuzz,lint-powershell,lint-shell,linux-hardening,supply-chain,windows-arm64
 LICENSE	-
 about.hbs	supply-chain
 about.toml	supply-chain
@@ -129,6 +132,9 @@ deny.toml	-
 docs/assets/bench.svg	-
 docs/assets/demo.sh	lint-shell
 docs/assets/podup-demo.gif	-
+egress/*	egress-image,fuzz
+wire/*	egress-image,fuzz
+ingress/*	fuzz
 fuzz/*	fuzz
 install.ps1	asset-contract,debian-build,lint-powershell
 install.sh	asset-contract,debian-build,lint-shell
@@ -216,6 +222,7 @@ tests/cli/*	debian-build
 tests/compose/*	debian-build
 tests/engine/*	debian-build
 tests/fixtures/interpolation/*	debian-build
+tests/fixtures/php-deployment/*	debian-build
 tests/fixtures/releases/NOTICES.html	asset-contract,debian-build
 tests/fixtures/releases/SHA256SUMS	asset-contract,debian-build
 tests/fixtures/releases/generate.py	asset-contract,debian-build
@@ -268,3 +275,4 @@ tests/scripts/shell/workflow_behaviour/stop-on-failure.test.sh	debian-build,lint
 tests/scripts/shell/workflow_behaviour/workflow-lint-inputs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/write-token-jobs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_lint/*	debian-build,lint-shell
+yaml/*	binary-budget,debian-build,fuzz

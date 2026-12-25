@@ -1,0 +1,11 @@
+{
+    "name": "podup-examples/php-deployment",
+    "description": "Minimal application for the podup PHP deployment guide",
+    "type": "project",
+    "require": {
+        "php": "^8.5"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

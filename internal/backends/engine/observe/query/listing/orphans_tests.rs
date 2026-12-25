@@ -98,6 +98,51 @@ fn filter_orphans_empty_when_all_known() {
 	assert!(filter_orphans(vec!["web".to_string()], &known).is_empty());
 }
 
+/// Infra containers are not project services and must survive orphan listing.
+#[cfg(unix)]
+#[tokio::test]
+async fn infra_containers_are_never_orphans() {
+	let containers = r#"[
+		{"Names":["/proj-pod-infra"],"IsInfra":true,"Labels":{}},
+		{"Names":["/proj-old-infra"],"IsInfra":true,"Labels":{"podup.service":"removed"}}
+	]"#;
+	let fake = fake_podman::start(move |method, target| {
+		if method == "GET" && target.contains("/containers/json") {
+			(200, containers.to_string())
+		} else {
+			(404, r#"{"message":"not found"}"#.to_string())
+		}
+	});
+	let e = engine_with(fake.client(), "proj");
+	let mut file = ComposeFile::default();
+	file.services.insert("web".into(), Service::default());
+
+	let orphans = e.orphan_container_names(&file).await.unwrap();
+	assert!(orphans.is_empty(), "got {orphans:?}");
+}
+
+/// A failed container listing must leave every container untouched.
+#[cfg(unix)]
+#[tokio::test]
+async fn remove_orphans_does_not_delete_when_listing_fails() {
+	let fake = fake_podman::start(|method, target| {
+		if method == "GET" && target.contains("/containers/json") {
+			(500, r#"{"message":"listing failed"}"#.to_string())
+		} else {
+			(404, r#"{"message":"not found"}"#.to_string())
+		}
+	});
+	let e = engine_with(fake.client(), "proj");
+	let file = ComposeFile::default();
+
+	assert!(e.remove_orphans(&file).await.is_err());
+	let seen = fake.requests.lock().unwrap();
+	assert!(
+		!seen.iter().any(|r| r.contains("DELETE")),
+		"no container should be deleted after a failed listing: {seen:?}"
+	);
+}
+
 /// A container the project started for a job is not an orphan: the job is
 /// declared in the file, only under `jobs:` instead of `services:`.
 #[cfg(unix)]
@@ -133,7 +178,8 @@ async fn a_job_container_is_not_an_orphan() {
 /// with the name `run` gives it and no label, as older versions made it; one
 /// with the label and a name of the user's choice), the one-off run of a job the
 /// file no longer declares, a replica beyond the declared count, and a
-/// container with a run-like name but no identity labels.
+/// container with a run-like name but no identity labels. Only the job that is
+/// gone and the unlabelled container are orphans.
 #[cfg(unix)]
 #[tokio::test]
 async fn the_one_off_runs_of_a_declared_job_are_not_orphans() {
@@ -162,17 +208,64 @@ async fn the_one_off_runs_of_a_declared_job_are_not_orphans() {
 	orphans.sort();
 	assert_eq!(
 		orphans,
-		["proj-nightly-run-5", "proj-removed-run-77", "proj-web-3"],
-		"a one-off of something declared is its own; everything else is as before"
+		["proj-nightly-run-5", "proj-removed-run-77"],
+		"whatever is labelled with something declared is its own"
 	);
 }
 
-/// What `run` names its container is what the orphan check recognises.
+/// Replicas made by `--scale`, and a container left under an earlier
+/// `container_name`, belong to a declared service and must survive.
 #[cfg(unix)]
-#[test]
-fn the_name_run_gives_a_container_matches_the_legacy_pattern() {
-	let name = format!("{}-{}-run-{}", "proj", "nightly", std::process::id());
-	let prefix = "proj-nightly-run-";
-	let rest = name.strip_prefix(prefix).unwrap();
-	assert!(rest.bytes().all(|b| b.is_ascii_digit()));
+#[tokio::test]
+async fn containers_labelled_with_a_declared_service_are_kept() {
+	let containers = r#"[
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
+		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web"}},
+		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web"}},
+		{"Names":["/fixed"],"Labels":{"podup.service":"db"}},
+		{"Names":["/old-fixed"],"Labels":{"podup.service":"db"}}
+	]"#;
+	let fake = fake_podman::start(move |method, target| {
+		if method == "GET" && target.contains("/containers/json") {
+			(200, containers.to_string())
+		} else {
+			(404, r#"{"message":"not found"}"#.to_string())
+		}
+	});
+	let e = engine_with(fake.client(), "proj");
+	let file = crate::parse_str(
+		"services:\n  web:\n    image: x\n  db:\n    image: x\n    container_name: fixed\n",
+	)
+	.unwrap();
+
+	let orphans = e.orphan_container_names(&file).await.unwrap();
+	assert!(orphans.is_empty(), "got {orphans:?}");
+}
+
+/// A container of a service the file no longer declares is removed, even when
+/// its name is one the file still uses.
+#[cfg(unix)]
+#[tokio::test]
+async fn remove_orphans_removes_only_undeclared_services() {
+	let containers = r#"[
+		{"Names":["/proj-web-5"],"Labels":{"podup.service":"web"}},
+		{"Names":["/fixed"],"Labels":{"podup.service":"gone"}}
+	]"#;
+	let fake = fake_podman::start(move |method, target| {
+		if method == "GET" && target.contains("/containers/json") {
+			(200, containers.to_string())
+		} else {
+			(200, String::new())
+		}
+	});
+	let e = engine_with(fake.client(), "proj");
+	let file =
+		crate::parse_str("services:\n  web:\n    image: x\n    container_name: fixed\n").unwrap();
+
+	e.remove_orphans(&file).await.unwrap();
+
+	let seen = fake.requests.lock().unwrap();
+	let removed: Vec<_> = seen.iter().filter(|r| r.contains("DELETE")).collect();
+	assert_eq!(removed.len(), 1, "got {removed:?}");
+	assert!(removed[0].contains("/containers/fixed?force=true"));
 }

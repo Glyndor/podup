@@ -142,7 +142,7 @@ pub(in crate::backends::engine::lifecycle) fn is_one_off(
 
 /// Group listed containers by their `podup.service` label, keeping the first
 /// name each carries.
-fn group_by_service(
+pub(in crate::backends::engine::lifecycle) fn group_by_service(
 	entries: Vec<crate::libpod::types::container::ContainerListEntry>,
 ) -> std::collections::HashMap<String, Vec<String>> {
 	let mut by_service: std::collections::HashMap<String, Vec<String>> =

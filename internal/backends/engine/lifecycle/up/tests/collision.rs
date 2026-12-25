@@ -120,6 +120,11 @@ async fn a_one_off_run_container_is_not_a_replica_either() {
 		.await
 		.expect_err("proj-web-2 is a run container");
 	assert!(err.to_string().contains("one-off"), "{err}");
+	let seen = fake.requests.lock().unwrap();
+	assert!(
+		!seen.iter().any(|r| r.contains("proj-web-2")),
+		"no request names the one-off container: {seen:?}"
+	);
 }
 
 #[tokio::test]

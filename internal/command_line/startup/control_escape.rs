@@ -66,10 +66,13 @@ fn escaped_in_json(c: char) -> bool {
 /// character as an escape, so this carries the code point through that escape.
 const MARK: char = '\u{1}';
 
-/// Make the YAML emitter write the bidirectional and zero-width characters of
-/// every string and key as `\uXXXX` escapes in a double-quoted scalar, as it
-/// already does for control characters. The emitter would print them as they
-/// are; [`unmark_yaml`] turns the marks it leaves back into YAML escapes.
+/// Make the YAML emitter write the bidirectional, zero-width and line-break
+/// characters of every string and key as `\uXXXX` escapes in a double-quoted
+/// scalar, as it already does for control characters. The emitter would print
+/// them as they are; [`unmark_yaml`] turns the marks it leaves back into YAML
+/// escapes. U+0085, U+2028 and U+2029 are line breaks to the YAML reader, so a
+/// raw one would end the line or fold a single-quoted value, and a compose file
+/// that holds one outside quotes is refused on load.
 pub(super) fn mark_yaml_unsafe(v: &mut serde_yaml::Value) {
 	use serde_yaml::Value;
 	match v {
@@ -88,8 +91,15 @@ pub(super) fn mark_yaml_unsafe(v: &mut serde_yaml::Value) {
 	}
 }
 
+/// Whether the YAML emitter would print `c` raw inside a string. The three line
+/// breaks are listed by hand: the emitter writes U+0085 as an escape already,
+/// but U+2028 and U+2029 are printable to it and would go out raw. The other
+/// C1 controls are left to the emitter.
 fn escaped_in_yaml(c: char) -> bool {
-	!c.is_ascii() && podup::ui::is_terminal_unsafe(c) && !('\u{7f}'..='\u{9f}').contains(&c)
+	matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
+		|| (!c.is_ascii()
+			&& podup::ui::is_terminal_unsafe(c)
+			&& !('\u{7f}'..='\u{9f}').contains(&c))
 }
 
 fn marked(s: &str) -> String {

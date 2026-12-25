@@ -11,6 +11,10 @@ on:
     branches: [main, develop]
     paths:
       - "fuzz/**"
+      - "egress/**"
+      - "yaml/**"
+      - "wire/**"
+      - "ingress/**"
       - "internal/lib.rs"
       - "internal/parsing/input/**"
       - "internal/backends/engine/host_files/copy/extract/archive.rs"
@@ -35,7 +39,7 @@ jobs:
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/reusable-rust-fuzz.yml
     with:
-      targets: '["parse_compose", "compose_tree", "substitute", "size", "dotenv", "stream_frame", "stream_ndjson", "extract_tar", "ports", "duration", "ignore_glob", "cron_calendar", "audit_bind_path", "sanitize", "libpod_json", "parse_version", "expected_digest", "parse_latest_tag", "converters"]'
+      targets: '["parse_compose", "compose_tree", "substitute", "size", "dotenv", "stream_frame", "stream_ndjson", "extract_tar", "ports", "duration", "ignore_glob", "cron_calendar", "audit_bind_path", "sanitize", "libpod_json", "parse_version", "expected_digest", "parse_latest_tag", "converters", "egress_head", "ingress_policy", "ingress_head"]'
       max-total-time: "60"
       timeout: "10"
       rss-limit-mb: "2048"

@@ -6,6 +6,7 @@ mod command;
 mod completion;
 mod container_lookup;
 mod deps_wait;
+mod egress;
 mod environment;
 mod init_service;
 pub(super) mod options;

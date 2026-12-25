@@ -69,6 +69,8 @@ mod external_resources;
 mod long_form_refs;
 #[path = "engine_integration/workload/recreate/orphan_sweep.rs"]
 mod orphan_sweep;
+#[path = "engine_integration/workload/lifecycle/out_of_memory.rs"]
+mod out_of_memory;
 #[path = "engine_integration/workload/lifecycle/pause_resume.rs"]
 mod pause_resume;
 #[path = "engine_integration/observe/inspect/port_query.rs"]
@@ -127,6 +129,7 @@ mod exec_query;
 mod host_limits;
 #[path = "engine_integration/workload/dependencies/implicit_dependencies.rs"]
 mod implicit_dependencies;
+
 #[path = "engine_integration/compose_files/include_extends.rs"]
 mod include_extends;
 #[path = "engine_integration/compose_files/label_file_safety.rs"]
@@ -137,6 +140,8 @@ mod lifecycle;
 mod lifecycle_hooks;
 #[path = "engine_integration/observe/logs/logs_attach.rs"]
 mod logs_attach;
+#[path = "engine_integration/workload/hardened/profile.rs"]
+mod profile;
 #[path = "engine_integration/observe/logs/ps_and_logs.rs"]
 mod ps_and_logs;
 #[path = "engine_integration/observe/inspect/ps_query.rs"]
@@ -151,6 +156,8 @@ mod service_selection;
 mod target_services;
 #[path = "engine_integration/workload/recreate/up_recreate_policy.rs"]
 mod up_recreate_policy;
+#[path = "engine_integration/workload/dependencies/up_restart_dependents.rs"]
+mod up_restart_dependents;
 
 #[cfg(all(unix, feature = "test-helpers"))]
 #[path = "engine_integration/libpod_origin/libpod_origin_form_helpers.rs"]
@@ -247,6 +254,8 @@ mod cli_mode_forms;
 mod cli_output;
 #[path = "engine_integration/cli/inspect/cli_port.rs"]
 mod cli_port;
+#[path = "engine_integration/cli/inspect/cli_port_assigned.rs"]
+mod cli_port_assigned;
 #[path = "engine_integration/cli/inspect/cli_ps.rs"]
 mod cli_ps;
 #[path = "engine_integration/cli/images_files/cli_pull.rs"]
@@ -259,6 +268,8 @@ mod cli_restart_stop_kill;
 mod cli_rm_live_containers;
 #[path = "engine_integration/cli/lifecycle/cli_run.rs"]
 mod cli_run;
+#[path = "engine_integration/cli/lifecycle/cli_run_rm.rs"]
+mod cli_run_rm;
 #[path = "engine_integration/cli/lifecycle/cli_service_ops.rs"]
 mod cli_service_ops;
 #[path = "engine_integration/cli/inspect/cli_stats.rs"]
@@ -343,3 +354,6 @@ mod userns_pod;
 #[cfg(unix)]
 #[path = "engine_integration/workload/userns/keep_id_replicas.rs"]
 mod keep_id_replicas;
+
+#[path = "engine_integration/php_deployment.rs"]
+mod php_deployment;

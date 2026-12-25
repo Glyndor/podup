@@ -110,6 +110,12 @@ pub(crate) fn render_audit(
 		strict,
 		format,
 		wildcard_binds,
+		default_network,
+		network_not_internal,
+		external_network_unknown,
+		extended_hardening,
+		undeclared_outbound,
+		fail_on,
 		..
 	} = &cli.command
 	else {
@@ -131,15 +137,39 @@ pub(crate) fn render_audit(
 	if *wildcard_binds {
 		opt_in.push("--wildcard-binds");
 	}
+	if *default_network {
+		opt_in.push("--default-network");
+	}
+	if *network_not_internal {
+		opt_in.push("--network-not-internal");
+	}
+	if *external_network_unknown {
+		opt_in.push("--external-network-unknown");
+	}
+	if *extended_hardening {
+		opt_in.push("--extended-hardening");
+	}
+	if *undeclared_outbound {
+		opt_in.push("--undeclared-outbound");
+	}
 	let report = audit::audit_containers(&resolved, &base_dir, &containers, &opt_in);
 	let output = match format {
 		AuditFormat::Table => audit::render_table(&containers, &report),
 		AuditFormat::Json => audit::render_json(&report),
 	};
-	if !audit::output_complete(output)? {
-		return Ok(());
-	}
-	if *strict && report.has_findings() {
+	// A reader that closed the pipe ends the output, not the gate: the exit status is decided by the
+	// report, so `podup audit --strict | head` still fails when there is a finding. Any other failure to
+	// write the report is an error of its own.
+	audit::output_complete(output)?;
+	// `--fail-on LEVEL` exits 1 when a finding reaches LEVEL (inclusive);
+	// `--strict` exits 1 on any finding. Either condition is enough.
+	let reached_level = fail_on.is_some_and(|level| {
+		report
+			.findings
+			.iter()
+			.any(|finding| finding.severity >= level)
+	});
+	if (*strict && report.has_findings()) || reached_level {
 		std::process::exit(1);
 	}
 	Ok(())

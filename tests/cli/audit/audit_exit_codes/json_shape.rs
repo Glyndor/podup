@@ -66,5 +66,12 @@ fn audit_json_lists_every_finding() {
 				"every finding must carry non-empty `{key}`: {entry:?}"
 			);
 		}
+		// `severity` is one of the four words the scale defines, and only
+		// those: a consumer that filters on it must never meet a new word.
+		let severity = entry.get("severity").and_then(|v| v.as_str()).unwrap_or("");
+		assert!(
+			matches!(severity, "low" | "medium" | "high" | "critical"),
+			"every finding must carry a severity of low, medium, high or critical: {entry:?}"
+		);
 	}
 }

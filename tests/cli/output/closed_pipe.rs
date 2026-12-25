@@ -132,6 +132,31 @@ fn unclean_endings(commands: &[&[&str]]) -> Vec<String> {
 	problems
 }
 
+/// Run `args` once with stdout closed before the child starts and return the
+/// exit code and stderr. The same arguments run first with stdout captured,
+/// and must print something, so the closed pipe is known to cut real output.
+fn exit_on_a_closed_pipe(args: &[&str]) -> (Option<i32>, String) {
+	let engine = engine();
+	let open = podup(&engine, args).output().expect("run podup");
+	assert!(
+		!open.stdout.is_empty(),
+		"`{}` printed nothing to an open pipe",
+		args.join(" ")
+	);
+
+	let (reader, writer) = std::io::pipe().expect("create pipe");
+	drop(reader);
+	let closed = podup(&engine, args)
+		.stdout(writer)
+		.stderr(Stdio::piped())
+		.output()
+		.expect("run podup");
+	(
+		closed.status.code(),
+		String::from_utf8_lossy(&closed.stderr).into_owned(),
+	)
+}
+
 #[test]
 fn a_closed_stdout_ends_each_command_without_a_signal_a_panic_or_a_report() {
 	let problems = unclean_endings(COMMANDS);
@@ -142,4 +167,56 @@ fn a_closed_stdout_ends_each_command_without_a_signal_a_panic_or_a_report() {
 fn a_closed_stdout_ends_config_without_a_report() {
 	let problems = unclean_endings(CONFIG_COMMANDS);
 	assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+// The fixture file has findings (an unhardened service), so the gates can fire.
+// A closed pipe must not change the exit status the report decides.
+
+#[test]
+fn a_closed_stdout_does_not_open_the_strict_gate() {
+	let (code, stderr) = exit_on_a_closed_pipe(&["audit", "--strict"]);
+	assert_eq!(
+		code,
+		Some(1),
+		"`audit --strict` with a finding must exit 1 on a closed pipe; stderr: {stderr}"
+	);
+	assert!(stderr.is_empty(), "stderr on a closed pipe: {stderr}");
+}
+
+#[test]
+fn a_closed_stdout_does_not_open_the_fail_on_gate() {
+	let (code, stderr) = exit_on_a_closed_pipe(&["audit", "--fail-on", "low"]);
+	assert_eq!(
+		code,
+		Some(1),
+		"`audit --fail-on low` with a finding must exit 1 on a closed pipe; stderr: {stderr}"
+	);
+	assert!(stderr.is_empty(), "stderr on a closed pipe: {stderr}");
+
+	let (code, stderr) = exit_on_a_closed_pipe(&["audit", "--fail-on", "critical"]);
+	assert_eq!(
+		code,
+		Some(0),
+		"`audit --fail-on critical` with no critical finding must exit 0 on a closed pipe; stderr: {stderr}"
+	);
+	assert!(stderr.is_empty(), "stderr on a closed pipe: {stderr}");
+}
+
+#[test]
+fn a_closed_stdout_ends_a_clean_audit_quietly() {
+	let (code, stderr) = exit_on_a_closed_pipe(&["audit"]);
+	assert_eq!(
+		code,
+		Some(0),
+		"`audit` without a gate must exit 0 on a closed pipe; stderr: {stderr}"
+	);
+	assert!(stderr.is_empty(), "stderr on a closed pipe: {stderr}");
+
+	let (code, stderr) = exit_on_a_closed_pipe(&["audit", "--strict", "--format", "json"]);
+	assert_eq!(
+		code,
+		Some(1),
+		"`audit --strict --format json` with a finding must exit 1 on a closed pipe; stderr: {stderr}"
+	);
+	assert!(stderr.is_empty(), "stderr on a closed pipe: {stderr}");
 }

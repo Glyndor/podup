@@ -42,7 +42,7 @@ pub(super) enum Reading {
 	/// Running, and its restart policy can start it again: watch it for the window.
 	Running { restarts: i64, can_restart: bool },
 	/// Ended with a status other than 0.
-	Exited(i64),
+	Exited { code: i64, oom_killed: Option<bool> },
 	/// Between two runs of a restart policy, or ended with 0 under a policy that
 	/// starts it again: it will not stay up.
 	Restarting { code: Option<i64>, restarts: i64 },
@@ -56,6 +56,7 @@ pub(super) fn read(info: &ContainerInspect) -> Reading {
 	let state = info.state.as_ref();
 	let status = state.and_then(|s| s.status.as_deref()).unwrap_or("");
 	let code = state.and_then(|s| s.exit_code);
+	let oom_killed = state.and_then(|s| s.oom_killed);
 	let restarts = info.restart_count.unwrap_or(0);
 	let policy = info
 		.host_config
@@ -83,7 +84,10 @@ pub(super) fn read(info: &ContainerInspect) -> Reading {
 				code: Some(n),
 				restarts,
 			},
-			n => Reading::Exited(n),
+			n => Reading::Exited {
+				code: n,
+				oom_killed,
+			},
 		},
 		_ => Reading::Fine,
 	}
@@ -118,7 +122,7 @@ impl Engine {
 				restarts,
 				can_restart,
 			} => (restarts, can_restart),
-			other => return verdict(container, other),
+			other => return verdict(container, other, super::health::memory_limit(&first)),
 		};
 		if !can_restart {
 			return Ok(());
@@ -142,7 +146,7 @@ impl Engine {
 					})
 				}
 				Reading::Running { .. } => {}
-				other => return verdict(container, other),
+				other => return verdict(container, other, super::health::memory_limit(&info)),
 			}
 		}
 		Ok(())
@@ -150,12 +154,11 @@ impl Engine {
 }
 
 /// The error a reading other than "running" stands for, or `Ok` for one that is fine.
-fn verdict(container: &str, reading: Reading) -> Result<()> {
+fn verdict(container: &str, reading: Reading, limit: Option<i64>) -> Result<()> {
 	match reading {
-		Reading::Exited(code) => Err(ComposeError::WaitServiceExited {
-			container: container.to_string(),
-			code,
-		}),
+		Reading::Exited { code, oom_killed } => Err(super::health::exited_error(
+			container, code, oom_killed, limit,
+		)),
 		Reading::Restarting { code, restarts } => Err(ComposeError::WaitServiceRestarting {
 			container: container.to_string(),
 			code,

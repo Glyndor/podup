@@ -36,10 +36,18 @@ while IFS= read -r f; do
 		*.md | docs/* | .github/ISSUE_TEMPLATE/* | LICENSE | .editorconfig) ;;
 		.github/dependabot.yml | .github/CODEOWNERS) ;;
 		fuzz/* | bench/* | tests/scripts/*) ;;
+		# The proxy under egress/ is its own package and podup does not start it.
+		egress/*) ;;
+		# The image of that proxy is built by a workflow of its own, which the
+		# VM does not read either.
+		.github/workflows/egress-image.yml) ;;
 		# The VM runs two test binaries, `engine_integration` and
 		# `integration_leak_scan`, and both live in tests/engine, which includes
 		# nothing from the folders below (the shell test checks that). A change
 		# confined to them cannot change what the VM observes.
+		# The PHP example is read by an engine test that the VM runs (tests/engine/engine_integration/php_deployment.rs),
+		# so a change to it boots the VM. It is listed before the exempt folder below, which keeps the rest of tests/fixtures.
+		tests/fixtures/php-deployment/*) no "$f" ;;
 		tests/cli/* | tests/compose/* | tests/fixtures/* | tests/hostile/* | tests/quadlet/* | tests/repository/*) ;;
 		deny.toml | about.toml | about.hbs | debian/* | install.sh | install.ps1) ;;
 		# Explicit names keep future workflows closed until their callers are reviewed.
@@ -83,6 +91,8 @@ while IFS= read -r f; do
 		.github/workflows/reusable-rust-fuzz.yml) ;;
 		.github/workflows/reusable-rust-supply-chain.yml) ;;
 		.github/workflows/reusable-schedule-freshness.yml) ;;
+		.github/workflows/scheduled-retry.yml) ;;
+		.github/workflows/dependabot-queue.yml) ;;
 		.github/workflows/reusable-stop-on-failure.yml) ;;
 		.github/workflows/reusable-shell-ci.yml) ;;
 		.github/workflows/reusable-workflow-lint.yml) ;;

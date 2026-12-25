@@ -5,9 +5,11 @@
 
 mod images;
 mod left_created;
+mod no_deps_proxy;
 mod prefetch;
 mod preflight;
 mod readiness;
+mod restart_dependents;
 mod schedule;
 mod up_one;
 
@@ -15,7 +17,10 @@ mod up_one;
 #[cfg(all(test, unix))]
 mod option_tests;
 
-use std::collections::HashMap;
+#[cfg(test)]
+mod restart_dependents_tests;
+
+use std::collections::{HashMap, HashSet};
 
 use crate::compose::types::ComposeFile;
 use crate::error::Result;
@@ -126,6 +131,27 @@ impl Engine {
 		start: bool,
 		build: bool,
 	) -> Result<()> {
+		// The addresses of `tcp:` names are looked up here, for this run only:
+		// `config` and the hashes of the file never see them.
+		let mut resolved = file.clone();
+		let active = active_profiles_set(active_profiles);
+		let enabled = enabled_profile_services(file, &active, target_services);
+		// Only the services this run starts: another service's name is not this run's business.
+		let started =
+			crate::engine::lifecycle::targets::expand_targets(file, target_services, no_deps);
+		let scope: HashSet<String> = enabled
+			.into_iter()
+			.filter(|name| started.as_ref().is_none_or(|set| set.contains(name)))
+			.collect();
+		crate::compose::resolve_egress_targets_for(&mut resolved, &scope).await?;
+		let file = &resolved;
+		// `--no-deps` starts the services named without their dependencies, so a
+		// declaring service would start while its proxy is not running.
+		if no_deps {
+			if let Some(set) = &started {
+				self.refuse_no_deps_without_proxy(file, set).await?;
+			}
+		}
 		self.pull_preflight(file)?;
 		self.warn_if_project_used_elsewhere().await;
 		let result = async {
@@ -211,7 +237,12 @@ impl Engine {
 			// consulted there, but membership is what tells the progress stream
 			// that a container was replaced rather than created (#1619), and a
 			// forced recreate is exactly the case where that word matters.
-			let mut existing: HashMap<String, crate::engine::lifecycle::ExistingContainer> = {
+			// The project's first listing: the containers as they were before this run
+			// touched anything, by id. The cascade restarts only what was there before.
+			let (mut existing, first_ids): (
+				HashMap<String, crate::engine::lifecycle::ExistingContainer>,
+				HashSet<String>,
+			) = {
 				let path = format!(
 					"{API_PREFIX}/containers/json?all=true&filters={}",
 					self.project_label_filter_encoded(),
@@ -221,7 +252,11 @@ impl Engine {
 					.get_json::<Vec<crate::libpod::types::container::ContainerListEntry>>(&path)
 					.await
 					.map_err(crate::error::ComposeError::Podman)?;
-				crate::engine::lifecycle::ExistingContainer::snapshot(&entries)
+				let first_ids = entries.iter().map(|entry| entry.id.clone()).collect();
+				(
+					crate::engine::lifecycle::ExistingContainer::snapshot(&entries),
+					first_ids,
+				)
 			};
 
 			// Seed the board before any work starts. This is the whole point of
@@ -326,7 +361,8 @@ impl Engine {
 			// dependents in a level don't each run the same container's healthcheck.
 			let readiness = self.build_readiness_map(file, &enabled, &target_set, start);
 
-			self.start_services_by_dependency(
+			let started = self
+				.start_services_by_dependency(
 				&levels,
 				file,
 				&enabled,
@@ -338,7 +374,31 @@ impl Engine {
 				start,
 				&readiness,
 			)
-			.await?;
+			.await;
+			let actions = match started {
+				Ok(actions) => actions,
+				Err(failure) => {
+					// The services that finished are still replaced or kept, so their
+					// dependents restart as on the success path. The original error is
+					// what `up` returns: a failure of that restart only warns.
+					if start {
+						if let Err(e) = self
+							.restart_replaced_dependents(
+								file,
+								&failure.finished,
+								&enabled,
+								no_deps,
+								target_services,
+												&first_ids,
+							)
+							.await
+						{
+							tracing::warn!("restart of dependents after a failed start: {e}");
+						}
+					}
+					return Err(failure.error);
+				}
+			};
 
 			// Reconcile surplus replicas for every enabled service, against the
 			// count `resolve_replicas` gives it: a `--scale` override, else the
@@ -368,6 +428,22 @@ impl Engine {
 				// service turns a 10-service reconciliation into one rather
 				// than 11 GETs.
 				self.remove_surplus_replicas(svc, service, target, &existing)
+					.await?;
+			}
+
+			// The dependencies are up and settled, so a dependent that declares
+			// `restart: true` on a container this run replaced is restarted now,
+			// as `restart` would. Only `up` (not `create`) starts anything.
+			if start {
+				self.restart_replaced_dependents(
+					file,
+					&actions,
+
+					&enabled,
+					no_deps,
+					target_services,
+					&first_ids,
+				)
 					.await?;
 			}
 

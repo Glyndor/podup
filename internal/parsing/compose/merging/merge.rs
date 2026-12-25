@@ -11,10 +11,12 @@ use std::collections::{HashMap, HashSet};
 mod guards;
 mod interpolation;
 mod keys;
+mod line_breaks;
 
 use guards::{guard_alias_expansion, guard_flow_depth};
 use interpolation::interpolate_value;
 use keys::apply_merge_keys;
+use line_breaks::guard_line_breaks;
 
 #[cfg(test)]
 use guards::{count_alias_refs, MAX_ALIAS_DOC_BYTES, MAX_ALIAS_REFS, MAX_FLOW_DEPTH};
@@ -23,6 +25,42 @@ use interpolation::value_needs_interp;
 
 pub(in super::super) fn deserialize_with_merge(content: &str) -> Result<ComposeFile> {
 	deserialize_with_merge_interp(content, None)
+}
+
+/// The list keys each service and job declared, read from the raw document
+/// before it is typed.
+///
+/// A typed `Vec` cannot tell `cap_drop: []` from an absent `cap_drop`: both
+/// are an empty list. The hardened profile needs the difference, because an
+/// explicit empty list is a value the operator wrote and it wins over the
+/// profile's own. Recorded here, where the document is still a `Value`, and
+/// carried on the service through the merges that follow.
+pub(in super::super) fn declared_list_keys(
+	raw: &serde_yaml::Value,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+	/// The keys whose presence the profile needs to tell apart.
+	const KEYS: [&str; 3] = ["cap_drop", "security_opt", "tmpfs"];
+	let mut out: std::collections::HashMap<String, std::collections::HashSet<String>> =
+		std::collections::HashMap::new();
+	for section in ["services", "jobs"] {
+		let Some(entries) = raw.get(section).and_then(serde_yaml::Value::as_mapping) else {
+			continue;
+		};
+		for (name, entry) in entries {
+			let (Some(name), Some(entry)) = (name.as_str(), entry.as_mapping()) else {
+				continue;
+			};
+			let declared: std::collections::HashSet<String> = KEYS
+				.iter()
+				.filter(|key| entry.contains_key(**key))
+				.map(|key| (*key).to_string())
+				.collect();
+			if !declared.is_empty() {
+				out.entry(name.to_string()).or_default().extend(declared);
+			}
+		}
+	}
+	out
 }
 
 /// Parse `content` into a [`ComposeFile`], optionally interpolating `${VAR}`
@@ -56,12 +94,26 @@ pub(in super::super) fn deserialize_with_merge_interp(
 	super::super::types::service::umask::validate(&value)?;
 	super::textual::stringify_text_fields(&mut value);
 	super::scalars::coerce_quoted_scalars(&mut value);
+	// The presence of the list keys, read from the raw document: `jobs:` is
+	// still in it here, and the typed model cannot carry the difference
+	// between an absent key and an explicit empty list.
+	let declared_keys = declared_list_keys(&value);
 	// Jobs are typed first and on their own, so a bad job is reported by name
 	// instead of as a file that failed to parse.
 	let jobs = super::super::jobs::extract_jobs(&mut value)?;
 	crate::compose::types::inputs::mode::check_modes(&value)?;
 	let mut file: ComposeFile = serde_yaml::from_value(value)?;
 	file.jobs = jobs;
+	for (name, service) in &mut file.services {
+		if let Some(keys) = declared_keys.get(name) {
+			service.declared_keys = keys.clone();
+		}
+	}
+	for (name, job) in &mut file.jobs {
+		if let Some(keys) = declared_keys.get(name) {
+			job.service.declared_keys = keys.clone();
+		}
+	}
 	for (name, service) in &mut file.services {
 		service.umask_merge_tag = directives
 			.get(name)
@@ -121,6 +173,8 @@ pub(in super::super) fn interpolated_value(
 	let mut value: serde_yaml::Value = serde_yaml::from_str(content).map_err(|error| {
 		super::super::types::service::umask::number_error(content).unwrap_or(error.into())
 	})?;
+	// After the parse, so a syntax error is still reported as one.
+	guard_line_breaks(content)?;
 	// Merge keys first: a service built from `<<: *base` has its keys only after
 	// they are resolved, and the typing of an interpolated value depends on the
 	// key being a direct key of the service.

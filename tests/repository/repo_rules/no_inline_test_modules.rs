@@ -72,6 +72,22 @@ fn no_inline_test_module_under_internal() {
 	);
 }
 
+#[test]
+fn no_inline_test_module_under_yaml_src() {
+	let mut found = Vec::new();
+	walk(
+		Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("yaml/src")
+			.as_path(),
+		&mut found,
+	);
+	assert!(
+		found.is_empty(),
+		"inline test module(s) under yaml/src/; move the body to a sibling `<stem>_tests.rs`:\n  {}",
+		found.join("\n  ")
+	);
+}
+
 /// The control: the detector sees the shape it is written against. Without
 /// this a walker that matched nothing would agree with any tree.
 #[test]

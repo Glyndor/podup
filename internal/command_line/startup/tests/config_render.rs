@@ -356,3 +356,218 @@ fn yaml_output_reads_back_as_the_json_output() {
 		"enabled: yes\nmode: off\n"
 	);
 }
+
+#[test]
+fn a_line_separator_in_a_value_round_trips_through_config() {
+	// U+2028, U+2029 and U+0085 in values (plain, next to a newline, in a
+	// key) come out of `config` as escapes and load again through the full
+	// loader, guard included, to the same value.
+	let file = podup::parse_str(
+		"services:\n  s:\n    image: alpine\n    labels:\n      a: \"x\\Ly\"\n      b: \"p\\nq\\Lr\"\n      c: \"m\\Nn\"\n      d: \"s\\Pt\"\n      \"k\\L\": \"v\"\n",
+	)
+	.unwrap();
+	let mut buf = Vec::new();
+	render_config_to(
+		&mut buf,
+		&file,
+		&ConfigFormat::Yaml,
+		&ConfigOutput::default(),
+		"proj",
+		Path::new("/proj"),
+	)
+	.unwrap();
+	let text = String::from_utf8(buf).unwrap();
+	for c in ['\u{85}', '\u{2028}', '\u{2029}'] {
+		assert!(!text.contains(c), "raw character in:\n{text}");
+	}
+	let reloaded = podup::parse_str(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+	let labels = |f: &podup::compose::types::ComposeFile| {
+		serde_json::to_value(f).unwrap()["services"]["s"]["labels"].clone()
+	};
+	assert_eq!(labels(&reloaded), labels(&file), "{text}");
+	assert_eq!(labels(&file)["b"], "p\nq\u{2028}r");
+}
+
+/// Render service `s` of `source` through `config` as YAML, load the output
+/// again through the full loader and return the environment before and after,
+/// with the rendered text.
+fn config_environment_round_trip(source: &str) -> (serde_json::Value, serde_json::Value, String) {
+	let file = podup::parse_str(source).unwrap();
+	let mut buf = Vec::new();
+	render_config_to(
+		&mut buf,
+		&file,
+		&ConfigFormat::Yaml,
+		&ConfigOutput::default(),
+		"proj",
+		Path::new("/proj"),
+	)
+	.unwrap();
+	let text = String::from_utf8(buf).unwrap();
+	let reloaded = podup::parse_str(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+	let env = |f: &podup::compose::types::ComposeFile| {
+		serde_json::to_value(f).unwrap()["services"]["s"]["environment"].clone()
+	};
+	(env(&file), env(&reloaded), text)
+}
+
+#[test]
+fn a_value_with_a_newline_and_a_line_separator_reloads_from_config() {
+	// The decoded value holds LF next to U+2028, U+2029 or U+0085. The output
+	// must be double quoted with escapes, so the guard accepts it on reload.
+	for (c, escape) in [('\u{2028}', "\\L"), ('\u{2029}', "\\P"), ('\u{85}', "\\N")] {
+		for value in [format!("\"a\\nb{c}c\""), format!("\"a\\nb{escape}c\"")] {
+			let source = format!(
+				"services:\n  s:\n    image: alpine\n    environment:\n      NOTE: {value}\n"
+			);
+			let (before, after, text) = config_environment_round_trip(&source);
+			for raw in ['\u{85}', '\u{2028}', '\u{2029}'] {
+				assert!(!text.contains(raw), "raw character in:\n{text}");
+			}
+			// A raw break in a double-quoted source folds to a space when it is
+			// read; the escape keeps the character. Either way the value must
+			// survive `config` unchanged.
+			if value.contains(escape) {
+				let decoded = before["NOTE"].as_str().unwrap_or_default();
+				assert!(decoded.contains(c), "{decoded:?}");
+			}
+			assert_eq!(after, before, "{text}");
+		}
+	}
+}
+
+#[test]
+fn a_file_without_the_profile_renders_the_same_bytes() {
+	// The golden pins what `config` prints for a file that does not use the
+	// profile: a change in that output is a change the profile must not make.
+	let mut rendered = Vec::new();
+	render_config_to(
+		&mut rendered,
+		&podup::parse_str(
+			"services:\n  web:\n    image: nginx\n    command: [\"nginx\", \"-g\", \"daemon off;\"]\n",
+		)
+		.unwrap(),
+		&ConfigFormat::Yaml,
+		&ConfigOutput::default(),
+		"proj",
+		Path::new("/proj"),
+	)
+	.unwrap();
+	assert_eq!(
+		String::from_utf8(rendered).unwrap(),
+		"name: proj\nservices:\n  web:\n    image: nginx\n    command:\n    - nginx\n    - -g\n    - daemon off;\n\n",
+		"the rendered document changed for a file that does not use the profile"
+	);
+}
+
+#[test]
+fn a_profiled_service_renders_its_values_and_names_them_on_stderr() {
+	let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let _guard = tracing::subscriber::set_default(podup::ui::log::capture(bytes.clone()));
+	let file = podup::parse_str(
+		"services:\n  web:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\nnetworks:\n  front:\n",
+	)
+	.unwrap();
+	let mut rendered = Vec::new();
+	render_config_to(
+		&mut rendered,
+		&file,
+		&ConfigFormat::Yaml,
+		&ConfigOutput::default(),
+		"proj",
+		Path::new("/proj"),
+	)
+	.unwrap();
+	let document = String::from_utf8(rendered).unwrap();
+	assert!(document.contains("read_only: true"), "{document}");
+	let log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+	assert!(
+		log.contains("x-podup-profile filled read_only: true"),
+		"{log}"
+	);
+}
+
+/// Renders `yaml` and returns the stderr lines the profile printed.
+fn profile_log(yaml: &str) -> String {
+	let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let _guard = tracing::subscriber::set_default(podup::ui::log::capture(bytes.clone()));
+	let file = podup::parse_str(yaml).expect("the fixture must parse");
+	let mut rendered = Vec::new();
+	render_config_to(
+		&mut rendered,
+		&file,
+		&ConfigFormat::Yaml,
+		&ConfigOutput::default(),
+		"proj",
+		Path::new("/proj"),
+	)
+	.unwrap();
+	let log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+	log
+}
+
+#[test]
+fn a_profiled_job_names_its_filled_keys_on_stderr() {
+	let log = profile_log(
+		"services:\n  app:\n    image: alpine\n    networks: [front]\njobs:\n  migrate:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\n    triggers:\n      manual: true\nnetworks:\n  front:\n",
+	);
+	assert!(
+		log.contains("service 'migrate': x-podup-profile filled cap_drop: [ALL]"),
+		"{log}"
+	);
+	assert!(!log.contains("service 'app'"), "{log}");
+}
+
+#[test]
+fn a_profiled_and_an_unprofiled_service_name_only_the_profiled_one() {
+	let log = profile_log(
+		"services:\n  app:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\n  plain:\n    image: alpine\n    networks: [front]\nnetworks:\n  front:\n",
+	);
+	assert!(
+		log.contains("service 'app': x-podup-profile filled read_only: true"),
+		"{log}"
+	);
+	assert!(!log.contains("service 'plain'"), "{log}");
+}
+
+#[test]
+fn a_minimal_profiled_service_prints_exactly_its_ten_filled_keys() {
+	let log = profile_log(
+		"services:\n  web:\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\nnetworks:\n  front:\n",
+	);
+	let lines: Vec<&str> = log
+		.lines()
+		.filter(|line| line.contains("x-podup-profile filled"))
+		.collect();
+	let expected = [
+		"service 'web': x-podup-profile filled cap_drop: [ALL]",
+		"service 'web': x-podup-profile filled security_opt: [no-new-privileges:true]",
+		"service 'web': x-podup-profile filled read_only: true",
+		"service 'web': x-podup-profile filled init: true",
+		"service 'web': x-podup-profile filled tmpfs: /tmp:size=64m,nosuid,nodev",
+		"service 'web': x-podup-profile filled pids_limit: 256",
+		"service 'web': x-podup-profile filled mem_limit: 512m",
+		"service 'web': x-podup-profile filled memswap_limit: 512m",
+		"service 'web': x-podup-profile filled cpus: 1",
+		"service 'web': x-podup-profile filled restart: on-failure:3",
+	];
+	assert_eq!(lines.len(), 10, "{log}");
+	for (line, want) in lines.iter().zip(expected) {
+		assert!(line.contains(want), "{line} does not carry {want}");
+	}
+}
+
+#[test]
+fn a_control_character_in_a_profiled_name_is_refused_before_it_reaches_stderr() {
+	// Config-time validation refuses a service or job name outside ASCII
+	// letters, digits, `.`, `_` and `-` before anything is rendered, so no
+	// terminal control character reaches the warning.
+	for yaml in [
+		"services:\n  \"we\\u001bb\":\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\nnetworks:\n  front:\n",
+		"services:\n  app:\n    image: alpine\n    networks: [front]\njobs:\n  \"j\\u0007\":\n    image: alpine\n    x-podup-profile: hardened\n    networks: [front]\n    triggers:\n      manual: true\nnetworks:\n  front:\n",
+	] {
+		let file = podup::parse_str(yaml).expect("the document parses");
+		let err = podup::validate_config(&file).expect_err("a control character in a name is refused");
+		assert!(err.to_string().contains("is invalid"), "{err}");
+	}
+}

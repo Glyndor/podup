@@ -45,7 +45,9 @@
 .github/workflows/commit-hygiene.yml	C B N R N
 .github/workflows/dco.yml	C N N R N
 .github/workflows/debian-build.yml	C B B R N
+.github/workflows/dependabot-queue.yml	C N N R N
 .github/workflows/dependabot-security-watch.yml	C N N R N
+.github/workflows/egress-image.yml	C B N R N
 .github/workflows/fuzz.yml	C N N R N
 .github/workflows/line-limit.yml	C N N R N
 .github/workflows/lint-powershell.yml	C B N R N
@@ -78,6 +80,7 @@
 .github/workflows/reusable-rust-fuzz.yml	C N N R N
 .github/workflows/reusable-rust-supply-chain.yml	C N N R N
 .github/workflows/reusable-schedule-freshness.yml	C N N R N
+.github/workflows/scheduled-retry.yml	C N N R N
 .github/workflows/reusable-shell-ci.yml	C B N R N
 .github/workflows/reusable-stop-on-failure.yml	C B N R N
 .github/workflows/reusable-workflow-lint.yml	C N N R N
@@ -96,6 +99,9 @@ clippy.toml	R B B R V
 debian/*	R N B R N
 deny.toml	R B B R N
 docs/*	N N B N N
+egress/*	R B B R N
+wire/*	R B B R V
+ingress/*	R B B R V
 fuzz/*	R N B R N
 install.ps1	R N B R N
 install.sh	R N B R N
@@ -104,6 +110,7 @@ rustfmt.toml	R B B R V
 tests/cli/*	R N B N N
 tests/compose/*	R N B R N
 tests/engine/*	R N B N V
+tests/fixtures/php-deployment/*	R N B R V
 tests/fixtures/*	R N B R N
 tests/hostile/*	R N B N N
 tests/packaging/*	R N B R N
@@ -160,3 +167,4 @@ tests/scripts/shell/workflow_lint/reusable-workflow-lint-merge-group.test.sh	N N
 tests/scripts/shell/workflow_lint/reusable-workflow-lint-pin-length.test.sh	N N N R N
 tests/scripts/shell/workflow_lint/reusable-workflow-lint-tooling-installers.test.sh	N N N R N
 tests/scripts/shell/workflow_lint/reusable-workflow-lint-tooling-isolation.test.sh	N N N R N
+yaml/*	R B B R V

@@ -88,6 +88,12 @@ pub(super) enum FakeReply {
 		/// Where the bytes the client sends after the head are recorded.
 		received: Arc<Mutex<Vec<u8>>>,
 	},
+	HookStream {
+		every: Option<std::time::Duration>,
+		started: Arc<tokio::sync::Notify>,
+		closed: Arc<tokio::sync::Notify>,
+		peer_closed: Arc<std::sync::atomic::AtomicBool>,
+	},
 }
 
 /// A test's routing rule: `(method, target) -> reply`, where `target` is the
@@ -193,4 +199,41 @@ where
 		_dir: dir,
 		task,
 	}
+}
+
+/// The image ID the hook daemon reports for every image, the one the test
+/// container listings carry.
+const HOOK_IMAGE_ID: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+/// A daemon whose lifecycle hooks never return: an exec's head arrives and its
+/// output stays open, so the hook's command never ends. The container list is
+/// `listing` (read at each request, so a test can change it); networks and
+/// volumes list empty; other reads are not found and other writes answer `200`.
+pub(super) fn hook_never_returns(listing: Arc<Mutex<String>>) -> FakePodman {
+	start_replying(move |method, target| {
+		if method == "GET" && target.contains("/containers/json") {
+			return FakeReply::Body(200, listing.lock().unwrap().clone());
+		}
+		if method == "POST" && target.contains("/exec/") && target.ends_with("/start") {
+			return FakeReply::HookStream {
+				every: None,
+				started: Arc::new(tokio::sync::Notify::new()),
+				closed: Arc::new(tokio::sync::Notify::new()),
+				peer_closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+			};
+		}
+		if method == "POST" && target.contains("/exec") {
+			return FakeReply::Body(200, r#"{"Id":"exec-1"}"#.to_string());
+		}
+		if method == "GET" && target.contains("/images/") && target.ends_with("/json") {
+			return FakeReply::Body(200, format!(r#"{{"Id":"{HOOK_IMAGE_ID}"}}"#));
+		}
+		if method == "GET" && (target.contains("/networks") || target.contains("/volumes")) {
+			return FakeReply::Body(200, "[]".to_string());
+		}
+		if method == "GET" {
+			return FakeReply::Body(404, r#"{"message":"not found"}"#.to_string());
+		}
+		FakeReply::Body(200, "{}".to_string())
+	})
 }

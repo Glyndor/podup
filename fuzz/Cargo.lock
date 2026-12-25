@@ -658,7 +658,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "podup"
-version = "7.1.1"
+version = "7.2.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -675,6 +675,8 @@ dependencies = [
  "indexmap",
  "libc",
  "notify",
+ "podup-egress",
+ "podup-yaml",
  "rustix",
  "serde",
  "serde_json",
@@ -684,7 +686,15 @@ dependencies = [
  "tracing",
  "ureq",
  "windows-sys 0.101.0",
- "yaml_serde",
+]
+
+[[package]]
+name = "podup-egress"
+version = "0.1.1"
+dependencies = [
+ "httparse",
+ "podup-wire",
+ "tokio",
 ]
 
 [[package]]
@@ -694,6 +704,33 @@ dependencies = [
  "bytes",
  "libfuzzer-sys",
  "podup",
+ "podup-egress",
+ "podup-ingress",
+]
+
+[[package]]
+name = "podup-ingress"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+ "podup-wire",
+ "tokio",
+]
+
+[[package]]
+name = "podup-wire"
+version = "0.1.0"
+dependencies = [
+ "httparse",
+ "tokio",
+]
+
+[[package]]
+name = "podup-yaml"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "yaml_serde",
 ]
 
 [[package]]

@@ -54,6 +54,51 @@ fn container_inspect_deserialize_healthy() {
 }
 
 #[test]
+fn container_state_oom_killed_true_and_false() {
+	let true_state: ContainerState = serde_json::from_str(r#"{"OOMKilled":true}"#).unwrap();
+	let false_state: ContainerState = serde_json::from_str(r#"{"OOMKilled":false}"#).unwrap();
+	assert_eq!(true_state.oom_killed, Some(true));
+	assert_eq!(false_state.oom_killed, Some(false));
+}
+
+#[test]
+fn container_state_oom_killed_unknown_values_preserve_state() {
+	for json in [
+		r#"{"Status":"exited","ExitCode":137}"#,
+		r#"{"OOMKilled":null}"#,
+		r#"{"Status":"exited","ExitCode":137,"OOMKilled":"yes"}"#,
+		r#"{"OOMKilled":1}"#,
+	] {
+		let state: ContainerState = serde_json::from_str(json).unwrap();
+		assert_eq!(state.oom_killed, None, "input: {json}");
+		if json.contains("yes") {
+			assert_eq!(state.status.as_deref(), Some("exited"));
+			assert_eq!(state.exit_code, Some(137));
+		}
+	}
+}
+
+#[test]
+fn container_inspect_memory_limit_unknown_values_preserve_state() {
+	for (host_config, expected) in [
+		(r#"{"Memory":33554432}"#, Some(33_554_432)),
+		(r#"{}"#, None),
+		(r#"{"Memory":null}"#, None),
+		(r#"{"Memory":"32m"}"#, None),
+		(r#"{"Memory":1.5}"#, None),
+	] {
+		let json = format!(r#"{{"HostConfig":{host_config},"State":{{"ExitCode":137}}}}"#);
+		let inspect: ContainerInspect = serde_json::from_str(&json).unwrap();
+		assert_eq!(
+			inspect.host_config.unwrap().memory,
+			expected,
+			"input: {json}"
+		);
+		assert_eq!(inspect.state.unwrap().exit_code, Some(137), "input: {json}");
+	}
+}
+
+#[test]
 fn container_inspect_missing_fields_default() {
 	let json = r#"{}"#;
 	let ci: ContainerInspect = serde_json::from_str(json).unwrap();

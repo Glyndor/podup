@@ -1,6 +1,6 @@
 [package]
 name = "podup"
-version = "7.1.1"
+version = "7.2.0"
 edition = "2021"
 rust-version = "1.91"
 # podup is a binary that happens to build a library, not a library that ships a
@@ -127,6 +127,10 @@ name = "config_contract"
 path = "tests/cli/output/config_contract.rs"
 
 [[test]]
+name = "profile_parity"
+path = "tests/cli/profile/parity.rs"
+
+[[test]]
 name = "host_binding_warnings"
 path = "tests/cli/warnings/host_binding_warnings.rs"
 
@@ -209,6 +213,10 @@ path = "tests/repository/supply_chain/bench_pins_one_image_digest.rs"
 [[test]]
 name = "dependabot_covers_every_lockfile"
 path = "tests/repository/supply_chain/dependabot_covers_every_lockfile.rs"
+
+[[test]]
+name = "yaml_old_behaviour_is_test_only"
+path = "tests/repository/supply_chain/yaml_old_behaviour_is_test_only.rs"
 
 [[test]]
 name = "docs_flags"
@@ -439,6 +447,10 @@ name = "timeout_minus_one"
 path = "tests/cli/lifecycle/timeout_minus_one.rs"
 
 [[test]]
+name = "run_options"
+path = "tests/cli/run/run_options.rs"
+
+[[test]]
 name = "unknown_service"
 path = "tests/cli/up/unknown_service.rs"
 
@@ -531,7 +543,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "syn
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = { version = "0.1", default-features = false, features = ["std"] }
-serde_yaml = { package = "yaml_serde", version = "0.10" }
+serde_yaml = { package = "podup-yaml", path = "yaml" }
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
@@ -554,6 +566,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"], optiona
 ed25519-dalek = { version = "3", default-features = false, optional = true }
 sha2 = "0.11"
 base64 = "0.23"
+# The rules the proxy applies are the rules compose validation applies.
+podup-egress = { path = "egress" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -599,7 +613,12 @@ temp-env = "0.3"
 # wall-clock ceilings without making the suite wait thirty real seconds.
 tokio = { version = "1", features = ["io-util", "test-util"] }
 
+# `egress` is the proxy podup places next to a service that declares where it
+# may connect. It is a member, not an excluded crate: it shares this lock file
+# and the lanes that format, lint and test the workspace.
+# `yaml` is the crate through which podup reads and writes YAML.
 [workspace]
+members = ["egress", "yaml", "wire", "ingress"]
 exclude = ["bench/timeit", "fuzz"]
 
 [profile.release]

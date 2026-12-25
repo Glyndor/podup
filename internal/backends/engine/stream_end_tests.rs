@@ -49,6 +49,9 @@ async fn read_stream(reply: FakeReply) -> (Vec<serde_json::Value>, Option<String
 		// A hijacked connection is not a response body at all: it is a
 		// session the client talks to, which this helper does not measure.
 		FakeReply::Hijacked { .. } => FakeReply::Body(200, String::new()),
+		// A hook's attached session is not a response body either: the client talks
+		// to it, and this helper does not measure it.
+		FakeReply::HookStream { .. } => FakeReply::Body(200, String::new()),
 	});
 	let client = fake.client();
 	let resp = client

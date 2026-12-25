@@ -26,7 +26,7 @@ if [ -z "$new" ]; then
 	new="$(curl -fsSL -I -H "Authorization: Bearer $token" \
 		-H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
 		'https://registry-1.docker.io/v2/library/debian/manifests/trixie' |
-		tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" { print $2; exit }')"
+		tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" && !seen { print $2; seen = 1 }')"
 fi
 if ! [[ "$new" =~ ^sha256:[a-f0-9]{64}$ ]]; then
 	echo "bump-debian-digest: '$new' is not a sha256 digest" >&2

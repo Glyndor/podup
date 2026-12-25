@@ -138,6 +138,19 @@ pub enum ComposeError {
 		/// not this error.
 		code: i64,
 	},
+	/// The engine confirmed that the kernel killed the container for running
+	/// out of memory while podup waited for it. An exit code of 137 alone never
+	/// gives this error.
+	WaitServiceOutOfMemory {
+		/// The container name Podman reported, replica suffix included, rather
+		/// than the compose service key.
+		container: String,
+		/// The container's exit status.
+		code: i64,
+		/// The memory limit the container was created with, in bytes, when it
+		/// has one. `None` when the container was created without a limit.
+		limit: Option<i64>,
+	},
 	/// A service requests more replicas than the configured ceiling, which would
 	/// let an untrusted `deploy.replicas`/`scale:` drive unbounded container
 	/// creation (host DoS).
@@ -270,6 +283,21 @@ pub(crate) fn sanitize_name(s: &str) -> std::borrow::Cow<'_, str> {
 	}
 }
 
+/// A memory limit as a reader reads it: whole mebibytes as `512 MiB`, and
+/// anything else as the byte count it is.
+///
+/// Only a limit the runtime reported is ever rendered, and a limit that is not
+/// a whole number of mebibytes is a number of bytes, not a fraction of one.
+fn format_memory_limit(limit: i64) -> String {
+	const MIB: i64 = 1024 * 1024;
+	if limit % MIB == 0 {
+		let mib = limit / MIB;
+		format!("{mib} MiB")
+	} else {
+		format!("{limit} bytes")
+	}
+}
+
 impl fmt::Display for ComposeError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
@@ -381,11 +409,32 @@ impl fmt::Display for ComposeError {
 					 proxy's port\n  - reduce the service to a single replica"
 				)
 			}
-			Self::WaitServiceExited { container, code } => write!(
-				f,
-				"container '{}' exited with code {code} while waiting for it to be ready",
-				sanitize_name(container)
-			),
+			Self::WaitServiceExited { container, code } => {
+				let container = sanitize_name(container);
+				if *code == 137 {
+					write!(f, "container '{container}' exited with code 137 (killed by SIGKILL, cause unknown) while waiting for it to be ready")
+				} else {
+					write!(f, "container '{container}' exited with code {code} while waiting for it to be ready")
+				}
+			}
+			Self::WaitServiceOutOfMemory {
+				container,
+				code,
+				limit,
+			} => {
+				let container = sanitize_name(container);
+				match limit {
+					Some(limit) if *limit > 0 => write!(
+						f,
+						"container '{container}' ran out of memory at its limit of {} and the kernel killed it (exit code {code}) while waiting for it to be ready; raise mem_limit, or lower what the service uses",
+						format_memory_limit(*limit)
+					),
+					_ => write!(
+						f,
+						"container '{container}' ran out of memory and the kernel killed it (exit code {code}) while waiting for it to be ready; raise mem_limit, or lower what the service uses"
+					),
+				}
+			}
 			Self::WaitServiceRestarting {
 				container,
 				code,

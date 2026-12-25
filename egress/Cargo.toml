@@ -1,0 +1,18 @@
+[package]
+name = "podup-egress"
+version = "0.1.1"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT"
+description = "The proxy podup places next to a service that declares where it may connect"
+repository = "https://github.com/Glyndor/podup"
+publish = false
+
+[lib]
+name = "podup_egress"
+path = "src/lib.rs"
+
+[dependencies]
+httparse = "1.10.1"
+podup-wire = { path = "../wire" }
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }

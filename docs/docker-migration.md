@@ -257,6 +257,12 @@ services:
 
 `auto` needs available subuid/subgid ranges; request `auto:size=65536` only if it fits. Existing `keep-id`/`nomap` allocations may exhaust them. `keep-id` creates are serialized per command after mapping failures observed on Podman 5.7.0 (2026-09-27); 60 concurrent creates on Podman 6.2.0 did not reproduce them (2026-11-22), which does not show they are gone, so the serialization stays. Separate commands may overlap. Mount permissions must allow mapped IDs. `:U` recursively changes host ownership; separate ranges need compatible permissions for shared volumes.
 
+### The hardened profile does not set `userns_mode`
+
+`x-podup-profile: hardened` fills the compose keys a service leaves out with a hardened baseline, and `userns_mode` is not one of them. A private subordinate UID range changes the ownership of the mounted paths: the container's root stops being the host user's, so a bind mount or a named volume needs permissions for the mapped IDs, and the range needs free subuid and subgid ranges on the host, which the profile cannot know about. A profiled service therefore keeps the default mapping, and `podup audit` reports it under `no_userns` until the file sets `userns_mode: auto` itself.
+
+The values the profile fills, what each one does and what it breaks are listed in [the security model](security-model.md#the-hardened-profile-x-podup-profile-hardened).
+
 ### Volume SELinux labels
 
 On SELinux-enforcing systems, bind mounts require relabeling. Append `:z` (shared) or `:Z` (private) to the volume spec:

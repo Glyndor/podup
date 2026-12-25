@@ -11,7 +11,7 @@
 <!-- How was this tested? Check all that apply. -->
 
 - [ ] `cargo fmt --all --check` is clean
-- [ ] `cargo clippy --locked --all-targets --all-features -- -D warnings` is clean
+- [ ] `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` is clean
 - [ ] `cargo test --locked --all-features --workspace` passes locally
 - [ ] `./tests/scripts/shell/*/*.test.sh` pass locally (every tracked test, including `ci-runs-every-test.test.sh`)
 - [ ] shellcheck is clean on every tracked `*.sh` and every extensionless script with a shell shebang

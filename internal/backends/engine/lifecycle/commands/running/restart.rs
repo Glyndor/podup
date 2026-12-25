@@ -4,6 +4,8 @@ use crate::engine::lifecycle::parallel::{first_error, join_bounded};
 use crate::engine::lifecycle::parallel::{restart_service_set, retain_levels};
 use crate::engine::Engine;
 use crate::error::{ComposeError, Result};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
 
 impl Engine {
 	/// Restart the named service (or all services). Dependents with a `restart` condition in `depends_on` are also restarted.
@@ -49,7 +51,7 @@ impl Engine {
 		// Attempt every service and surface the first error (in service order) at
 		// the end rather than aborting mid-batch and leaving later services
 		// unrestarted.
-		let acted = std::sync::atomic::AtomicBool::new(false);
+		let acted = AtomicBool::new(false);
 		// Seed the board with the containers this restart will walk, in the level
 		// order it walks them, before the first `Restarted` line. The set is
 		// knowable here and nowhere later: every progress event on this path
@@ -58,30 +60,9 @@ impl Engine {
 			&levels,
 			&live_by_service,
 		));
-		let outcome = async {
-			let mut first_err: Option<ComposeError> = None;
-			for level in &levels {
-				let futs = level.iter().map(|name| {
-					let service = &file.services[name];
-					let grace = self.grace_period_secs(service);
-					let done = if targets.contains(name) {
-						"Restarted"
-					} else {
-						"Restarted (dependency)"
-					};
-					let names = live_by_service.get(name).cloned().unwrap_or_default();
-					self.restart_one_service(names, grace, &service.pre_stop, done, &acted)
-				});
-				if let Some(e) = first_error(join_bounded(futs).await) {
-					first_err.get_or_insert(e);
-				}
-			}
-			match first_err {
-				Some(e) => Err(e),
-				None => Ok(()),
-			}
-		}
-		.await;
+		let outcome = self
+			.restart_in_levels(file, &levels, &live_by_service, &targets, &acted)
+			.await;
 		// Close the board on every exit, the way `run_up` does: the region hides
 		// the cursor, so an early return through it would leave the terminal
 		// without a caret. `end` is idempotent.
@@ -89,5 +70,40 @@ impl Engine {
 		outcome?;
 		note_if_idle(&acted, "restart");
 		Ok(())
+	}
+
+	/// Restart the services of `levels` level by level, the services within a
+	/// level concurrently, and surface the first error at the end. Does not
+	/// open a progress board: the caller owns it. `targets` names the direct
+	/// targets; any other service is labelled as a dependency restart.
+	pub(crate) async fn restart_in_levels(
+		&self,
+		file: &ComposeFile,
+		levels: &[Vec<String>],
+		live_by_service: &HashMap<String, Vec<String>>,
+		targets: &HashSet<String>,
+		acted: &AtomicBool,
+	) -> Result<()> {
+		let mut first_err: Option<ComposeError> = None;
+		for level in levels {
+			let futs = level.iter().map(|name| {
+				let service = &file.services[name];
+				let grace = self.grace_period_secs(service);
+				let done = if targets.contains(name) {
+					"Restarted"
+				} else {
+					"Restarted (dependency)"
+				};
+				let names = live_by_service.get(name).cloned().unwrap_or_default();
+				self.restart_one_service(names, grace, &service.pre_stop, done, acted)
+			});
+			if let Some(e) = first_error(join_bounded(futs).await) {
+				first_err.get_or_insert(e);
+			}
+		}
+		match first_err {
+			Some(e) => Err(e),
+			None => Ok(()),
+		}
 	}
 }
