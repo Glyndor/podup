@@ -1,6 +1,7 @@
 # pattern <TAB> rust build debian lint vm  (see map.py; the first match decides)
 .cargo/*	R B B R V
 .editorconfig	N B B N N
+.gitattributes	R B B R V
 .github/CODEOWNERS	N N B R N
 .github/ISSUE_TEMPLATE/*	N N B R N
 .github/PULL_REQUEST_TEMPLATE.md	N N B R N

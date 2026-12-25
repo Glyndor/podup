@@ -36,6 +36,7 @@ while IFS= read -r path; do
 		internal/backends/engine/host_files/watch/sync_filter_tests/unsyncable.rs | \
 		internal/backends/engine/observe/stats/stats_tests/bytes.rs | \
 		internal/backends/engine/observe/stats/stats_tests/frame.rs | \
+		internal/backends/engine/observe/stats/stats_tests/frame_forms_tests.rs | \
 		internal/backends/engine/observe/stats/stats_tests/header.rs | \
 		internal/backends/engine/observe/stats/stats_tests/json.rs | \
 		internal/backends/engine/observe/stats/stats_tests/mod.rs | \
