@@ -284,12 +284,14 @@ pub fn render_json(report: &AuditReport) -> io::Result<()> {
 	out.flush()
 }
 
-/// [`render_json`] writing to `w`. JSON output is already safe from terminal
-/// injection: `serde_json` escapes every control character (`\x1b` becomes
-/// `\u001b`), so a malicious compose file's bytes round-trip as escape
-/// sequences inside a JSON string rather than as live escapes on the
-/// terminal. The sink is exposed so a test can compare the exact JSON it
-/// produces against the same input.
+/// [`render_json`] writing to `w`. JSON output is safe from terminal injection
+/// because the document is escaped before it is written: `serde_json` escapes
+/// only the control characters below U+0020 (`\x1b` becomes `\u001b`), so the
+/// rest of what a terminal acts on (DEL, the C1 controls, the bidirectional and
+/// invisible characters) is escaped by `podup::ui::escape_json`. A malicious
+/// compose file's bytes therefore round-trip as escape sequences inside a JSON
+/// string rather than as live characters on the terminal. The sink is exposed
+/// so a test can compare the exact JSON it produces against the same input.
 pub fn render_json_to<W: Write>(w: &mut W, report: &AuditReport) -> io::Result<()> {
 	let findings: Vec<serde_json::Value> = report
 		.findings
@@ -304,7 +306,7 @@ pub fn render_json_to<W: Write>(w: &mut W, report: &AuditReport) -> io::Result<(
 		})
 		.collect();
 	let out = serde_json::json!({ "findings": findings });
-	writeln!(w, "{out}")
+	writeln!(w, "{}", podup::ui::escape_json(&out.to_string()))
 }
 
 /// Render every check the audit carries as one `<id>\t<description>\t<severity>`
