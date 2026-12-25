@@ -221,3 +221,137 @@ fn numbers_are_ordered_as_before() {
 		Some(Ordering::Greater)
 	);
 }
+
+/// The same Rust values as the old type and as ours, one pair each.
+macro_rules! both {
+	($($value:expr),* $(,)?) => {
+		vec![$((yaml_serde::Number::from($value), Number::from($value))),*]
+	};
+}
+
+fn written_values() -> Vec<(yaml_serde::Number, Number)> {
+	both![
+		0u64,
+		42u64,
+		-1i64,
+		u64::MAX,
+		i64::MIN,
+		i64::MAX,
+		1.0,
+		0.0,
+		-0.0,
+		1.5,
+		100.0,
+		1e16,
+		1e-7,
+		f64::NAN,
+		-f64::NAN,
+		f64::INFINITY,
+		f64::NEG_INFINITY,
+		f64::MAX,
+		f64::MIN_POSITIVE,
+	]
+}
+
+fn limit_values() -> Vec<(yaml_serde::Number, Number)> {
+	let mut values = written_values();
+	values.extend(both![
+		i64::MAX as u64 + 1,
+		(1u64 << 53) + 1,
+		0.1f32,
+		-1i8,
+		255u8,
+		usize::MAX,
+		isize::MIN,
+	]);
+	values
+}
+
+/// Everything the accessors and `to_string` answer for one number.
+type Reading = (
+	Option<i64>,
+	Option<u64>,
+	Option<u64>,
+	bool,
+	bool,
+	bool,
+	String,
+);
+
+fn old_reading(number: &yaml_serde::Number) -> Reading {
+	(
+		number.as_i64(),
+		number.as_u64(),
+		number.as_f64().map(f64::to_bits),
+		number.is_i64(),
+		number.is_u64(),
+		number.is_f64(),
+		number.to_string(),
+	)
+}
+
+fn reading(number: &Number) -> Reading {
+	(
+		number.as_i64(),
+		number.as_u64(),
+		number.as_f64().map(f64::to_bits),
+		number.is_i64(),
+		number.is_u64(),
+		number.is_f64(),
+		number.to_string(),
+	)
+}
+
+#[test]
+fn debug_is_the_old_one() {
+	for (old, new) in written_values() {
+		assert_eq!(format!("{old:?}"), format!("{new:?}"));
+	}
+}
+
+#[test]
+fn conversions_at_the_limits() {
+	for (old, new) in limit_values() {
+		assert_eq!(old_reading(&old), reading(&new), "{old:?}");
+	}
+}
+
+#[test]
+fn equality_and_order_of_every_pair() {
+	let values = limit_values();
+	for (old_a, new_a) in &values {
+		for (old_b, new_b) in &values {
+			assert_eq!(old_a == old_b, new_a == new_b, "{old_a:?} and {old_b:?}");
+			assert_eq!(
+				old_a.partial_cmp(old_b),
+				new_a.partial_cmp(new_b),
+				"{old_a:?} and {old_b:?}"
+			);
+		}
+	}
+}
+
+#[test]
+fn equal_numbers_hash_equally() {
+	let values = limit_values();
+	for (_, a) in &values {
+		for (_, b) in &values {
+			if a == b {
+				assert_eq!(hash(*a), hash(*b), "{a:?} and {b:?}");
+			}
+		}
+	}
+}
+
+#[test]
+fn an_integer_is_never_a_float() {
+	let (old_one, new_one) = (yaml_serde::Number::from(1u64), Number::from(1u64));
+	let (old_float, new_float) = (yaml_serde::Number::from(1.0), Number::from(1.0));
+	assert_ne!(old_one, old_float);
+	assert_ne!(new_one, new_float);
+	let (old_zero, new_zero) = (yaml_serde::Number::from(0u64), Number::from(0u64));
+	let (old_negative_zero, new_negative_zero) =
+		(yaml_serde::Number::from(-0.0), Number::from(-0.0));
+	assert_ne!(old_zero, old_negative_zero);
+	assert_ne!(new_zero, new_negative_zero);
+}

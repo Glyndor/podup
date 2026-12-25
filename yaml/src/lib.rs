@@ -26,5 +26,7 @@ pub mod reader;
 pub mod resolve;
 #[doc(hidden)]
 pub mod scanner;
+#[doc(hidden)]
+pub mod value;
 
 pub use yaml_serde::*;
