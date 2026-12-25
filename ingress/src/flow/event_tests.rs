@@ -17,7 +17,7 @@ fn a_refusal_names_the_rule_and_the_policy() {
 	let line = refused(7, "base.env", 403, &policy, &seen()).unwrap();
 	assert_eq!(
 		line,
-		"{\"time\":7,\"event\":\"refused\",\"rule\":\"base.env\",\"status\":403,\"policy\":\"none@-:0123456789ab\"}\n"
+		"{\"v\":1,\"time\":7,\"event\":\"refused\",\"rule\":\"base.env\",\"status\":403,\"policy\":\"none@-:0123456789ab\"}\n"
 	);
 }
 
@@ -89,6 +89,7 @@ fn the_stopped_line_names_the_policy() {
 		"{line}"
 	);
 	assert!(line.contains("\"open\":2"), "{line}");
+	assert!(line.starts_with("{\"v\":1,"), "{line}");
 }
 
 #[test]
@@ -97,7 +98,7 @@ fn the_listening_line_carries_the_time_the_port_and_the_identity() {
 	policy.identity = "none@-:0123456789ab".to_string();
 	assert_eq!(
 		listening(7, &policy).unwrap(),
-		"{\"time\":7,\"event\":\"listening\",\"port\":8080,\"policy\":\"none@-:0123456789ab\"}\n"
+		"{\"v\":1,\"time\":7,\"event\":\"listening\",\"port\":8080,\"policy\":\"none@-:0123456789ab\"}\n"
 	);
 }
 
@@ -120,6 +121,7 @@ fn an_empty_client_and_path_are_left_out_of_the_line_when_asked_for() {
 fn a_request_under_log_all_carries_the_asked_fields() {
 	let policy = policy("log all\nlog-fields client,method\n");
 	let line = request(7, 200, &policy, &seen()).unwrap();
+	assert!(line.starts_with("{\"v\":1,"), "{line}");
 	assert!(line.contains("\"event\":\"request\""), "{line}");
 	assert!(line.contains("\"client\":\"10.0.0.1\""), "{line}");
 	assert!(line.contains("\"method\":\"GET\""), "{line}");

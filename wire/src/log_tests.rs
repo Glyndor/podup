@@ -30,9 +30,9 @@ fn well_formed(line: &str) -> bool {
 	!inside && !escaped
 }
 
-/// The line starts with the time in whole seconds.
+/// The line starts with the version, then the time in whole seconds.
 #[test]
-fn the_line_starts_with_the_time() {
+fn the_line_starts_with_the_version_and_the_time() {
 	assert_eq!(Line::new(0).finish(), "{\"v\":1,\"time\":0}\n");
 	assert_eq!(
 		Line::new(1797239092).finish(),

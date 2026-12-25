@@ -17,7 +17,7 @@ struct Holding {
 
 impl Write for Holding {
 	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-		let report = buf.starts_with(b"{\"time\"") && buf.windows(7).any(|w| w == b"dropped");
+		let report = String::from_utf8_lossy(buf).contains("\"event\":\"dropped\"");
 		if report && self.refuse_report.swap(false, Ordering::SeqCst) {
 			return Err(std::io::ErrorKind::BrokenPipe.into());
 		}
@@ -207,6 +207,7 @@ fn a_failed_report_keeps_the_count_for_the_next_report() {
 	let release = Arc::new(AtomicBool::new(false));
 	let writer = holding(&[(b'A', &release)]);
 	writer.refuse_report.store(true, Ordering::SeqCst);
+	let refuse = Arc::clone(&writer.refuse_report);
 	let entered = Arc::clone(&writer.entered);
 	let out = Arc::clone(&writer.out);
 	let (sink, handle) = Sink::with_queue(writer, 1);
@@ -221,6 +222,10 @@ fn a_failed_report_keeps_the_count_for_the_next_report() {
 	let text = text(&out);
 	assert_eq!(text.matches("\"lines\":1").count(), 1, "{text}");
 	assert!(text.contains("B\n"), "{text}");
+	assert!(
+		!refuse.load(Ordering::SeqCst),
+		"the first report was never refused, so the test proved nothing: {text}"
+	);
 }
 
 #[test]
