@@ -47,7 +47,7 @@ check "two stuck PRs are rejected" 1 "$rc"
 check "user-shaped Dependabot PR is reported with age and title" 1 "$(said '#104 stuck against main for 13 days: bump rustls')"
 check "app-shaped Dependabot PR is reported with age and title" 1 "$(said '#106 stuck against main for 13 days: bump ring')"
 check "human release PR is omitted" 0 "$(said '#105')"
-check "report includes the recovery procedure" 1 "$(said 'Re-land each one by hand off develop')"
+check "report says the queue carries the update to develop" 1 "$(said 'The queue carries a security update to develop')"
 
 printf '%s\n' "$listing" > "$WORK/prs.json"
 out="$(python3 -I "$script" --now 2026-09-02T12:00:00Z "$WORK/prs.json" 2>&1)"; rc=$?

@@ -19,7 +19,7 @@ The binary is `target/release/podup`. The default build enables watch, completio
 ## Branch flow
 
 - Branch from `develop` and target `develop`; `main` accepts the release PR from `develop`.
-- After the release merge into `main`, check that each new scheduled workflow is on `main` and start it once by hand: `gh workflow run scheduled-retry.yml --ref main`.
+- After the release merge into `main`, check that each new scheduled workflow is on `main` and start it once by hand: `gh workflow run scheduled-retry.yml --ref main`. The daily schedule of `dependabot-queue.yml` runs only once that file is on `main`; after the merge, its run has to be seen firing on the next day's schedule.
 - Squash into `develop`; use a Conventional Commit PR title.
 - Editing the title or the body of a pull request does not run the CI again, and neither does reopening it: a second set of runs of the same commit would cancel the first and leave a red check under the required names. Changing the base needs a push. `develop` is reached only through the merge queue, which runs everything again on the result that lands, so a base that changed after the checks ran is judged there. Only `guard`, which judges the base itself, runs again on an edit.
 
@@ -81,7 +81,7 @@ CI is split by responsibility rather than gathered in one file:
 | `pin-watch.yml`, `podman-watch.yml` | a weekly report on the pinned tool versions; a daily look for a newer packaged Podman |
 | `dependabot-security-watch.yml` | fails while a Dependabot pull request into `main` is stuck |
 | `scheduled-retry.yml` | starts a failed scheduled run again once; opens an issue when the second attempt fails |
-| `dependabot-queue.yml` | retargets a Dependabot security update to develop and queues it when green and seven days have passed since the job first saw what it proposes (a comment on the pull request says so); one that cannot be shown to be a security update, a commit without Dependabot's sign-off, a major, what cannot be told, a title that would not make a clean commit subject, a change to what verifies release signatures and a conflict wait for a person |
+| `dependabot-queue.yml` | runs on a daily schedule read from `main`, and the app's token writes to the pull request; it retargets a Dependabot security update to develop and queues it when green and seven days have passed since the job first saw what it proposes (a comment on the pull request says so); one that cannot be shown to be a security update, a commit without Dependabot's sign-off, a major, what cannot be told, a title that would not make a clean commit subject, a change to what verifies release signatures and a conflict wait for a person |
 
 The checks behind these rules live in `.github/scripts/` (`checks/`, `hygiene/`, `release/`, `packaging/`, `podman_lane/`, `hardening/` and others). Package and semver checks are disabled in `ci.yml`. Reusable workflows are local files under `.github/workflows/`.
 

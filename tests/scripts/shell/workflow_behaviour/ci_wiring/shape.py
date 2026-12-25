@@ -57,6 +57,7 @@ FILES = {
     "reusable-stop-on-failure.yml": {},
     "reusable-deprecation-notices.yml": {},
     "podman-lane.yml": {"podman-vm": "conditions", "podman-native": "conditions"},
+    "dependabot-queue.yml": {},
 }
 
 

@@ -338,6 +338,53 @@
    }
   }
  },
+ "dependabot-queue.yml": {
+  "concurrency": {
+   "cancel-in-progress": false,
+   "group": "dependabot-security-queue"
+  },
+  "jobs": {
+   "queue": {
+    "environment": "dependabot-queue",
+    "if": "github.ref == 'refs/heads/main'",
+    "name": "queue",
+    "permissions": {
+     "contents": "read",
+     "issues": "write"
+    },
+    "runs-on": "ubuntu-latest",
+    "steps": [
+     {
+      "sha": "3939c41a8960de90",
+      "uses": "actions/checkout@<commit>"
+     },
+     {
+      "name": "Mint a token for the repository's app",
+      "sha": "f3e54e0605253034",
+      "uses": "actions/create-github-app-token@<commit>"
+     },
+     {
+      "name": "Carry security updates to develop",
+      "sha": "8b1c15e4294ce11e",
+      "uses": null
+     }
+    ],
+    "timeout-minutes": 15
+   }
+  },
+  "name": "Dependabot security queue",
+  "permissions": {
+   "contents": "read"
+  },
+  "true": {
+   "schedule": [
+    {
+     "cron": "11 4 * * *"
+    }
+   ],
+   "workflow_dispatch": null
+  }
+ },
  "line-limit.yml": {
   "concurrency": {
    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",

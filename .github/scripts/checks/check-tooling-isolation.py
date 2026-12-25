@@ -4,7 +4,6 @@
 Run from the repository root by the `tooling-isolation` step of
 reusable-workflow-lint.yml.
 """
-import re
 import sys
 
 import yaml
@@ -12,16 +11,12 @@ import yaml
 sys.path.insert(0, ".github/scripts/lib")
 import ci_yaml  # noqa: E402  (the one loader and enumerator; run from the repository root)
 
-# Three forms reach a secret at runtime: `secrets.<id>`,
-# `secrets['<id>']` and `secrets["<id>"]` (with optional
-# whitespace inside the brackets). `secrets: inherit` and the
+# The forms that reach a secret at runtime, as ci_yaml spells them:
+# `secrets.<id>` and `secrets['<id>']`, with spaces around the dot and
+# inside the brackets, in any case. `secrets: inherit` and the
 # `secrets:` block on a reusable call don't match, because
-# those are declaration blocks, not references, and `secrets:`
-# is not followed by `.` or `[`.
-SECRET_RE = re.compile(
-    r"(?<!\w)secrets(?:\.[A-Za-z_]\w*|\[\s*['\"]"
-    r"[A-Za-z_]\w*['\"]\s*])"
-)
+# those are declaration blocks, not references.
+SECRET_RE = ci_yaml.SECRET_REFERENCE
 
 # (`pattern`, `opt-out marker on the same line`). The marker, when
 # present on the line, exempts that install: the only case where
