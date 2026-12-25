@@ -15,6 +15,10 @@ pub const RECURSION_LIMIT_EXCEEDED: &str = "recursion limit exceeded";
 pub const REPETITION_LIMIT_EXCEEDED: &str = "repetition limit exceeded";
 /// What the aliases expand to is over the node or byte ceiling.
 pub const EXPANSION_LIMIT_EXCEEDED: &str = "alias expansion limit exceeded";
+/// Flow collections are nested deeper than allowed.
+pub const FLOW_DEPTH_EXCEEDED: &str = "flow nesting limit exceeded";
+/// The document holds more alias tokens than allowed.
+pub const ALIAS_LIMIT_EXCEEDED: &str = "alias limit exceeded";
 /// A single document was asked for and the stream holds more.
 pub const MORE_THAN_ONE_DOCUMENT: &str =
 	"deserializing from YAML containing more than one document is not supported";

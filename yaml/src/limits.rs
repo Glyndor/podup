@@ -21,7 +21,7 @@ pub struct Limits {
 	pub repetition_per_event: usize,
 	/// Nesting of `[` and `{`.
 	pub flow_depth: Option<usize>,
-	/// Alias tokens in one document.
+	/// Alias tokens in one stream: the count is not reset between documents.
 	pub aliases: Option<usize>,
 	/// Bytes of a document that uses aliases.
 	pub alias_document_bytes: Option<usize>,
