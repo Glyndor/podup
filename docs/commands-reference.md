@@ -134,7 +134,7 @@ Print one row per container listing every hardening gap the compose file leaves 
 
 Services and jobs are audited, along with each `pre_start` step. An init step is reported under `<name>/pre_start[i]`, so a step that asks for `privileged: true` or mounts a host path is a finding about that step.
 
-Default output is a table. Services without findings show `-`; a project with no findings prints `no findings`. `--format json` emits an object with a `findings` array (`{"findings":[]}` when empty). `--strict` exits 1 when findings are present, 0 otherwise.
+Default output is a table. Services without findings show `-`; a project with no findings prints `no findings`. `--format json` emits an object with a `findings` array (`{"findings":[]}` when empty). `--strict` exits 1 when findings are present, 0 otherwise. The exit status is decided by the report and not by the output, so it is the same when the reader of a pipe closes it early.
 
 ```sh
 podup audit --list-checks --format json | jq -r '.checks[].id'

@@ -157,9 +157,10 @@ pub(crate) fn render_audit(
 		AuditFormat::Table => audit::render_table(&containers, &report),
 		AuditFormat::Json => audit::render_json(&report),
 	};
-	if !audit::output_complete(output)? {
-		return Ok(());
-	}
+	// A reader that closed the pipe ends the output, not the gate: the exit status is decided by the
+	// report, so `podup audit --strict | head` still fails when there is a finding. Any other failure to
+	// write the report is an error of its own.
+	audit::output_complete(output)?;
 	// `--fail-on LEVEL` exits 1 when a finding reaches LEVEL (inclusive);
 	// `--strict` exits 1 on any finding. Either condition is enough.
 	let reached_level = fail_on.is_some_and(|level| {
