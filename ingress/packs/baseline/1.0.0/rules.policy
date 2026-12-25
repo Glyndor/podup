@@ -1,11 +1,19 @@
 podup-ingress 1
+# The rules of the baseline pack. A line that starts with # is a comment, and the first line is the header.
 deny base.double-slash form=double-slash
 deny base.dot-segment form=dot-segment
 deny base.encoded-separator form=encoded-separator
 deny base.double-encoding form=double-encoding
 deny base.encoded-control form=encoded-control
+deny base.invalid-utf8 form=invalid-utf8
 deny base.trailing form=trailing-dot-space
+# The rule reads the decoded path. A last segment that ends in an encoded ? or # (app.js.map%3f) names a different file,
+# so it is not refused by this rule.
 deny base.source-map suffix=.map
+# The rule matches a whole segment. The NTFS alternate-stream name of a repository directory (.git::$DATA) is refused by
+# the rule below it. The 8.3 short name (.GIT~1) is not refused: the path model does not read 8.3 names, so that
+# spelling stays open by decision.
 deny base.repository segment=.git,.svn,.hg
+deny base.repository-stream segment-suffix=::$DATA
 deny base.env segment-prefix=.env
 strip base.client-identity client-ip true-client-ip cf-connecting-ip x-client-ip x-cluster-client-ip fly-client-ip fastly-client-ip x-original-forwarded-for x-originating-ip x-real-client-ip x-forwarded-client-ip x-envoy-external-address x-appengine-user-ip cloudfront-viewer-address cloudfront-forwarded-for

@@ -6,6 +6,21 @@ use crate::policy::{Clause, Form, PathTest, Policy, Source, SourceKind};
 /// The policy of the operator the tests compose with the pack.
 const P0: &str = "podup-ingress 1\nlisten 8080\nupstream app 3000\npublic-host www.example.com\n";
 
+/// The ids of the eleven deny rules of the baseline, in the order the judge reads them.
+const DENY_IDS: [&str; 11] = [
+	"base.dot-segment",
+	"base.double-encoding",
+	"base.double-slash",
+	"base.encoded-control",
+	"base.encoded-separator",
+	"base.env",
+	"base.invalid-utf8",
+	"base.repository",
+	"base.repository-stream",
+	"base.source-map",
+	"base.trailing",
+];
+
 /// The operator's file as a source.
 fn operator(text: &str) -> Source<'_> {
 	Source {
@@ -24,6 +39,23 @@ fn baseline() -> Source<'static> {
 			.rules,
 		kind: SourceKind::Pack,
 	}
+}
+
+/// The baseline's rules with its strip line replaced by `line`.
+fn with_strip_line(line: &str) -> String {
+	let pack = find("baseline", DEFAULT_BASELINE).expect("the baseline is shipped");
+	pack.rules
+		.lines()
+		.map(|old| {
+			if old.starts_with("strip ") {
+				line.to_string()
+			} else {
+				old.to_string()
+			}
+		})
+		.collect::<Vec<_>>()
+		.join("\n")
+		+ "\n"
 }
 
 #[test]
@@ -64,20 +96,7 @@ fn the_rules_of_a_pack_begin_with_the_header() {
 fn the_baseline_composes_with_the_policy_of_the_operator() {
 	let policy = Policy::compose(&[operator(P0), baseline()]).expect("the two compose");
 	let ids: Vec<&str> = policy.denies.iter().map(|rule| rule.id.as_str()).collect();
-	assert_eq!(
-		ids,
-		[
-			"base.dot-segment",
-			"base.double-encoding",
-			"base.double-slash",
-			"base.encoded-control",
-			"base.encoded-separator",
-			"base.env",
-			"base.repository",
-			"base.source-map",
-			"base.trailing",
-		]
-	);
+	assert_eq!(ids, DENY_IDS);
 }
 
 #[test]
@@ -117,11 +136,19 @@ fn every_rule_of_the_baseline_carries_the_clause_it_names() {
 				Clause::Path(PathTest::SegmentPrefix, vec![".env".to_string()])
 			),
 			(
+				"base.invalid-utf8".to_string(),
+				Clause::Form(Form::InvalidUtf8)
+			),
+			(
 				"base.repository".to_string(),
 				Clause::Path(
 					PathTest::Segment,
 					vec![".git".to_string(), ".svn".to_string(), ".hg".to_string()]
 				)
+			),
+			(
+				"base.repository-stream".to_string(),
+				Clause::Path(PathTest::SegmentSuffix, vec!["::$data".to_string()])
 			),
 			(
 				"base.source-map".to_string(),
@@ -154,19 +181,14 @@ fn an_excepted_rule_leaves_the_policy() {
 		vec![("base.env".to_string(), "test".to_string())]
 	);
 	let ids: Vec<&str> = policy.denies.iter().map(|rule| rule.id.as_str()).collect();
+	let want: Vec<&str> = DENY_IDS
+		.iter()
+		.copied()
+		.filter(|id| *id != "base.env")
+		.collect();
 	assert_eq!(
-		ids,
-		[
-			"base.dot-segment",
-			"base.double-encoding",
-			"base.double-slash",
-			"base.encoded-control",
-			"base.encoded-separator",
-			"base.repository",
-			"base.source-map",
-			"base.trailing",
-		],
-		"the eight rules that stay are not the ones left in order"
+		ids, want,
+		"the ten rules that stay are not the ones left in order"
 	);
 }
 
@@ -267,7 +289,14 @@ fn every_pack_composes_with_the_policy_of_the_operator() {
 #[test]
 fn the_baseline_writes_only_deny_and_strip_rules_and_one_strip() {
 	let pack = find("baseline", "1.0.0").expect("the baseline is shipped");
-	let lines: Vec<&str> = pack.rules.lines().skip(1).collect();
+	// A line that is blank or starts with # is a comment and is not a rule; every other line after the header is a
+	// deny rule or the one strip rule.
+	let lines: Vec<&str> = pack
+		.rules
+		.lines()
+		.skip(1)
+		.filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+		.collect();
 	for line in &lines {
 		assert!(
 			line.starts_with("deny ") || line.starts_with("strip "),
@@ -281,6 +310,62 @@ fn the_baseline_writes_only_deny_and_strip_rules_and_one_strip() {
 	assert_eq!(
 		strips, 1,
 		"the baseline writes {strips} strip rules, not one"
+	);
+}
+
+#[test]
+fn a_strip_line_one_word_over_the_limit_fails_the_composition() {
+	let pack = find("baseline", "1.0.0").expect("the baseline is shipped");
+	let strip = pack
+		.rules
+		.lines()
+		.find(|line| line.starts_with("strip "))
+		.expect("the baseline strips");
+	// The strip line holds at most 18 words. The shipped line has 17, so two more names make 19.
+	let over = format!("{strip} x-extra-one x-extra-two");
+	assert_eq!(over.split_ascii_whitespace().count(), 19);
+	let text = with_strip_line(&over);
+	let at = text
+		.lines()
+		.position(|line| line.starts_with("strip "))
+		.expect("the strip line")
+		+ 1;
+	let error = Policy::compose(&[
+		operator(P0),
+		Source {
+			name: "baseline",
+			text: &text,
+			kind: SourceKind::Pack,
+		},
+	])
+	.expect_err("a strip line of 19 words is refused");
+	assert_eq!(error.source, "baseline");
+	assert_eq!(error.line, at);
+	assert_eq!(error.reason, "wrong number of words");
+}
+
+#[test]
+fn a_strip_line_of_18_words_still_composes() {
+	let pack = find("baseline", "1.0.0").expect("the baseline is shipped");
+	let strip = pack
+		.rules
+		.lines()
+		.find(|line| line.starts_with("strip "))
+		.expect("the baseline strips");
+	let at_limit = format!("{strip} x-extra-one");
+	assert_eq!(at_limit.split_ascii_whitespace().count(), 18);
+	let text = with_strip_line(&at_limit);
+	assert!(
+		Policy::compose(&[
+			operator(P0),
+			Source {
+				name: "baseline",
+				text: &text,
+				kind: SourceKind::Pack,
+			},
+		])
+		.is_ok(),
+		"a strip line at the word limit is refused"
 	);
 }
 
@@ -321,7 +406,7 @@ fn the_baseline_strips_exactly_the_fifteen_identity_headers() {
 }
 
 #[test]
-fn an_exception_removes_the_strip_and_keeps_the_nine_deny_rules() {
+fn an_exception_removes_the_strip_and_keeps_the_eleven_deny_rules() {
 	let text = format!("{P0}except base.client-identity test\n");
 	let policy = Policy::compose(&[operator(&text), baseline()]).expect("the two compose");
 	assert!(
@@ -329,20 +414,7 @@ fn an_exception_removes_the_strip_and_keeps_the_nine_deny_rules() {
 		"the excepted strip rule is still in the policy"
 	);
 	let ids: Vec<&str> = policy.denies.iter().map(|rule| rule.id.as_str()).collect();
-	assert_eq!(
-		ids,
-		[
-			"base.dot-segment",
-			"base.double-encoding",
-			"base.double-slash",
-			"base.encoded-control",
-			"base.encoded-separator",
-			"base.env",
-			"base.repository",
-			"base.source-map",
-			"base.trailing",
-		]
-	);
+	assert_eq!(ids, DENY_IDS);
 	assert_eq!(
 		policy.excepted,
 		vec![("base.client-identity".to_string(), "test".to_string())]
@@ -393,6 +465,7 @@ fn the_rules_are_lf_text_without_trailing_blanks() {
 			pack.name,
 			pack.version
 		);
+		// Comment lines are held to the same rule as the rules: every line of the file, comments included.
 		for line in pack.rules.lines() {
 			assert!(
 				!line.ends_with(' ') && !line.ends_with('\t'),
@@ -405,21 +478,8 @@ fn the_rules_are_lf_text_without_trailing_blanks() {
 }
 
 #[test]
-fn the_pack_composed_first_gives_the_same_nine_ids() {
+fn the_pack_composed_first_gives_the_same_eleven_ids() {
 	let policy = Policy::compose(&[baseline(), operator(P0)]).expect("the two compose");
 	let ids: Vec<&str> = policy.denies.iter().map(|rule| rule.id.as_str()).collect();
-	assert_eq!(
-		ids,
-		[
-			"base.dot-segment",
-			"base.double-encoding",
-			"base.double-slash",
-			"base.encoded-control",
-			"base.encoded-separator",
-			"base.env",
-			"base.repository",
-			"base.source-map",
-			"base.trailing",
-		]
-	);
+	assert_eq!(ids, DENY_IDS);
 }

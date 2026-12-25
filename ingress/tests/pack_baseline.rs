@@ -228,6 +228,14 @@ const CASES: &[(&str, u16, &str)] = &[
 /// excepting that rule lets it through; a path such as `/a/../login` also reads as `//login`, and is not used here.
 const NAMED: &[(&str, &str)] = &[
 	(
+		"GET /%ff%fe HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		"base.invalid-utf8",
+	),
+	(
+		"GET /.git::$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		"base.repository-stream",
+	),
+	(
 		"GET //login HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		"base.double-slash",
 	),
@@ -399,10 +407,12 @@ fn an_except_for_a_rule_the_file_does_not_hold_stops_the_program() {
 		if let Some(status) = child.try_wait().expect("the status is known") {
 			break status.code();
 		}
-		assert!(
-			std::time::Instant::now() < end,
-			"the program started with an except for a rule its file does not hold"
-		);
+		if std::time::Instant::now() >= end {
+			// The deadline has passed: the program is killed and reaped, as the bounded helper of `program.rs` does.
+			let _ = child.kill();
+			let _ = child.wait();
+			panic!("the program started with an except for a rule its file does not hold");
+		}
 		std::thread::sleep(std::time::Duration::from_millis(20));
 	};
 	let mut stderr = String::new();

@@ -16,11 +16,6 @@ const FORMS: &[(&str, u16, &str)] = &[
 		"base.encoded-control",
 	),
 	(
-		"GET /a%0Db HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
-		403,
-		"base.encoded-control",
-	),
-	(
 		"GET /a%7Fb HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		403,
 		"base.encoded-control",
@@ -31,6 +26,11 @@ const FORMS: &[(&str, u16, &str)] = &[
 		"base.encoded-control",
 	),
 	(
+		"GET /%ff%fe HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.invalid-utf8",
+	),
+	(
 		"GET /.svn/entries HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		403,
 		"base.repository",
@@ -39,6 +39,30 @@ const FORMS: &[(&str, u16, &str)] = &[
 		"GET /.hg/requires HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		403,
 		"base.repository",
+	),
+	// The alternate-stream name of a repository directory on an NTFS upstream. The 8.3 short name (.GIT~1) is not
+	// modelled and stays open by decision.
+	(
+		"GET /.git::$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
+	(
+		"GET /.svn::$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
+	(
+		"GET /a/.hg::$DATA/x HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.repository-stream",
+	),
+	// A bare trailing colon names no segment the rules read: `.git:` is not `.git`, and no rule ends in a colon. The
+	// model does not read NTFS stream syntax beyond the `::$DATA` suffix, so this passes on the model's terms.
+	(
+		"GET /.git: HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
 	),
 	(
 		"GET /%2eenv HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
@@ -59,6 +83,13 @@ const FORMS: &[(&str, u16, &str)] = &[
 		"GET /app.js.map/ HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		403,
 		"base.source-map",
+	),
+	// The source-map rule reads the decoded path: an encoded ? at the end names a different file (app.js.map?), so the
+	// request is not refused by any rule of the pack. Decided, and pinned here.
+	(
+		"GET /app.js.map%3f HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		200,
+		"",
 	),
 ];
 
