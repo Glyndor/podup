@@ -7,8 +7,12 @@
 	deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::panic)
 )]
 
+#[doc(hidden)]
+pub mod de;
 #[cfg(test)]
 mod differential;
+#[doc(hidden)]
+pub mod document;
 #[doc(hidden)]
 pub mod error;
 #[cfg(test)]

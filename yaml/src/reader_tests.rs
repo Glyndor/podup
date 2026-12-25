@@ -174,13 +174,13 @@ impl Policy for OneByte {
 		<Shipped as Policy>::integer(text)
 	}
 
-	fn column_after_byte_order_mark(column: usize) -> usize {
-		<Shipped as Policy>::column_after_byte_order_mark(column)
+	// None of the tests that use this policy reaches a byte order mark.
+	fn byte_order_mark(_at: Mark) -> Result<usize, Error> {
+		Ok(0)
 	}
 
-	// None of the tests that use this policy reaches a byte order mark.
-	fn byte_order_mark_after_start(_at: Mark) -> Result<(), Error> {
-		Ok(())
+	fn anchor_id(names: usize, definitions: usize) -> usize {
+		<Shipped as Policy>::anchor_id(names, definitions)
 	}
 }
 
@@ -519,4 +519,59 @@ fn require_one_at_a_time_gives_the_same_marks_around_a_crlf_pair() {
 		}
 		assert_eq!(&marks, expected, "{input:?}");
 	}
+}
+
+/// Walk `input` with `skip`, and check at each character that `peek` gives the
+/// characters `chars()` gives, 0, 1 and 3 places ahead, and nothing past the end.
+fn walk_agrees_with_chars(input: &str) {
+	let chars: Vec<char> = input.chars().collect();
+	let mut reader = Reader::new(input);
+	let mut at = 0_usize;
+	while let Some(&c) = chars.get(at) {
+		reader.require(4).expect("valid");
+		for ahead in [0, 1, 3] {
+			assert_eq!(
+				reader.peek(ahead),
+				chars.get(at + ahead).copied(),
+				"{input:?} at character {at}, {ahead} ahead"
+			);
+		}
+		let pair = c == '\r' && chars.get(at + 1) == Some(&'\n');
+		reader.skip();
+		at += if pair { 2 } else { 1 };
+	}
+	reader.require(4).expect("valid");
+	let past_the_end = (reader.peek(0), reader.peek(3));
+	assert_eq!(past_the_end, (None, None), "{input:?} at its end");
+}
+
+#[test]
+fn peek_and_skip_agree_with_the_characters_of_runs_and_other_widths() {
+	walk_agrees_with_chars("");
+	walk_agrees_with_chars("abcdef a\tb c\tab\u{e9}cd ab\u{20ac}cd ab\u{1f600}cd");
+	walk_agrees_with_chars("ab\r\ncd ab\rcd ab\u{85}cd ab\u{2028}cd ab\u{2029}\r\n");
+}
+
+#[test]
+fn a_control_character_after_a_run_is_refused_at_its_own_place() {
+	for run in [1_usize, 2, 5_000] {
+		let column = run + 1;
+		let input = format!("{}\u{1}", "a".repeat(run));
+		let message = format!("control characters are not allowed at line 1 column {column}");
+		assert_eq!(
+			refusal(&input),
+			(message, 1, column),
+			"after a run of {run}"
+		);
+	}
+}
+
+#[test]
+fn a_tab_inside_a_run_counts_one_column() {
+	let mut reader = Reader::new("a\tb\u{1}");
+	reader.require(3).expect("valid");
+	(0..3).for_each(|_| reader.skip());
+	assert_eq!(at(&reader), (3, 0, 3));
+	let message = "control characters are not allowed at line 1 column 4".to_string();
+	assert_eq!(refusal("a\tb\u{1}"), (message, 1, 4));
 }

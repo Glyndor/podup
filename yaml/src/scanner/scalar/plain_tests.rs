@@ -3,7 +3,7 @@
 //! Follows libyaml's `scanner.c`; see `yaml/LICENSE-libyaml`.
 
 use crate::limits::Limits;
-use crate::scanner::{assert_old_library_agrees, dump};
+use crate::scanner::{assert_old_library_agrees, dump, primed};
 
 /// The rows of the table: the label, the input as a Rust literal, and what
 /// `dump` gives for it with the default limits.
@@ -315,4 +315,71 @@ fn errors_are_those_of_the_old_library() {
 	assert_old_library_agrees(&format!("{}: 1", "a".repeat(1025)));
 	assert_old_library_agrees(&format!("a: 1\n{}: 2", "b".repeat(1025)));
 	assert_old_library_agrees(&format!("{}a: 1", "\u{e9}".repeat(512)));
+}
+
+/// One plain scalar read at the start of `input`, in block or flow context,
+/// with or without the runs: the token as `describe` gives it, or the error
+/// with its place.
+fn read_one(input: &str, flow: bool, runs: bool) -> String {
+	let mut scanner = primed(input, 0);
+	if flow {
+		scanner.flow_level = 1;
+	}
+	match scanner.scan_plain_scalar(runs) {
+		Ok(token) => token.describe(),
+		Err(error) => {
+			let place = error.location().expect("a scanner error has a place");
+			format!(
+				"ERR {error} @{}:{}:{}",
+				place.index(),
+				place.line(),
+				place.column()
+			)
+		}
+	}
+}
+
+/// Check that the text reads the same with the runs as without them, in block
+/// and in flow context.
+fn assert_runs_agree(input: &str) {
+	for flow in [false, true] {
+		assert_eq!(
+			read_one(input, flow, true),
+			read_one(input, flow, false),
+			"{input:?}, flow context: {flow}"
+		);
+	}
+}
+
+#[test]
+fn every_printable_ascii_byte_between_two_letters_reads_the_same_with_the_runs() {
+	for byte in 0x20_u8..=0x7e {
+		assert_runs_agree(&format!("ab{}cd", char::from(byte)));
+	}
+}
+
+/// A xorshift generator, so that the texts are the same on every run.
+fn next(state: &mut u64) -> u64 {
+	*state ^= *state << 13;
+	*state ^= *state >> 7;
+	*state ^= *state << 17;
+	*state
+}
+
+#[test]
+fn generated_texts_read_the_same_with_the_runs_as_without() {
+	const ALPHABET: [&str; 20] = [
+		"a", "-", ":", "#", "?", ",", "[", "]", "{", "}", "*", "&", "!", "'", "\"", " ", "\t",
+		"\n", "\u{e9}", "\\",
+	];
+	let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+	for _ in 0..20_000 {
+		let length = next(&mut state) % 41;
+		let mut text = String::new();
+		for _ in 0..length {
+			let pick = usize::try_from(next(&mut state) % 20).unwrap_or_default();
+			text.push_str(ALPHABET.get(pick).copied().unwrap_or_default());
+		}
+		assert_runs_agree(&text);
+	}
 }

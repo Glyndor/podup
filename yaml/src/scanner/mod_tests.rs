@@ -383,3 +383,31 @@ fn a_long_run_of_spaces_is_skipped_in_one_pass() {
 	);
 	assert_eq!(dump(&input, Limits::default()), expected);
 }
+
+/// Inputs whose plain scalars are read through runs of ASCII bytes, and across
+/// the ends of those runs, with the tokens each one gives.
+const RUN_ROWS: &[(&str, &str)] = &[
+	(
+		"a: b",
+		r###"StreamStart 0:0:0-0:0:0 ; BlockMappingStart 0:0:0-0:0:0 ; Key 0:0:0-0:0:0 ; Scalar(Plain,"a") 0:0:0-0:1:1 ; Value 0:1:1-0:2:2 ; Scalar(Plain,"b") 0:3:3-0:4:4 ; BlockEnd 1:0:4-1:0:4 ; StreamEnd 1:0:4-1:0:4"###,
+	),
+	(
+		"a b:c",
+		r###"StreamStart 0:0:0-0:0:0 ; Scalar(Plain,"a b:c") 0:0:0-0:5:5 ; StreamEnd 1:0:5-1:0:5"###,
+	),
+	(
+		"x\ty z",
+		r###"StreamStart 0:0:0-0:0:0 ; Scalar(Plain,"x\ty z") 0:0:0-0:5:5 ; StreamEnd 1:0:5-1:0:5"###,
+	),
+	(
+		"a#b",
+		r###"StreamStart 0:0:0-0:0:0 ; Scalar(Plain,"a#b") 0:0:0-0:3:3 ; StreamEnd 1:0:3-1:0:3"###,
+	),
+];
+
+#[test]
+fn plain_scalars_read_through_runs_give_the_tokens_of_the_table() {
+	for (input, expected) in RUN_ROWS {
+		assert_eq!(dump(input, Limits::default()), *expected, "{input:?}");
+	}
+}

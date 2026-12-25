@@ -49,6 +49,46 @@ impl Tag {
 		self.bytes().eq(b"!".iter())
 	}
 
+	/// The length of the whole tag in bytes, found without making it.
+	pub fn len(&self) -> usize {
+		self.prefix
+			.as_ref()
+			.map_or(0, |prefix| prefix.len())
+			.saturating_add(self.suffix.len())
+	}
+
+	/// Whether the whole tag is exactly `text`, found without making it.
+	pub fn is(&self, text: &[u8]) -> bool {
+		self.bytes().eq(text.iter())
+	}
+
+	/// The length of [`Tag::local_name`], found without building it. The prefix
+	/// and the suffix each hold whole characters, so they are checked apart.
+	pub fn local_name_len(&self) -> Option<usize> {
+		if self.bytes().next() != Some(&b'!') {
+			return None;
+		}
+		std::str::from_utf8(self.prefix.as_deref().unwrap_or_default()).ok()?;
+		std::str::from_utf8(&self.suffix).ok()?;
+		let length = self.len();
+		Some(if length == 1 {
+			1
+		} else {
+			length.saturating_sub(1)
+		})
+	}
+
+	/// The name of a local tag, without its `!`; a lone `!` stays. `None` for a
+	/// global tag and for bytes that are not UTF-8. Never empty.
+	pub fn local_name(&self) -> Option<String> {
+		self.local_name_len()?;
+		let mut bytes = self.to_bytes();
+		if bytes.len() > 1 {
+			bytes.remove(0);
+		}
+		String::from_utf8(bytes).ok()
+	}
+
 	/// The prefix then the suffix, without making a copy.
 	fn bytes(&self) -> impl Iterator<Item = &u8> + '_ {
 		self.prefix

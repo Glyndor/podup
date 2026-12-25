@@ -283,3 +283,124 @@ fn t08_clearing_releases_the_capacity_of_the_table() {
 	table.clear();
 	assert_eq!(table.prefixes.capacity(), 0);
 }
+
+/// The local name of a tag, as an owned string, for comparisons.
+fn local(tag: &Tag) -> Option<String> {
+	tag.local_name()
+}
+
+#[test]
+fn l01_a_local_tag_has_its_name_without_the_bang() {
+	let tag = Tag::verbatim(b"!x");
+	assert_eq!(tag.len(), 2);
+	assert_eq!(local(&tag), Some("x".to_string()));
+	assert_eq!(tag.local_name_len(), Some(1));
+	assert!(!tag.is_empty());
+}
+
+#[test]
+fn l02_a_lone_bang_is_its_own_local_name() {
+	let tag = Tag::verbatim(b"!");
+	assert_eq!(tag.len(), 1);
+	assert_eq!(local(&tag), Some("!".to_string()));
+	assert_eq!(tag.local_name_len(), Some(1));
+}
+
+#[test]
+fn l03_a_global_tag_is_not_local() {
+	let tag = Tag::verbatim(b"tag:yaml.org,2002:str");
+	assert_eq!(tag.len(), 21);
+	assert_eq!(local(&tag), None);
+	assert_eq!(tag.local_name_len(), None);
+}
+
+#[test]
+fn l04_a_local_tag_with_a_bang_inside_keeps_it() {
+	let tag = Tag::verbatim(b"!!foo");
+	assert_eq!(tag.len(), 5);
+	assert_eq!(local(&tag), Some("!foo".to_string()));
+	assert_eq!(tag.local_name_len(), Some(4));
+}
+
+#[test]
+fn l05_an_empty_tag_is_not_local() {
+	let tag = Tag::verbatim(b"");
+	assert_eq!(tag.len(), 0);
+	assert!(tag.is_empty());
+	assert_eq!(local(&tag), None);
+	assert_eq!(tag.local_name_len(), None);
+}
+
+#[test]
+fn l06_a_local_tag_that_is_not_utf8_has_no_name() {
+	let tag = Tag::verbatim(&[b'!', 0xC0, 0x80]);
+	assert_eq!(tag.len(), 3);
+	assert_eq!(local(&tag), None);
+	assert_eq!(tag.local_name_len(), None);
+}
+
+#[test]
+fn l07_a_prefixed_local_tag_counts_its_prefix_and_suffix() {
+	let mut table = TagTable::default();
+	assert!(table.declare("!e!", b"!x-"));
+	let tag = table
+		.resolve("!e!", b"y".to_vec())
+		.expect("the handle is declared");
+	assert_eq!(tag.len(), 4);
+	assert_eq!(local(&tag), Some("x-y".to_string()));
+	assert_eq!(tag.local_name_len(), Some(3));
+}
+
+#[test]
+fn l08_is_matches_only_the_whole_text_across_the_boundary() {
+	let mut table = TagTable::default();
+	assert!(table.declare("!e!", b"x:"));
+	let tag = table
+		.resolve("!e!", b"a".to_vec())
+		.expect("the handle is declared");
+	assert!(tag.is(b"x:a"));
+	assert!(!tag.is(b"x:"));
+	assert!(!tag.is(b"x:ab"));
+	assert!(!tag.is(b"x"));
+	assert!(!tag.is(b":a"));
+}
+
+/// The escape `%C3` of the prefix is not a whole UTF-8 character, and the scanner
+/// refuses the directive at that escape. The text and the place are the library's.
+#[test]
+fn t09_a_tag_prefix_escape_that_is_not_utf8_is_refused_by_the_scanner() {
+	let input = "%TAG ! !%C3\n---\n!%A9 x\n";
+	let mut scanner = crate::scanner::Scanner::new(input, Limits::default());
+	let error = std::iter::from_fn(|| scanner.next_token().transpose())
+		.find_map(Result::err)
+		.expect("refused");
+	assert_eq!(
+		error.to_string(),
+		"did not find URI escaped octet at line 1 column 12, while parsing a %TAG directive"
+	);
+	assert_eq!(
+		error
+			.location()
+			.map(|at| (at.index(), at.line(), at.column())),
+		Some((11, 1, 12))
+	);
+	let old = yaml_serde::from_str::<yaml_serde::Value>(input).expect_err("refused");
+	assert_eq!(error.to_string(), old.to_string());
+	assert_eq!(
+		error
+			.location()
+			.map(|at| (at.index(), at.line(), at.column())),
+		old.location()
+			.map(|at| (at.index(), at.line(), at.column()))
+	);
+}
+
+/// The local name of a tag is counted in bytes: `!é` is three bytes, and its name
+/// `é` is two.
+#[test]
+fn l09_a_local_name_with_a_two_byte_character_is_counted_in_bytes() {
+	let tag = Tag::verbatim("!é".as_bytes());
+	assert_eq!(tag.len(), 3);
+	assert_eq!(tag.local_name_len(), Some(2));
+	assert_eq!(local(&tag), Some("é".to_string()));
+}

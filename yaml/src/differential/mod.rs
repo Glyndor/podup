@@ -11,6 +11,8 @@ use crate::resolve::{plain_with, Integer, Resolved};
 mod corpus;
 mod events_corpus;
 mod events_tests;
+mod loader_ignored_tests;
+mod loader_tests;
 mod random_tests;
 mod value_core_tests;
 mod value_debug_tests;

@@ -60,8 +60,7 @@ pub struct Reader<'a> {
 	checked: Mark,
 	unread: usize,
 	check: Check,
-	bom: fn(usize) -> usize,
-	bom_after_start: fn(Mark) -> Result<(), Error>,
+	bom: fn(Mark) -> Result<usize, Error>,
 }
 
 impl<'a> Reader<'a> {
@@ -77,8 +76,7 @@ impl<'a> Reader<'a> {
 			checked: Mark::default(),
 			unread: 0,
 			check: P::check_characters,
-			bom: P::column_after_byte_order_mark,
-			bom_after_start: P::byte_order_mark_after_start,
+			bom: P::byte_order_mark,
 		}
 	}
 
@@ -140,7 +138,13 @@ impl<'a> Reader<'a> {
 		if ahead >= self.unread {
 			return None;
 		}
-		self.rest().chars().nth(ahead)
+		let rest = self.rest();
+		match rest.as_bytes().get(..=ahead) {
+			// When the first `ahead + 1` bytes are ASCII, the byte at `ahead` is
+			// the character there, and no decoding is needed.
+			Some(head) if head.is_ascii() => head.last().map(|&byte| char::from(byte)),
+			_ => rest.chars().nth(ahead),
+		}
 	}
 
 	/// Consume the next validated character. A line break is consumed as
@@ -148,15 +152,53 @@ impl<'a> Reader<'a> {
 	/// two the caller used; any other character moves one column on. With no
 	/// validated character ahead, or at the end of the input, nothing happens.
 	pub fn skip(&mut self) {
-		match self.peek(0) {
-			None => {}
-			Some(c) if is_break(c) => self.skip_line(),
-			Some(c) => {
-				self.mark.index = self.mark.index.saturating_add(c.len_utf8());
-				self.mark.column = self.mark.column.saturating_add(1);
-				self.unread = self.unread.saturating_sub(1);
-			}
+		let plain = self.unread > 0
+			&& self
+				.rest()
+				.as_bytes()
+				.first()
+				.is_some_and(|&byte| byte.is_ascii() && !is_break(char::from(byte)));
+		if plain {
+			self.advance(1, 1);
+			return;
 		}
+		if let Some(c) = self.peek(0) {
+			self.skip_peeked(c);
+		}
+	}
+
+	/// Consume the next `length` characters, which the caller has taken from the
+	/// validated input as an ASCII run. Nothing moves unless those bytes are all
+	/// ASCII and none of them is a break.
+	pub(crate) fn skip_run(&mut self, length: usize) {
+		let plain = self.rest().as_bytes().get(..length).is_some_and(|run| {
+			run.iter()
+				.all(|&byte| byte.is_ascii() && !is_break(char::from(byte)))
+		});
+		if plain {
+			self.advance(length, length);
+		}
+	}
+
+	/// Consume the next character, which the caller has read as `c` with
+	/// `peek(0)`, so that it is not decoded again. A line break is consumed as
+	/// [`Reader::skip_line`] consumes it.
+	pub(crate) fn skip_peeked(&mut self, c: char) {
+		if is_break(c) {
+			let rest = self.rest();
+			let characters = step(&mut self.mark, rest);
+			self.unread = self.unread.saturating_sub(characters);
+		} else {
+			self.advance(c.len_utf8(), 1);
+		}
+	}
+
+	/// Move the cursor over `bytes` bytes that hold `characters` characters, none
+	/// of them a break. The caller has validated them.
+	fn advance(&mut self, bytes: usize, characters: usize) {
+		self.mark.index = self.mark.index.saturating_add(bytes);
+		self.mark.column = self.mark.column.saturating_add(characters);
+		self.unread = self.unread.saturating_sub(characters);
 	}
 
 	/// Consume one line break, a CR LF pair being one. Anything else stays.
@@ -175,12 +217,9 @@ impl<'a> Reader<'a> {
 	/// else leaves the reader where it is.
 	pub fn skip_byte_order_mark(&mut self) -> Result<(), Error> {
 		if self.mark.column == 0 && self.peek(0) == Some('\u{feff}') {
-			if self.mark.index != 0 {
-				(self.bom_after_start)(self.mark)?;
-			}
-			let column = self.mark.column;
+			let column = (self.bom)(self.mark)?;
 			self.skip();
-			self.mark.column = (self.bom)(column);
+			self.mark.column = column;
 		}
 		Ok(())
 	}

@@ -120,7 +120,7 @@ impl Scanner<'_> {
 	pub(crate) fn read(&mut self, out: &mut String) {
 		if let Some(c) = self.peek(0) {
 			out.push(c);
-			self.skip();
+			self.reader.skip_peeked(c);
 		}
 	}
 
