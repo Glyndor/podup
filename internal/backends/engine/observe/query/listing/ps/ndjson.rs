@@ -57,8 +57,11 @@ pub(super) fn render(containers: &[ContainerListEntry], now: i64) -> Result<Stri
 	sorted.sort_by_key(|c| (name_of(c), c.id.clone()));
 	let mut output = String::new();
 	for c in sorted {
-		let line = serde_json::to_string(&row(c, now))
-			.map_err(|e| crate::error::ComposeError::Unsupported(format!("ps.ndjson: {e}")))?;
+		let line = crate::ui::escape_json(
+			&serde_json::to_string(&row(c, now))
+				.map_err(|e| crate::error::ComposeError::Unsupported(format!("ps.ndjson: {e}")))?,
+		)
+		.into_owned();
 		output.push_str(&line);
 		output.push('\n');
 	}

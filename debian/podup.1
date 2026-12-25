@@ -76,7 +76,7 @@ given multiple times; later files win. The process environment and a project
 Show what a command would do and change nothing. A request that is not a read
 never reaches Podman and nothing is written on the host. The commands that only
 read (\fBps\fR, \fBconfig\fR, \fBls\fR, \fBimages\fR, \fBvolumes\fR, \fBaudit\fR,
-\fBversion\fR, \fBport\fR, \fBlogs\fR, \fBevents\fR, \fBstats\fR,
+\fBversion\fR, \fBport\fR, \fBlogs\fR, \fBevents\fR, \fBegress events\fR, \fBstats\fR,
 \fBgenerate quadlet\fR to standard output and \fBautostart status\fR) run as
 usual, and \fBautostart install\fR prints the unit and the actions it would run.
 Every other command refuses, naming itself, and exits 2.
@@ -243,6 +243,17 @@ object per line, not an array); \fB\-\-json\fR is a deprecated alias for it.
 \fB\-\-since\fR and \fB\-\-until\fR bound the window and must be given
 together to end the feed \- either alone, or an \fB\-\-until\fR in the future,
 leaves it following indefinitely.
+.TP
+.B egress events \fR[\fISERVICE\fR...]
+Print the connections this project's egress proxies refused or could not make,
+read from the logs of their proxy containers. \fB\-\-format\fR \fItable\fR|\fIjson\fR
+selects the output shape, \fB\-f\fR/\fB\-\-follow\fR prints the history and then
+each new record as it arrives, and \fB\-n\fR/\fB\-\-tail\fR \fIN\fR keeps the last
+N refusals (\fBall\fR by default; it cannot be combined with \fB\-\-follow\fR).
+\fB\-\-since\fR and \fB\-\-until\fR bound the window; a negative \fB\-\-since\fR is
+refused. SERVICE names services that declare \fBx\-podup\-egress\fR, and the
+default is every active one. The fields of a record and the notices are
+described in the egress documentation at the project's home page.
 .TP
 .B images
 List images used by services. \fB\-q\fR/\fB\-\-quiet\fR prints image IDs only,

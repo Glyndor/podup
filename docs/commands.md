@@ -21,7 +21,7 @@ podup [GLOBAL OPTIONS] <COMMAND> [COMMAND OPTIONS] [SERVICE...]
 | `--ansi <WHEN>` | | Colour output: `auto`, `always` or `never`. `--ansi always` forces colour even into a pipe or file and overrides `NO_COLOR`; `--ansi auto` honours `NO_COLOR` and TTY detection. |
 | `--env-file <PATH>` | | Env file(s) for interpolation. External extends chains retain the root compose file's resolved env paths. Repeatable; later files win. A relative path is read from the working directory, not the compose file's. Replaces `.env` rather than adding to it. Process environment takes precedence. `COMPOSE_ENV_FILES` (comma-separated) is the same list. A value in an env file can refer to the process environment and to the keys before it (`B=${A} World`, `${X:-fallback}`); a single-quoted value stays literal. `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`, `COMPOSE_PROJECT_NAME` and `COMPOSE_PROFILES` can be set in these files too: a flag wins over the process environment, and that over the file. With `run`, also seeds the one-off container's environment below service `environment:` and `-e`. The variables it defines interpolate the compose file; they do not reach the `env_file:` of a service. |
 | `--no-warn` | | Suppress the advisory warnings: the client-address notice for published ports and the notes about what rootless Podman cannot honour. It does not silence the security warnings, which `up`, `create`, `run`, `exec`, `config`, `generate quadlet` and the rest print on every run: host namespaces and privilege (`network_mode: host`, `privileged: true`, `pid`/`ipc`/`uts`/`cgroup: host`, `userns_mode: host`, and a `container:` or `service:` namespace shared with another container) and a port published on every interface. `config` honours the switch like `up`. |
-| `--dry-run` | | Show what a command would do and change nothing: no request that is not a read reaches Podman, and nothing is written on the host. The commands that only read (`ps`, `config`, `ls`, `images`, `volumes`, `audit`, `version`, `port`, `logs`, `events`, `stats`, `generate quadlet` to stdout, `autostart status`) run as usual, and `autostart install` prints the unit and the actions it would run. Every other command refuses with an error that names it and exits 2, before it touches anything, rather than ignoring the flag. A `--dry-run` written after the command of `run` or `exec` belongs to that command, so podup refuses it instead of running; put the flag before the command name. |
+| `--dry-run` | | Show what a command would do and change nothing: no request that is not a read reaches Podman, and nothing is written on the host. The commands that only read (`ps`, `config`, `ls`, `images`, `volumes`, `audit`, `version`, `port`, `logs`, `events`, `egress events`, `stats`, `generate quadlet` to stdout, `autostart status`) run as usual, and `autostart install` prints the unit and the actions it would run. Every other command refuses with an error that names it and exits 2, before it touches anything, rather than ignoring the flag. A `--dry-run` written after the command of `run` or `exec` belongs to that command, so podup refuses it instead of running; put the flag before the command name. |
 | `-h, --help` | | Per-command help, including inherited global options. `help [COMMAND]` shows command-specific help without those global options. |
 | `-V, --version` | | Print `podup version vX.Y.Z`. Same as `podup version`. |
 
@@ -221,6 +221,24 @@ Stream Podman events for this project's containers. The default output is one `T
 | `--until <TIME>` | End of the window. Only closes the feed when paired with `--since` and already elapsed. | no end |
 
 **Bounding a feed needs both flags.** A past window such as `--since 2h --until -1h` ends the feed (measured on Podman 6.2.0 on 2026-11-22 with `--since 30s --until -1s`); `--until` alone, `--since` alone, and any `--until` in the future leave it following indefinitely. podup warns when `--until` is given without `--since`. This also decides the exit code; see [Exit status](#exit-status).
+
+### `egress`
+Inspect the egress proxies of this project. Its one subcommand is `events`.
+
+### `egress events [SERVICE...]`
+Print the connections this project's egress proxies refused or could not make, read from the logs of their `<service>-egress` containers. Each refusal is one record; allowed connections are not printed. `SERVICE` names the services that declare `x-podup-egress`, not the proxy containers. With none given, every active service that declares it is read. A named service that declares no `x-podup-egress` is left out; when no named service declares it, the command logs a warning and prints nothing. A file in which no service declares `x-podup-egress` is an error. An unknown service name fails before any request.
+
+The table format prints a header line before the first record; with no records it prints nothing. `--format json` prints one object per line and no header. A bounded read prints its records in time order. A followed read prints them as they arrive. Each record's fields, the notices the report can carry and what the report leaves out are in [docs/egress.md](egress.md#what-the-proxies-refused).
+
+| Flag | Description | Default |
+|---|---|---|
+| `--format <FMT>` | `table` (aligned columns under a header) or `json` (one object per line). | `table` |
+| `-f, --follow` | Print the records already logged, then each new one as it arrives. Cannot be combined with `--tail`. The read ends when every proxy it reads has ended; with no proxy running, it prints the logs already held and ends, without waiting for a proxy to start. | off |
+| `-n, --tail <N>` | Keep the last N refusals: a non-negative integer, or `all`. Notices (gaps, skipped lines, proxy errors) are always kept and do not count toward N. | `all` |
+| `--since <TIME>` | Only records from this timestamp or relative time on, by the time the engine gave each log line (e.g. `30m`, or `2026-01-01T00:00:00`). A relative time counts back from now. A negative value is refused. | start of the logs |
+| `--until <TIME>` | Only records up to this timestamp or relative time, by the same clock as `--since`. | end of the logs |
+
+The window reaches Podman as the log request's `since` and `until`, so it is applied to the time the engine gives each log line. A record's `time` field is the time the proxy wrote in its own line, which can differ. Exit status is described in [commands-reference.md](commands-reference.md#exit-status).
 
 ### `top [SERVICE...]`
 Show the running processes of service containers.

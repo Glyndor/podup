@@ -66,8 +66,8 @@ pub use project::is_safe_project_name;
 pub use project::{list_projects, list_projects_filtered, LsOptions};
 pub use project::{retain_active_profiles, retain_active_profiles_with_targets, retain_up_scope};
 pub use query::{
-	AttachOptions, AttachOutcome, AttachSummary, ExecOptions, ImagesOptions, LogsDisplay,
-	LogsOptions, PsDisplayOptions, PsFilterOptions, PsOptions, DEFAULT_LOG_TAIL,
+	check_egress_events, AttachOptions, AttachOutcome, AttachSummary, ExecOptions, ImagesOptions,
+	LogsDisplay, LogsOptions, PsDisplayOptions, PsFilterOptions, PsOptions, DEFAULT_LOG_TAIL,
 };
 pub use stats::StatsOptions;
 pub use volume::{VolumesDisplayOptions, VolumesOptions};

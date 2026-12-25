@@ -6,10 +6,12 @@
 //! drives them. The option structs stay in the parent `options.rs` because
 //! `images` shares them.
 
+mod egress_events;
 mod filters;
 mod prefix;
 mod stream;
 mod with_display;
 
+pub use egress_events::check_egress_events;
 pub(in crate::backends::engine) use stream::stream_broke_mid_output;
 pub(in crate::backends::engine) use stream::stream_lost_output;

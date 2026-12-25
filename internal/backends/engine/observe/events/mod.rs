@@ -365,7 +365,7 @@ fn format_event(value: &Value, json: bool) -> String {
 		// `status=...` is preserved alongside, for callers that keyed on
 		// it). Exit-code renaming is applied below in [`rename_event`].
 		return match crate::engine::to_query_json("events row", &rename_event(value)) {
-			Ok(s) => s,
+			Ok(s) => crate::ui::escape_json(&s).into_owned(),
 			Err(e) => {
 				tracing::debug!("events: dropping unserialisable row: {e}");
 				String::new()

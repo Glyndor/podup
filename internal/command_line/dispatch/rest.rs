@@ -126,6 +126,29 @@ pub(super) async fn dispatch_rest(
 				)
 				.await?
 		}
+		Commands::Egress {
+			kind:
+				EgressCommands::Events(EgressEventsArgs {
+					format,
+					follow,
+					tail,
+					since,
+					until,
+					services,
+				}),
+		} => {
+			// The compose file is the unfiltered one, and the active profiles are
+			// passed on: the engine keeps a proxy's owner active when it selects it.
+			engine
+				.egress_events(
+					file,
+					profile,
+					&services,
+					format == OutputFormat::Json,
+					podup::LogsOptions::new(follow, tail, since, until, false),
+				)
+				.await?
+		}
 		Commands::Attach(AttachArgs {
 			service,
 			index,

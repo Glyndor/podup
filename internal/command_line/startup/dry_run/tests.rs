@@ -44,6 +44,9 @@ fn the_commands_that_only_read_run() {
 		"--dry-run generate quadlet",
 		"--dry-run autostart status",
 		"--dry-run autostart install",
+		"--dry-run egress events",
+		"--dry-run egress events web --format json",
+		"--dry-run egress events -n 5 --since 1h",
 		"autostart install --dry-run",
 		"ps --dry-run",
 	] {

@@ -8,12 +8,12 @@ mod commands;
 mod parse;
 mod types;
 pub(crate) use commands::{
-	AttachArgs, Commands, CommitArgs, ConfigArgs, EventsArgs, ExecArgs, LogsArgs, PsArgs, PsFormat,
-	RunArgs, UpArgs,
+	AttachArgs, Commands, CommitArgs, ConfigArgs, EgressEventsArgs, EventsArgs, ExecArgs, LogsArgs,
+	PsArgs, PsFormat, RunArgs, UpArgs,
 };
 pub(crate) use types::{
-	AnsiMode, AuditFormat, AutostartCommands, AutostartMode, ConfigFormat, EventsFormat,
-	GenerateCommands, OutputFormat, RmiScope,
+	AnsiMode, AuditFormat, AutostartCommands, AutostartMode, ConfigFormat, EgressCommands,
+	EventsFormat, GenerateCommands, OutputFormat, RmiScope,
 };
 
 /// Help-screen colours.

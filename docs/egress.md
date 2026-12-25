@@ -82,6 +82,108 @@ the proxy is stopped, because the proxy variables point at a name that no
 longer resolves. A direct connection to any address fails in any case: the
 service's networks are internal. Starting the proxy again restores the routes.
 
+## What the proxies refused
+
+`podup egress events` prints what each proxy wrote about the connections it
+refused or could not make. It reads the logs of the `<service>-egress`
+containers of the services that declare `x-podup-egress`. Allowed connections
+are not written to the report.
+
+Each record is one JSON object per line with `--format json`. The table prints
+the same fields as columns: TIME, SERVICE, EVENT, HOST, PORT, REASON, LINES and
+DETAIL. The keys, in the order they are written:
+
+- `v`: the record format version, `1`. Always present.
+- `event`: `egress_denied` (refused by a rule, or turned away before a request),
+  `egress_failed` (a connection that could not be made), `egress_gap` (a place
+  where the report is incomplete) or `egress_skipped` (lines that were passed
+  over). Always present.
+- `time`: seconds since the Unix epoch, as the proxy wrote it in its line.
+  Present when that line carried a time, and on the gap `history_truncated`.
+  Absent on skipped lines and on the notices the command writes itself.
+- `project`: the Compose project name. Always present.
+- `service`: the service the proxy serves. Empty on `older_records_not_shown`.
+- `host`, `port`: the destination the service asked for. Present on refusals and
+  failures that name one; absent on `refused` lines and on connections closed
+  before their request.
+- `reason`: why the proxy refused or failed, such as `rule`, `private`,
+  `connect_timeout` or `busy`; on a notice, the notice's reason. Always present.
+- `detail`: more text where there is some: the proxy's own error text, the
+  message of `older_records_not_shown`, or what to do about a skipped line.
+- `lines`: a count. On a gap or a skipped class, the lines it covers; on
+  `older_records_not_shown`, the refusals left out.
+
+Text fields are cut to 253 bytes. A line the proxy wrote longer than 64 KiB is
+not read and is counted as `malformed_line`.
+
+One example of each kind, as the tests of the command write them:
+
+```
+{"v":1,"event":"egress_denied","time":1766000000,"project":"demo","service":"web","host":"api.example.com","port":443,"reason":"rule"}
+{"v":1,"event":"egress_failed","time":2,"project":"demo","service":"web","host":"db.example.org","port":5432,"reason":"connect_timeout"}
+{"v":1,"event":"egress_denied","time":2,"project":"demo","service":"web","reason":"busy"}
+{"v":1,"event":"egress_gap","time":3,"project":"demo","service":"web","reason":"lines_dropped","lines":7}
+{"v":1,"event":"egress_gap","time":1766000000,"project":"demo","service":"web","reason":"history_truncated"}
+{"v":1,"event":"egress_gap","project":"demo","service":"web","reason":"malformed_line","lines":1}
+{"v":1,"event":"egress_skipped","project":"demo","service":"web","reason":"unknown_kind","lines":1}
+```
+
+The notices are:
+
+| Reason | Event | Meaning |
+|---|---|---|
+| `proxy_missing` | `egress_gap` | The service has no proxy container, for example after `down`. Its refusals are not in the report. |
+| `proxy_not_running` | `egress_gap` | The proxy container is stopped. Its log is still read. In a followed read, the container stopped while the command followed it, and that proxy's feed ends there. |
+| `proxy_error` | `egress_gap` | Text the proxy wrote on its standard error. The last five lines are kept, and they print after the records of their proxy. |
+| `history_truncated` | `egress_gap` | The log does not begin with the proxy's `listening` line, so older lines are gone. `time` is the first line that remains. A read with `--since` does not report it, and a read with only `--until` does. A first line of another format version, or with no usable version, is counted as skipped and does not raise this notice. |
+| `lines_dropped` | `egress_gap` | The proxy reports that it dropped `lines` lines at `time`. |
+| `malformed_line` | `egress_gap` | `lines` lines were not read: not a JSON object, a repeated key, a missing field of their kind, or longer than 64 KiB. A bounded read reports the total once, at the end. A followed read reports the first one at once. |
+| `stream_ended` | `egress_gap` | The log stream failed with an error, or in a followed read it ended while the container was still running or its state could not be read. The report is cut and the command exits 1. |
+| `older_records_not_shown` | `egress_gap` | `--tail` left out `lines` older refusals. This is the only notice that is a choice rather than a loss. |
+| `unknown_kind` | `egress_skipped` | Lines of this format version with an event this podup does not list. |
+| `unknown_verdict` | `egress_skipped` | Lines with a verdict this podup does not read. A newer proxy wrote them; update podup. |
+| `line_version_N` | `egress_skipped` | Lines of another format version `N`, which this podup does not read; update podup. Up to three versions are named, and the lines of any further version are counted as `line_versions_more`. |
+| `no_usable_version` | `egress_skipped` | Lines whose `v` is not a whole number from 1 to 9999. |
+
+A bounded read prints its records sorted by time, then by service name, then by
+proxy in the order the proxies are read, then by place in that proxy's log. A
+record with no time takes the time of the last timed record of its service, and
+among the records at that time it comes after the timed records of its own
+proxy. A service with no timed record at all comes after every timed record. The
+`older_records_not_shown` notice comes first of the sorted records when it is
+printed. The `proxy_missing` and `proxy_not_running` notices are printed as they
+are found, before the sorted records and before `older_records_not_shown`.
+
+A followed read prints each record as it arrives, so its order is the order of
+arrival. It ends when every proxy it reads has ended. When no proxy container is
+running, it prints the logs already held and ends; it does not wait for a proxy
+to start.
+
+The report covers what each proxy container's log still holds. That log is
+capped by `logging: max-size` (10m by default, see [commands.md](commands.md#defaults)),
+and Podman keeps no rotated history. `up` replaces a proxy when a `tcp:` address
+changes, which gives the new container a new log. `stop` leaves the log in place
+and the report shows `proxy_not_running`. `down` removes the containers, and the
+report shows `proxy_missing` with no records of that service.
+
+`--since` and `--until` are passed to Podman as the log request's window, so they
+apply to the time the engine gives each log line. A record's `time` is the
+proxy's own time, which can differ.
+
+This view never shows:
+
+- connections that were allowed;
+- traffic of a service that does not declare `x-podup-egress`;
+- connections that the network topology stops before they reach a proxy: the
+  service's networks are internal, so a direct connection fails with no line
+  written anywhere;
+- seccomp or SELinux denials, which the kernel makes and the proxy does not write;
+- refusals the proxy had not written to its log when it was killed.
+
+An empty report with no notice means the proxies refused nothing in the window.
+A notice means the report is incomplete, except `older_records_not_shown`, which
+says that `--tail` left those records out on purpose.
+
 ## Audit
 
 `podup audit --undeclared-outbound` (opt-in) reports a service that declares no

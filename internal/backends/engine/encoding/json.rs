@@ -15,6 +15,11 @@ use crate::error::{ComposeError, Result};
 /// with image defaults. The events side dropped the row and corrupted the
 /// NDJSON stream a parser was reading line-by-line (#1366).
 ///
+/// The text is not passed through [`escape_json`](crate::ui::escape_json): it is
+/// a query parameter or a request body for the engine, not text for a screen,
+/// and escaping it would change the value the engine reads. A caller that prints
+/// the result to a terminal must escape it itself.
+///
 /// `what` names the offending field in the error so the operator sees which
 /// value was rejected.
 pub(crate) fn to_query_json<T: serde::Serialize>(what: &str, v: &T) -> Result<String> {
@@ -42,10 +47,18 @@ pub(crate) fn to_query_json<T: serde::Serialize>(what: &str, v: &T) -> Result<St
 /// dropped and the stream continue, `--format json` is the *whole* output,
 /// so a failure must propagate as an error and exit non-zero.
 ///
+/// The text is passed through [`escape_json`](crate::ui::escape_json) before it
+/// is returned, so the characters a terminal would act on reach the screen as
+/// escapes. The document decodes to the same value, and an ordinary document is
+/// returned unchanged. [`to_query_json`] is not escaped: it builds text for the
+/// engine, not for a screen.
+///
 /// `what` names the offending field in the error so the operator sees which
 /// row or document type was rejected.
 pub(crate) fn to_pretty_json<T: serde::Serialize>(what: &str, v: &T) -> Result<String> {
-	serde_json::to_string_pretty(v).map_err(|e| ComposeError::Build(format!("invalid {what}: {e}")))
+	serde_json::to_string_pretty(v)
+		.map(|text| crate::ui::escape_json(&text).into_owned())
+		.map_err(|e| ComposeError::Build(format!("invalid {what}: {e}")))
 }
 
 #[cfg(test)]

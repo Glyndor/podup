@@ -24,7 +24,7 @@ pub mod progress;
 mod render;
 mod style;
 
-use render::{header, labelled, lines, table};
+use render::{header, json, labelled, lines, table};
 use style::{colour, identity, palette, status, styles};
 
 pub use colour::{set_color_choice, stderr_colored, stdout_colored};
@@ -37,6 +37,7 @@ pub use crate::{err, errln, out, outln};
 pub use header::{print_bold_header, write_bold_header};
 pub(crate) use identity::{identity_slot, style_for_slot};
 pub use identity::{identity_style, set_project, set_services};
+pub use json::escape_json;
 // `service_slot` has one reader outside this module, and it is the log-prefix
 // regression test, which compares a raw label against a routed one. A build
 // without that test still has to answer the same path, so the re-export stands

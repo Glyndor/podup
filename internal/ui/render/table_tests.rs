@@ -234,3 +234,36 @@ fn the_table_header_follows_the_colour_choice() {
 	assert!(text.contains("NAME"), "{text:?}");
 	assert!(text.contains("web"), "{text:?}");
 }
+
+/// The characters the JSON form of a record escapes are the ones the table
+/// escapes: one list, pinned here for each class it names.
+#[test]
+fn the_characters_the_json_form_escapes_are_the_table_escapes_too() {
+	for c in [
+		'\u{7f}',
+		'\u{80}',
+		'\u{9b}',
+		'\u{9f}',
+		'\u{61c}',
+		'\u{200b}',
+		'\u{200f}',
+		'\u{202a}',
+		'\u{202e}',
+		'\u{2028}',
+		'\u{2029}',
+		'\u{2060}',
+		'\u{2065}',
+		'\u{2069}',
+		'\u{feff}',
+		'\u{fff9}',
+		'\u{fffb}',
+		'\u{e0000}',
+		'\u{e0001}',
+		'\u{e007f}',
+	] {
+		assert!(is_terminal_unsafe(c), "{c:?}");
+	}
+	for c in ['é', '🙂', 'a'] {
+		assert!(!is_terminal_unsafe(c), "{c:?}");
+	}
+}
