@@ -8,9 +8,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
 use podup_ingress::policy::MAX_FILE_BYTES;
-use support::free_port;
-#[cfg(target_os = "linux")]
-use support::Filter;
+use support::{free_port, status, Filter, Upstream, OK};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_podup-ingress");
 
@@ -268,4 +266,23 @@ fn the_deadline_stops_a_program_that_never_exits() {
 		.expect("the status is known")
 		.expect("the program was stopped");
 	assert!(!status.success(), "{status:?}");
+}
+
+#[test]
+fn a_start_on_a_held_port_moves_to_another() {
+	let held = std::net::TcpListener::bind("0.0.0.0:0").expect("a port");
+	let taken = held.local_addr().expect("its address").port();
+	let upstream = Upstream::start(OK);
+	let mut first = Some(taken);
+	let filter = Filter::start_from(|| first.take().unwrap_or_else(free_port), upstream.port, "");
+	assert_eq!(first, None);
+	assert_ne!(filter.port(), taken);
+	let got = filter.send(b"GET / HTTP/1.1\r\nHost: www.example.com\r\n\r\n");
+	assert_eq!(status(&got), 200);
+}
+
+#[test]
+#[should_panic(expected = "unknown directive")]
+fn a_start_the_program_refuses_says_what_the_program_said() {
+	Filter::start(free_port(), "bogus line\n");
 }
