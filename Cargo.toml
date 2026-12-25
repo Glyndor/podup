@@ -215,6 +215,10 @@ name = "dependabot_covers_every_lockfile"
 path = "tests/repository/supply_chain/dependabot_covers_every_lockfile.rs"
 
 [[test]]
+name = "yaml_old_behaviour_is_test_only"
+path = "tests/repository/supply_chain/yaml_old_behaviour_is_test_only.rs"
+
+[[test]]
 name = "docs_flags"
 path = "tests/repository/docs/docs_flags.rs"
 
