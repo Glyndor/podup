@@ -9,11 +9,15 @@ use crate::reader::{is_break, is_printable, Reader};
 use crate::resolve::{plain_with, Integer, Resolved};
 
 mod corpus;
+mod emit_tests;
+mod emit_text_tests;
 mod events_corpus;
 mod events_tests;
 mod loader_ignored_tests;
 mod loader_tests;
 mod random_tests;
+mod typed_models;
+mod typed_tests;
 mod value_core_tests;
 mod value_debug_tests;
 mod value_edge_tests;

@@ -17,17 +17,17 @@ use crate::policy::{Policy, Shipped};
 /// the identifier, the input, and the text the reader gives.
 const CHANGED: &[(&str, &str, &str)] = &[
 	(
-		"D1",
+		"redefined anchor",
 		"a: &x 1\nb: &x 2\nc: &y 3\nd: *x\n",
 		"ok Mapping {\"a\": Number(1), \"b\": Number(2), \"c\": Number(3), \"d\": Number(2)}",
 	),
 	(
-		"D3",
+		"control character position",
 		"a: 1\nb: \u{1}\n",
 		"err Some((8, 2, 4)) control characters are not allowed at line 2 column 4",
 	),
 	(
-		"D4",
+		"leading byte order mark",
 		"\u{feff}name: x\nservices: {}\n",
 		"ok Mapping {\"name\": String(\"x\"), \"services\": Mapping {}}",
 	),
@@ -36,7 +36,7 @@ const CHANGED: &[(&str, &str, &str)] = &[
 		"a: 1\n\u{feff}b: 2\n",
 		"err Some((5, 2, 1)) a byte order mark is only allowed at the start of the file at line 2 column 1",
 	),
-	("D5", "a: 0b101\n", "ok Mapping {\"a\": String(\"0b101\")}"),
+	("core schema integers", "a: 0b101\n", "ok Mapping {\"a\": String(\"0b101\")}"),
 ];
 
 /// The largest file of the external corpus that is read, in bytes.
@@ -77,7 +77,7 @@ fn compare<P: Policy>(input: &str, limits: Limits) {
 /// Every readable file under the directory named by `PODUP_YAML_CORPUS`, up to
 /// 64 KiB. Any other file is skipped, and the skip is written to stderr with its
 /// reason. The walk keeps its own stack, so depth costs no call.
-fn external() -> Vec<String> {
+pub(super) fn external() -> Vec<String> {
 	let Some(root) = std::env::var_os("PODUP_YAML_CORPUS") else {
 		return Vec::new();
 	};

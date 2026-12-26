@@ -14,6 +14,8 @@ mod differential;
 #[doc(hidden)]
 pub mod document;
 #[doc(hidden)]
+pub mod emit;
+#[doc(hidden)]
 pub mod error;
 #[cfg(test)]
 mod legacy;
@@ -30,6 +32,9 @@ pub mod reader;
 pub mod resolve;
 #[doc(hidden)]
 pub mod scanner;
+#[doc(hidden)]
+pub mod ser;
+pub mod ser_events;
 #[doc(hidden)]
 pub mod value;
 

@@ -19,3 +19,4 @@ yaml_serde = "0.10"
 
 [dev-dependencies]
 ryu = "1"
+serde = { version = "1", features = ["derive"] }
