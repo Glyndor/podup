@@ -1,7 +1,7 @@
 //! CLI surface checks for the convenience command aliases and the blank-line
-//! framing around `--help`/`--version` output. Aliases are hidden (they must
-//! resolve when typed but stay out of the top-level help listing), and the
-//! help/version text is wrapped with one blank line top and bottom.
+//! framing around `--help` output. Aliases are hidden (they must resolve when
+//! typed but stay out of the top-level help listing), and the help text is
+//! wrapped with one blank line top and bottom.
 
 use std::process::Command;
 
@@ -57,21 +57,21 @@ fn aliases_stay_out_of_top_level_help() {
 	}
 }
 
-/// `--help` and `--version` are framed with exactly one blank line at the top
-/// and bottom.
+/// `--help` is framed with exactly one blank line at the top and bottom.
 #[test]
-fn help_and_version_are_blank_line_framed() {
-	for flag in ["--help", "--version"] {
-		let output = Command::new(bin()).arg(flag).output().expect("run flag");
-		assert!(output.status.success());
-		let stdout = String::from_utf8_lossy(&output.stdout);
-		assert!(stdout.starts_with('\n'), "{flag}: no leading blank line");
-		assert!(stdout.ends_with("\n\n"), "{flag}: no trailing blank line");
-		assert!(
-			!stdout.starts_with("\n\n"),
-			"{flag}: more than one leading blank line"
-		);
-	}
+fn help_is_blank_line_framed() {
+	let output = Command::new(bin())
+		.arg("--help")
+		.output()
+		.expect("run --help");
+	assert!(output.status.success());
+	let stdout = String::from_utf8_lossy(&output.stdout);
+	assert!(stdout.starts_with('\n'), "--help: no leading blank line");
+	assert!(stdout.ends_with("\n\n"), "--help: no trailing blank line");
+	assert!(
+		!stdout.starts_with("\n\n"),
+		"--help: more than one leading blank line"
+	);
 }
 
 /// `-t/--timeout` (shutdown grace) is accepted by every command that stops

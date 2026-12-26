@@ -233,8 +233,8 @@ fn bridge_legacy_pool_env() {
 	}
 }
 
-/// Parse the CLI, framing `--help`/`--version` output with a blank line top and
-/// bottom (clap trims template edges, so wrap the rendered text here).
+/// Parse the CLI, framing `--help` output with a blank line top and bottom
+/// (clap trims template edges, so wrap the rendered text here).
 /// Render a clap help/usage screen, with or without its styling.
 ///
 /// Split from the two call sites so the choice is testable: both arms used to
