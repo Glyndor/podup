@@ -6,8 +6,12 @@ use std::time::{Duration, Instant};
 
 use super::tree::BUILT;
 use super::value_from_str;
-use crate::error::{Kind, EXPANSION_LIMIT_EXCEEDED, REPETITION_LIMIT_EXCEEDED};
+use crate::error::{
+	Kind, ALIAS_DOCUMENT_BYTES_EXCEEDED, EXPANSION_LIMIT_EXCEEDED, REPETITION_LIMIT_EXCEEDED,
+};
 use crate::limits::Limits;
+use crate::value::Value;
+use serde::de::IgnoredAny;
 
 /// Start a test with no value built on this thread.
 fn reset() {
@@ -53,7 +57,7 @@ fn refused_by_new(input: &str) -> (String, Option<(usize, usize, usize)>) {
 }
 
 #[test]
-fn d6_nested_aliases_are_refused_before_building() {
+fn nested_aliases_are_refused_before_building() {
 	reset();
 	let input = format!(
 		"a: &a [{}]\nb: &b [{}]\nc: [{}]\n",
@@ -71,7 +75,7 @@ fn d6_nested_aliases_are_refused_before_building() {
 }
 
 #[test]
-fn d6_laughs_are_refused_under_ten_seconds() {
+fn laughs_are_refused_under_ten_seconds() {
 	let started = Instant::now();
 	let error = value_from_str(&laughs(), Limits::compose()).expect_err("refused");
 	assert!(started.elapsed() < Duration::from_secs(10), "too slow");
@@ -84,7 +88,7 @@ fn d6_laughs_are_refused_under_ten_seconds() {
 }
 
 #[test]
-fn d6_alias_as_key_is_charged() {
+fn alias_as_key_is_charged() {
 	let input = "a: &k abcd\n*k : 1\n";
 	let ten = Limits {
 		expanded_bytes: Some(10),
@@ -106,7 +110,7 @@ fn d6_alias_as_key_is_charged() {
 }
 
 #[test]
-fn d6_merge_list_is_charged() {
+fn merge_list_is_charged() {
 	let input = "a: &a {k: 1}\nb: &b {j: 2}\nm: {<<: [*a, *b]}\n";
 	let nineteen = Limits {
 		expanded_nodes: Some(19),
@@ -127,7 +131,7 @@ fn d6_merge_list_is_charged() {
 }
 
 #[test]
-fn d6_tag_bytes_are_charged() {
+fn tag_bytes_are_charged() {
 	reset();
 	let input = format!(
 		"a: &x !{} v\nb: [{}]\n",
@@ -144,19 +148,19 @@ fn d6_tag_bytes_are_charged() {
 }
 
 #[test]
-fn d6_tag_on_alias_is_refused_as_the_library_refuses_it() {
+fn tag_on_alias_is_refused_as_the_library_refuses_it() {
 	let input = "a: &x 1\nb: !t *x\n";
 	assert_eq!(refused_by_new(input), refused_by_old(input));
 }
 
 #[test]
-fn d6_interpolated_value_is_bounded() {
+fn interpolated_value_is_bounded() {
 	let error = value_from_str(&laughs(), Limits::compose()).expect_err("refused");
 	assert_eq!(error.kind(), Kind::Limit);
 }
 
 #[test]
-fn d6_budget_boundaries() {
+fn budget_boundaries() {
 	let input = "a: &x [1]\nb: *x\n";
 	let nodes = |count| Limits {
 		expanded_nodes: Some(count),
@@ -184,7 +188,7 @@ fn d6_budget_boundaries() {
 /// mapping, the key `a`, the sequence and its `1` are four, the key `b` is the
 /// fifth, and the alias replays the sequence and its `1` for two more.
 #[test]
-fn d6_expanded_nodes_charge_the_document_own_nodes_and_the_replays() {
+fn expanded_nodes_charge_the_document_own_nodes_and_the_replays() {
 	let input = "a: &x [1]\nb: *x\n";
 	let nodes = |count| Limits {
 		expanded_nodes: Some(count),
@@ -196,4 +200,61 @@ fn d6_expanded_nodes_charge_the_document_own_nodes_and_the_replays() {
 		error.to_string().starts_with(EXPANSION_LIMIT_EXCEEDED),
 		"{error}"
 	);
+}
+
+/// A document whose aliases expand to a hundred million nodes, read by the
+/// node path under the compose limits.
+fn expanding_bomb() -> String {
+	let mut bomb = String::from("a: &a [x");
+	bomb.push_str(&",x".repeat(99));
+	bomb.push_str("]\n");
+	let names = ["b", "c", "d"];
+	let prev = ["a", "b", "c"];
+	for (name, before) in names.iter().zip(prev) {
+		let refs = vec![format!("*{before}"); 100].join(",");
+		bomb.push_str(&format!("{name}: &{name} [{refs}]\n"));
+	}
+	bomb.push_str("e: *d\n");
+	bomb
+}
+
+/// A document of 110,000 aliases, 550,007 bytes long: over the compose byte
+/// ceiling of the whole document.
+fn long_aliased_document() -> String {
+	format!("- &x 1\n{}", "- *x\n".repeat(110_000))
+}
+
+#[test]
+fn node_path_refuses_an_expanding_value_under_compose() {
+	let error = crate::de::node_from_str::<Value>(&expanding_bomb(), Limits::compose())
+		.expect_err("refused");
+	assert!(
+		error.to_string().starts_with(EXPANSION_LIMIT_EXCEEDED),
+		"{error}"
+	);
+}
+
+#[test]
+fn node_path_refuses_a_long_aliased_document_under_compose() {
+	let error = crate::de::node_from_str::<Value>(&long_aliased_document(), Limits::compose())
+		.expect_err("refused");
+	assert!(
+		error.to_string().starts_with(ALIAS_DOCUMENT_BYTES_EXCEEDED),
+		"{error}"
+	);
+}
+
+/// The node path charges the expansion even for a visitor that builds
+/// nothing, so `IgnoredAny` is refused there; `ignored_from_str` reads nothing
+/// of the document and accepts it.
+#[test]
+fn ignored_any_is_refused_on_the_node_path_and_accepted_by_ignored_from_str() {
+	let bomb = expanding_bomb();
+	let error = crate::de::node_from_str::<IgnoredAny>(&bomb, Limits::compose())
+		.expect_err("the node path refuses it");
+	assert!(
+		error.to_string().starts_with(EXPANSION_LIMIT_EXCEEDED),
+		"{error}"
+	);
+	crate::de::ignored_from_str(&bomb, Limits::compose()).expect("ignored_from_str accepts it");
 }

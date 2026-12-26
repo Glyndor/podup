@@ -14,16 +14,41 @@ use path::Path;
 
 pub mod count;
 pub mod events;
+mod node;
 pub mod path;
 pub mod prepass;
+mod request;
+pub mod text;
 mod tree;
+pub mod value;
 
 /// The value of the only document of `input`, read with `limits`.
 pub fn value_from_str(input: &str, limits: Limits) -> Result<Value, Error> {
 	value_with::<Shipped>(input, limits)
 }
 
+/// Deserialize the only document of `input` under `limits`.
+pub fn node_from_str<'de, T: serde::Deserialize<'de>>(
+	input: &'de str,
+	limits: Limits,
+) -> Result<T, Error> {
+	node_with::<Shipped, T>(input, limits)
+}
+
+pub(crate) fn node_with<'de, P: Policy, T: serde::Deserialize<'de>>(
+	input: &'de str,
+	limits: Limits,
+) -> Result<T, Error> {
+	single::<P, T>(input, limits, true, |events| {
+		T::deserialize(&mut node::NodeDe::<P>::new(events))
+	})
+}
+
 /// Read the only document of `input` and skip it, reading nothing of it.
+///
+/// Unlike `node_from_str::<IgnoredAny>`, this does not charge the expansion of
+/// aliases: under `Limits::compose()` the node path refuses a document that
+/// this function accepts, because the node path builds its nodes to count them.
 pub fn ignored_from_str(input: &str, limits: Limits) -> Result<(), Error> {
 	single::<Shipped, ()>(input, limits, false, |events| events.ignore_any())
 }
@@ -117,5 +142,5 @@ fn value_pre_first<P: Policy>(input: &str, limits: Limits) -> Result<Value, Erro
 }
 
 #[cfg(test)]
-#[path = "d6_tests.rs"]
-mod d6_tests;
+#[path = "node_limits_tests.rs"]
+mod node_limits_tests;

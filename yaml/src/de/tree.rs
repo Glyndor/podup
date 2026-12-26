@@ -3,7 +3,11 @@
 //! recursion. Follows `yaml_serde`'s `de.rs` and `mapping.rs`; see
 //! `yaml/LICENSE-libyaml`.
 
-use serde::de::Unexpected;
+use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
+use serde::de::{
+	Deserialize, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, Unexpected,
+	VariantAccess, Visitor,
+};
 
 use super::events::Events;
 use super::path::Path;
@@ -126,7 +130,7 @@ fn duplicate(key: &Value) -> String {
 
 /// The type of a scalar, as its tag and style read it. A tag that names a
 /// type must spell its value as that type, or the scalar is refused.
-fn typed<'a, P: Policy>(
+pub(super) fn typed<'a, P: Policy>(
 	value: &'a str,
 	style: ScalarStyle,
 	tag: Option<&Tag>,
@@ -209,10 +213,197 @@ fn tagged(name: Option<String>, value: Value) -> Value {
 	}
 }
 
+/// Any YAML value, read from any deserializer. Follows `yaml_serde`'s
+/// `value/de.rs`.
+impl<'de> Deserialize<'de> for Value {
+	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		deserializer.deserialize_any(ValueVisitor)
+	}
+}
+
+struct ValueVisitor;
+
+impl<'de> Visitor<'de> for ValueVisitor {
+	type Value = Value;
+
+	fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.write_str("any YAML value")
+	}
+
+	fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+		Ok(Value::Bool(value))
+	}
+
+	fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
+		Ok(Value::Number(Number::from(value)))
+	}
+
+	fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
+		Ok(Value::Number(Number::from(value)))
+	}
+
+	fn visit_f64<E>(self, value: f64) -> Result<Value, E> {
+		Ok(Value::Number(Number::from(value)))
+	}
+
+	fn visit_str<E>(self, value: &str) -> Result<Value, E> {
+		Ok(Value::String(value.to_owned()))
+	}
+
+	fn visit_string<E>(self, value: String) -> Result<Value, E> {
+		Ok(Value::String(value))
+	}
+
+	fn visit_unit<E>(self) -> Result<Value, E> {
+		Ok(Value::Null)
+	}
+
+	fn visit_none<E>(self) -> Result<Value, E> {
+		Ok(Value::Null)
+	}
+
+	fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+		Value::deserialize(deserializer)
+	}
+
+	fn visit_seq<A: SeqAccess<'de>>(self, data: A) -> Result<Value, A::Error> {
+		Vec::<Value>::deserialize(SeqAccessDeserializer::new(data)).map(Value::Sequence)
+	}
+
+	fn visit_map<A: MapAccess<'de>>(self, data: A) -> Result<Value, A::Error> {
+		Mapping::deserialize(MapAccessDeserializer::new(data)).map(Value::Mapping)
+	}
+
+	fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<Value, A::Error> {
+		let (tag, contents) = data.variant_seed(TagName)?;
+		let value = contents.newtype_variant::<Value>()?;
+		Ok(Value::Tagged(Box::new(TaggedValue { tag, value })))
+	}
+}
+
+/// A mapping read from a map. A key that is already present is refused.
+impl<'de> Deserialize<'de> for Mapping {
+	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		deserializer.deserialize_map(MappingVisitor)
+	}
+}
+
+struct MappingVisitor;
+
+impl<'de> Visitor<'de> for MappingVisitor {
+	type Value = Mapping;
+
+	fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.write_str("a YAML mapping")
+	}
+
+	fn visit_unit<E>(self) -> Result<Mapping, E> {
+		Ok(Mapping::new())
+	}
+
+	fn visit_map<A: MapAccess<'de>>(self, mut data: A) -> Result<Mapping, A::Error> {
+		let mut mapping = Mapping::new();
+		while let Some(key) = data.next_key::<Value>()? {
+			match mapping.entry(key) {
+				Entry::Occupied(entry) => {
+					let message = duplicate(entry.key());
+					return Err(<A::Error as serde::de::Error>::custom(message));
+				}
+				Entry::Vacant(entry) => {
+					entry.insert(data.next_value::<Value>()?);
+				}
+			}
+		}
+		Ok(mapping)
+	}
+}
+
+/// A number from an integer or a float.
+impl<'de> Deserialize<'de> for Number {
+	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		deserializer.deserialize_any(NumberVisitor)
+	}
+}
+
+struct NumberVisitor;
+
+impl Visitor<'_> for NumberVisitor {
+	type Value = Number;
+
+	fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.write_str("a number")
+	}
+
+	fn visit_i64<E>(self, value: i64) -> Result<Number, E> {
+		Ok(Number::from(value))
+	}
+
+	fn visit_u64<E>(self, value: u64) -> Result<Number, E> {
+		Ok(Number::from(value))
+	}
+
+	fn visit_f64<E>(self, value: f64) -> Result<Number, E> {
+		Ok(Number::from(value))
+	}
+}
+
+/// A value under a `!Tag`, read from an enum.
+impl<'de> Deserialize<'de> for TaggedValue {
+	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		deserializer.deserialize_any(TaggedVisitor)
+	}
+}
+
+struct TaggedVisitor;
+
+impl<'de> Visitor<'de> for TaggedVisitor {
+	type Value = TaggedValue;
+
+	fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.write_str("a YAML value with a !Tag")
+	}
+
+	fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<TaggedValue, A::Error> {
+		let (tag, contents) = data.variant_seed(TagName)?;
+		let value = contents.newtype_variant::<Value>()?;
+		Ok(TaggedValue { tag, value })
+	}
+}
+
+/// The name of a `!Tag`. The name cannot be empty, because YAML has no empty
+/// tag.
+struct TagName;
+
+impl<'de> Visitor<'de> for TagName {
+	type Value = ValueTag;
+
+	fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.write_str("a YAML tag string")
+	}
+
+	fn visit_str<E: serde::de::Error>(self, string: &str) -> Result<ValueTag, E> {
+		self.visit_string(string.to_owned())
+	}
+
+	fn visit_string<E: serde::de::Error>(self, string: String) -> Result<ValueTag, E> {
+		if string.is_empty() {
+			return Err(E::custom("empty YAML tag is not allowed"));
+		}
+		Ok(ValueTag::new(string))
+	}
+}
+
+impl<'de> DeserializeSeed<'de> for TagName {
+	type Value = ValueTag;
+
+	fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<ValueTag, D::Error> {
+		deserializer.deserialize_string(self)
+	}
+}
+
 #[cfg(test)]
 #[path = "tree_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "tree_cases_tests.rs"]
 mod cases_tests;
