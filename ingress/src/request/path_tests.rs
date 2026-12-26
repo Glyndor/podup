@@ -151,10 +151,24 @@ fn a_query_name_given_twice() {
 		"a+b=1&a%20b=2",
 		"a=%zz&a=1",
 		"a&a",
+		"a=1;a=2",
+		"a=1&a%3D2",
+		"a%3D1&a=2",
+		"a=1&%61=2",
 	] {
 		assert!(ok(&format!("/x?{query}")).repeated_query(), "{query}");
 	}
-	for query in ["a=1&b=2", "a=%zz&b=1", "a=100%", "&&"] {
+	for query in [
+		"a=1&b=2",
+		"a=1;b=2",
+		"note=a;b",
+		"A=1&a=2",
+		"a",
+		"",
+		"a=%zz&b=1",
+		"a=100%",
+		"&&",
+	] {
 		assert!(!ok(&format!("/x?{query}")).repeated_query(), "{query}");
 	}
 }

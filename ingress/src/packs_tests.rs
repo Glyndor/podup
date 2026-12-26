@@ -77,7 +77,7 @@ fn the_baseline_is_shipped() {
 #[test]
 fn an_unknown_name_or_version_is_not_a_pack() {
 	assert!(find("baseline", "1.0.1").is_none());
-	assert!(find("php", "1.0.0").is_none());
+	assert!(find("php", "2.0.0").is_none());
 	assert!(find("", "").is_none());
 }
 
@@ -114,7 +114,7 @@ fn every_rule_of_the_baseline_carries_the_clause_it_names() {
 		[
 			(
 				"base.alternate-stream".to_string(),
-				Clause::Path(PathTest::SegmentSuffix, vec!["::$data".to_string()])
+				Clause::Path(PathTest::SegmentSuffix, vec![":$data".to_string()])
 			),
 			(
 				"base.dot-segment".to_string(),
@@ -491,3 +491,15 @@ fn the_pack_composed_first_gives_the_same_twelve_ids() {
 	let ids: Vec<&str> = policy.denies.iter().map(|rule| rule.id.as_str()).collect();
 	assert_eq!(ids, DENY_IDS);
 }
+
+#[path = "packs_framework_checks.rs"]
+mod framework_checks;
+
+#[path = "packs_framework_tests.rs"]
+mod framework_tests;
+
+#[path = "packs_nextjs_tests.rs"]
+mod nextjs;
+
+#[path = "packs_php_tests.rs"]
+mod php;

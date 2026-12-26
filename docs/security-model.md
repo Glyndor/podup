@@ -18,6 +18,74 @@ Runtime privileges, trust boundaries and validation. The [threat model](threat-m
 | Container filesystem (e.g. `cp` archives) | Untrusted | Tar extraction refuses path-traversal (zip-slip) entries; the host-side `cp` destination is also walked component by component and any symlink at any component of the path is refused. |
 | Network/TLS to GitHub | Untrusted | Integrity comes from signatures, not transport. |
 
+## The ingress policy
+
+What the filter fixes, and what the operator decides:
+
+- Fixed: the framing rules. A policy cannot change them. A folded header line, a `CONNECT` or a malformed `Host` gets `400`, and an HTTP version the filter does not speak gets `505`.
+- The operator's: the hosts the service answers to, the forwarded headers, the upgrades, the limits, the logging and the rules of the pack. Each one has a starting value, listed below, and the policy file can change it.
+- The operator's too: every rule of a pack can be excepted by its id, with a reason. `except base.source-map the source map is public` lets that one rule go and leaves the rest in force. `podup config` prints the line with its reason. An `except` that names a rule the policy does not hold is refused.
+
+The policy file starts with the line `podup-ingress 1` and holds at most 196,608 bytes. A pack holds at most 65,536 bytes. It has to be a regular file: a link, a pipe or a device is refused. A minimal policy that names its host and sets one limit:
+
+```
+podup-ingress 1
+public-host app.example.com
+trusted-proxy 10.0.0.0/8
+limit rate 20/m
+deny no-admin prefix=/admin
+except base.source-map the source map is public
+```
+
+A policy must name at least one `public-host`, or write `unlisted-host pass`. Without either, podup refuses the policy with `public-host is missing; name the hosts or write: unlisted-host pass`.
+
+The lines of a policy file are:
+
+- The settings in the table below: `public-host`, `public-port`, `unlisted-host`, `trusted-proxy`, `forwarded`, `forwarded-proto`, `upgrade allow`, `limit`, `client-table-full`, `log`, `log-fields` and `log-failure`. Each one is written at most once, except `public-host`, `public-port`, `trusted-proxy` and `upgrade allow`, which may repeat (up to 256, 32, 64 and 32 lines), and `limit`, which takes each name once.
+- `deny ID CLAUSE...` refuses a request when all its clauses match. A clause is `method=`, `path=`, `prefix=`, `suffix=`, `segment=`, `segment-prefix=`, `segment-suffix=` or `last=`, followed by a comma list of values; `header=NAME` or `header=NAME:VALUE`; `form=` with one of `double-slash`, `dot-segment`, `encoded-separator`, `double-encoding`, `encoded-control`, `trailing-dot-space` or `invalid-utf8`; or one of the words `chunked`, `repeated-query` and `upgrade`.
+- `strip ID HEADER...` removes headers. `host`, `content-length`, `transfer-encoding` and `connection` cannot be stripped.
+- `allow-method ID METHOD[,METHOD...]` refuses every method it does not list.
+- `script ID .SUFFIX[,...] PATH...` refuses every script path it does not list.
+- `set NAME VALUE...` gives a name a list of values, which a rule reads as `@NAME`.
+- `except ID REASON` excepts a rule by its id, with a reason of up to 200 bytes.
+
+The rules read the path of the request. A path that arrives in the query string is forwarded untouched: `GET /foo?/admin` reaches the service as `/foo?/admin`, and no rule sees the `/admin` in it. The only clause that reads the query is `repeated-query`, which refuses a query that names the same key twice. A rule matches when any of three readings of the query repeats a name, with `+` as a space: (a) split on `&`, the name is what stands before the first raw `=` of a pair, decoded; (b) split on `&` and `;`, the same name; (c) split on `&` and `;`, each pair decoded whole first and the name taken before its first `=`. So `a=1&a=2`, `a=1;a=2`, `a=1&a%3D2` and `a%3D1&a=2` are refused, while `a=1;b=2` and `note=a;b` pass.
+
+Rule ids are lowercase words with dots and dashes. The prefixes `core.`, `limit.`, `host.`, `upgrade.`, `log.` and `upstream.` are reserved.
+
+The settings and their starting values:
+
+| Setting | Starting value | What switching it off costs |
+|---|---|---|
+| `public-host NAME` | none; the policy needs one, or `unlisted-host pass` | `unlisted-host pass` turns the host check off: every host is forwarded. Up to 256 hosts. |
+| `public-port PORT` | none; up to 32 | A request whose `Host` names a declared port keeps the port upstream, except the default port of the scheme the service reads: under `forwarded rewrite` the one the filter announces, under `forwarded keep` the client's `X-Forwarded-Proto` when it is a single `http` or `https` value passed on as sent, the policy's `forwarded-proto` when the client sent no `X-Forwarded-Proto` line. When lines were sent and none is one such value, the scheme is unknown and a declared port stays in `Host`. Under `forwarded keep` only the hyphen spelling `X-Forwarded-Proto` decides the scheme; `X_Forwarded_Proto` is passed on and decides nothing. Under `unlisted-host pass` the host is not checked, and the port is kept all the same. A port that is not declared is dropped, so a client cannot choose the port of the links the service writes. |
+| `unlisted-host 400`, `403`, `404`, `421` or `pass` | `421` | `pass` forwards a request for a host that was not named. The other values set the status of that refusal. |
+| `forwarded rewrite` or `keep` | `rewrite` | `keep` relays the client's forwarded headers unchanged and writes none, so the service reads what the client sent. |
+| `forwarded-proto http` or `https` | `https` | Used only by `rewrite`: the scheme written to `X-Forwarded-Proto` for the service, unless a trusted peer sent one. The default writes `https`, so a service published on a clear-HTTP address is told every request was TLS: write `forwarded-proto http` for that case. |
+| `trusted-proxy ADDRESS-OR-NETWORK` | none; up to 64 | Without a trusted proxy every client is the peer that opened the connection, so the per-client limits charge one bucket for the whole network. |
+| `upgrade allow PROTOCOLS [PREFIX...]` | no line: every upgrade is refused with `403` | Naming a protocol lets that upgrade through, with its bytes relayed. `any` covers every protocol but `h2c`, which has to be named. |
+| `limit head-bytes` | 16384 (1024 to 1048576) | `off` leaves the server its hard cap of 1 MiB. A head over the limit is refused with `431`. |
+| `limit headers` | 100 (1 to 1024) | More header lines than this are refused with `431`. `off` stops counting them; the head is still held to `head-bytes`. |
+| `limit body-bytes` | 1048576 (up to 1 TiB) | A body over the limit is refused with `413`. `off` sets no limit on a request body. |
+| `limit response-head-bytes` | 65536 (1024 to 1048576) | The same bound for the answer of the service. `off` leaves the 1 MiB hard cap. |
+| `limit connections` | 256 (1 to 65535) | A connection over the limit is refused with `503`. `off` admits every connection, and the filter holds one task for each. |
+| `limit rate` | none; `N` requests a second, `N/m` a minute or `N/h` an hour (1 to 100000) | Absent: every request is admitted. A request over the rate is refused with `429`. `limit burst` needs it. |
+| `limit client-connections`, `limit client-rate`, `limit client-burst` | none | The limits that name one client, by its address. They are off by default because on a rootless bridge the peer address may be one address for everyone (#1994). |
+| `limit client-table` | 4096 (16 to 1048576) | How many clients the filter tracks. |
+| `limit client-v6-prefix` | 64 (1 to 128) | How many bits of an IPv6 address name one client. |
+| `client-table-full refuse` or `allow` | `refuse` | `refuse` answers a new client that finds no free entry with `503`. `allow` admits it without tracking it. |
+| `limit connect-secs`, `head-secs`, `body-idle-secs`, `request-secs`, `response-secs`, `upstream-secs`, `response-idle-secs`, `upgrade-idle-secs`, `upgrade-max-secs` | 10, 10, 30, 300, 3600, 60, 60, 300 and 3600 seconds | Each one bounds one wait: connecting to the service, reading a request head, silence in a body, receiving a request, the whole response, the answer of the service, silence in a response, silence on an upgraded connection, and the life of an upgraded connection. `off` removes that bound. |
+| `limit upgrade-hold-bytes` | 4096 (0 to 65536) | The most bytes a client may send ahead of the answer to its upgrade. It cannot be switched off. |
+| `log off`, `refused` or `all` | `refused` | `off` writes nothing, so the refusals are invisible. `all` writes every request. |
+| `log-fields client,method,host,path` | none | The fields named are added to each log line. `path` is written without the query. |
+| `log-failure drop` or `stop` | `drop` | `drop` loses a log line that cannot be written and counts it. `stop` admits no request until a line can be written. |
+
+The connection and rate limits count for the whole service: one filter holds one count of connections and one rate, whoever the visitor is. The per-client limits count per address.
+
+The rules of the baseline pack refuse what a service should never see: a path with two slashes, a dot segment, an encoded separator, a double encoding, an encoded control byte, invalid UTF-8, a segment that ends in a dot or a space, a source map (`.map`), a repository directory (`.git`, `.svn`, `.hg`), a stream of such a directory or of a file (`.git:`, `:$DATA`), and an environment file (`.env`). The same pack strips the vendor headers that carry a client address. Each refusal costs a request that reaches nothing, and each rule can be excepted by its id. The pack claims no Windows reading. It refuses the `:$DATA` and `::$DATA` spellings of a stream (`index.php:$DATA`, `index.php::$DATA`, in any case) and the `.git:`, `.svn:` and `.hg:` ones; it does not cover the `::$$DATA` spelling, a trailing dot before the colon (`.git.:x`), the default stream written with the colon alone (`app.js.map:`), 8.3 short names (`.GIT~1`) or device names. A service that serves files from a Windows folder needs a rule of its own.
+
+The pack is pinned by its digest: a service that names a pack says which version it wants and which digest of it, and podup refuses a pack whose rules do not hash to that digest. The digest of the baseline 1.0.0 is `sha256:fd41b5e6126778e6f4a05a46e62122b3d1934979b33c666e9c1585980a898783`, the sha256 of its rules file. A service that names no pack starts from the baseline podup ships, and `pack: none` starts from nothing. `podup config` prints the pack, the version and the digest in force.
+
 ## Compose files are trusted input
 
 A compose file is treated like a Makefile: running podup on one is equivalent to trusting its author. Path-valued keys the spec resolves relative to the compose file (`extends.file`, `env_file`, `label_file`, `include`) may reference paths outside the project directory, including `../`. Do not run podup on a compose file from an untrusted source. `include` accepts an absolute path and uses it as given; there is no containment to rely on.

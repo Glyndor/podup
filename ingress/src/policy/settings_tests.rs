@@ -170,3 +170,58 @@ fn thirty_two_upgrade_prefixes_on_one_line_are_accepted() {
 	let line = format!("upgrade allow any {}", more.join(" "));
 	assert!(run(&[line.as_str()]).is_err());
 }
+
+#[test]
+fn a_public_port_of_zero_is_refused() {
+	assert_eq!(
+		run(&["public-port 0"]).err().as_deref(),
+		Some("a public port is a number from 1 to 65535")
+	);
+}
+
+#[test]
+fn a_public_port_above_65535_is_refused() {
+	assert_eq!(
+		run(&["public-port 65536"]).err().as_deref(),
+		Some("a public port is a number from 1 to 65535")
+	);
+	assert!(run(&["public-port 65535"]).is_ok());
+}
+
+#[test]
+fn a_public_port_of_letters_is_refused() {
+	assert_eq!(
+		run(&["public-port http"]).err().as_deref(),
+		Some("a public port is a number from 1 to 65535")
+	);
+	assert_eq!(
+		run(&["public-port +80"]).err().as_deref(),
+		Some("a public port is a number from 1 to 65535")
+	);
+}
+
+#[test]
+fn a_public_port_given_twice_is_refused() {
+	assert_eq!(
+		run(&["public-port 18092", "public-port 18092"])
+			.err()
+			.as_deref(),
+		Some("public port given twice")
+	);
+}
+
+#[test]
+fn the_33rd_public_port_line_is_refused() {
+	let lines: Vec<String> = (1..=33).map(|port| format!("public-port {port}")).collect();
+	let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+	assert!(run(&refs[..32]).is_ok());
+	assert_eq!(run(&refs).err().as_deref(), Some("too many public ports"));
+}
+
+#[test]
+fn a_trusted_ipv6_network_is_kept_and_a_prefix_past_128_bits_is_refused() {
+	let draft = run(&["trusted-proxy 2001:db8::/32"]).expect("the network is accepted");
+	assert_eq!(draft.trusted.len(), 1);
+	let error = run(&["trusted-proxy 10.0.0.0/33"]).expect_err("the prefix is refused");
+	assert!(error.contains("not an address or network"), "{error}");
+}

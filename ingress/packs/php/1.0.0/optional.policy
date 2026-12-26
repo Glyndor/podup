@@ -1,0 +1,22 @@
+podup-ingress 1
+# This file is not part of the PHP pack. It holds rules an operator may copy into the policy of an application that runs
+# PHP, one rule at a time, and only the lines that fit the application. The settings below are examples to replace with
+# the operator's own; copy the rules, not the settings.
+listen 8080
+upstream app 3000
+public-host www.example.com
+# Refuses a path with a segment named vendor. Cost: some frameworks publish the browser files of their packages under
+# /vendor/, and a request for one of them is refused. Change: leave the rule out when the application serves such files.
+deny php.no-vendor segment=vendor
+# Refuses a path under the folder the operator names with the set forbidden. The two lines are copied together: the set
+# names the folder to refuse (the value is an example), and the rule refuses a request under it. Cost: nothing is served
+# from that folder. Change: give the folder of the application that must not be served.
+set forbidden /private/
+deny php.forbidden prefix=@forbidden
+# The folder of the uploads, which the rule below reads. It replaces the value of the pack, and must hold the same folders
+# the application uses for its uploads.
+set uploads /uploads/
+# Refuses a file under the folder of the uploads that a browser would read as a page: HTML, SVG and XML. Cost: such a
+# file cannot be served from the upload folder at all, so an upload cannot be used as a page of the site. Change: leave
+# the rule out when the application serves such uploads from the folder.
+deny php.no-uploads-html prefix=@uploads suffix=.html,.htm,.svg,.xhtml,.xml

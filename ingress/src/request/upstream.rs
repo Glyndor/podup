@@ -20,7 +20,7 @@ use std::net::IpAddr;
 use podup_wire::framing::connection_tokens;
 
 use super::client::identify;
-use super::head::Head;
+use super::head::{port_of, Head};
 use super::judge::Verdict;
 use crate::header::header_key;
 use crate::policy::{Forwarded, Policy, Proto};
@@ -56,6 +56,26 @@ fn line(out: &mut Vec<u8>, name: &str, value: &[u8]) {
 	out.extend_from_slice(b": ");
 	out.extend_from_slice(value);
 	out.extend_from_slice(b"\r\n");
+}
+
+/// The `Host` value the upstream reads: the judged name, with the request's port after it when the policy declares that
+/// port and it is not the default of the announced `scheme`. The name is judged by the policy; the port never refuses.
+/// When the scheme is not `known`, no port is its default, so a declared port stays.
+fn host_value(
+	policy: &Policy,
+	verdict: &Verdict,
+	request: &Head,
+	scheme: &[u8],
+	known: bool,
+) -> Option<String> {
+	let name = verdict.host.as_ref()?;
+	let default: u16 = if scheme == b"https" { 443 } else { 80 };
+	match request.host.as_deref().and_then(port_of) {
+		Some(port) if policy.public_ports.contains(&port) && (!known || port != default) => {
+			Some(format!("{name}:{port}"))
+		}
+		_ => Some(name.clone()),
+	}
 }
 
 /// Writes the head for the upstream.
@@ -103,12 +123,13 @@ pub fn head(
 		request.method, request.target.raw_path
 	);
 	out.extend_from_slice(first.as_bytes());
-	if let Some(host) = &verdict.host {
-		line(&mut out, "Host", host.as_bytes());
-	}
+	// The `Host` line goes here once the announced scheme is known, below the scheme's default port check.
+	let host_at = out.len();
 	let mut chain: Vec<&[u8]> = Vec::new();
 	let mut peer_protos = 0usize;
 	let mut peer_scheme: Option<Vec<u8>> = None;
+	let mut kept_protos = 0usize;
+	let mut kept_scheme: Option<Vec<u8>> = None;
 	for (name, value) in &request.fields {
 		let low = header_key(name);
 		if HOP.contains(&low.as_str())
@@ -143,27 +164,56 @@ pub fn head(
 				continue;
 			}
 		}
+		// In `keep` the client's `X-Forwarded-Proto` is passed on as sent, so the service reads it: it is counted here. Only
+		// the hyphen spelling is believed, as in `rewrite`: a service that ignores `_` in a header name would not read the
+		// twin, so the twin is passed on and decides nothing.
+		if !rewrite && low == "x-forwarded-proto" && !name.contains('_') {
+			let values = parts(value);
+			kept_protos += 1;
+			kept_scheme = match values.as_slice() {
+				[only] => Some(only.to_ascii_lowercase()),
+				_ => None,
+			};
+		}
 		line(&mut out, name, value);
+	}
+	// The scheme the service reads, and whether it is certain. In `rewrite` the filter writes the scheme itself: the peer's
+	// when it sent exactly one, else the policy's; an ambiguous or unknown scheme from a trusted peer is refused, the way an
+	// ambiguous forwarded header is. In `keep` the filter writes none, and the service reads the client's `X-Forwarded-Proto`
+	// as it is passed on: its one valid value, else the policy's when no line was sent. When lines were sent and none of
+	// them is one valid value, the scheme is unknown, and no port is then the default of it, so a declared port stays.
+	let policy_scheme: Vec<u8> = match policy.proto {
+		Proto::Http => b"http".to_vec(),
+		Proto::Https => b"https".to_vec(),
+	};
+	let ambiguous = || Refusal::new("core.malformed", 400);
+	let (scheme, known): (Vec<u8>, bool) = if rewrite {
+		match (peer_protos, peer_scheme) {
+			(0, _) => (policy_scheme, true),
+			(1, Some(scheme)) if scheme == b"http" || scheme == b"https" => (scheme, true),
+			_ => return Err(ambiguous()),
+		}
+	} else {
+		match (kept_protos, kept_scheme) {
+			(0, _) => (policy_scheme, true),
+			(1, Some(scheme)) if scheme == b"http" || scheme == b"https" => (scheme, true),
+			_ => (policy_scheme, false),
+		}
+	};
+	let host = host_value(policy, verdict, request, &scheme, known);
+	if let Some(host) = &host {
+		let rest = out.split_off(host_at);
+		line(&mut out, "Host", host.as_bytes());
+		out.extend_from_slice(&rest);
 	}
 	if rewrite {
 		let last = peer.to_string();
 		chain.push(last.as_bytes());
 		line(&mut out, "X-Forwarded-For", &chain.join(&b", "[..]));
 		line(&mut out, "X-Real-IP", client.to_string().as_bytes());
-		if let Some(host) = verdict.host.as_ref() {
+		if let Some(host) = &host {
 			line(&mut out, "X-Forwarded-Host", host.as_bytes());
 		}
-		// Exactly one `X-Forwarded-Proto`: the peer's scheme when it sent one, else the policy's. An ambiguous or unknown
-		// scheme from a trusted peer is refused, the way an ambiguous forwarded header is.
-		let ambiguous = || Refusal::new("core.malformed", 400);
-		let scheme: Vec<u8> = match (peer_protos, peer_scheme) {
-			(0, _) => match policy.proto {
-				Proto::Http => b"http".to_vec(),
-				Proto::Https => b"https".to_vec(),
-			},
-			(1, Some(scheme)) if scheme == b"http" || scheme == b"https" => scheme,
-			_ => return Err(ambiguous()),
-		};
 		line(&mut out, "X-Forwarded-Proto", &scheme);
 	}
 	if verdict.upgrade.is_empty() {
@@ -179,3 +229,7 @@ pub fn head(
 #[cfg(test)]
 #[path = "upstream_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "upstream_port_tests.rs"]
+mod port_tests;

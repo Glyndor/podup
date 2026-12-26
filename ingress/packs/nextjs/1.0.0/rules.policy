@@ -1,0 +1,12 @@
+podup-ingress 1
+# The rules of the Next.js pack. It extends the baseline pack, and every rule id starts with next. A line that starts with a
+# hash mark is a comment, and the first line is the header.
+# The framework sets x-middleware-subrequest on its own internal subrequests to stop middleware from running again. No
+# client of the application sends it, so a request that carries it is refused.
+deny next.middleware-subrequest header=x-middleware-subrequest
+# The framework sets next-resume on a render it resumes from a stored state. No client of the application sends it, so a
+# request that carries it is refused.
+deny next.resume header=next-resume
+# The framework reads a request's Content-Security-Policy to take the nonce of its scripts. A browser never sends that
+# header on a request, so it is removed before the upstream reads it. The application sets its own policy in the response.
+strip next.inbound-csp content-security-policy content-security-policy-report-only

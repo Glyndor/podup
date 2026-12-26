@@ -116,7 +116,33 @@ const FORMS: &[(&str, u16, &str)] = &[
 		"base.alternate-stream",
 	),
 	(
+		"GET /app.js.map:$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.alternate-stream",
+	),
+	(
 		"GET /index.html::$data HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.alternate-stream",
+	),
+	// The one-colon stream of a file is refused too: a segment that ends in :$DATA, in any of its spellings.
+	(
+		"GET /index.php:$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.alternate-stream",
+	),
+	(
+		"GET /index.php%3a$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.alternate-stream",
+	),
+	(
+		"GET /index.php::$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
+		403,
+		"base.alternate-stream",
+	),
+	(
+		"GET /index.php:$data HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		403,
 		"base.alternate-stream",
 	),
@@ -159,7 +185,8 @@ const FORMS: &[(&str, u16, &str)] = &[
 	),
 	// Windows readings outside the claim of the pack (see the comments of rules.policy): a trailing dot or space before
 	// the colon, and the default stream of a file written with the colon alone. No rule of the pack names them, and they
-	// pass today. The model does not read Windows names, and no clause refuses a colon inside a segment.
+	// pass today. The model does not read Windows names, and no clause refuses a colon inside a segment. A stream written
+	// with the colon and $DATA is named by base.alternate-stream, so app.js.map:$DATA is refused above, not here.
 	(
 		"GET /.git.:x HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		200,
@@ -172,11 +199,6 @@ const FORMS: &[(&str, u16, &str)] = &[
 	),
 	(
 		"GET /app.js.map: HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
-		200,
-		"",
-	),
-	(
-		"GET /app.js.map:$DATA HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		200,
 		"",
 	),
@@ -200,12 +222,12 @@ const FORMS: &[(&str, u16, &str)] = &[
 		403,
 		"base.source-map",
 	),
-	// The source-map rule reads the decoded path: an encoded ? at the end names a different file (app.js.map?), so the
-	// request is not refused by any rule of the pack. Decided, and pinned here.
+	// A decoded ? ends the path (see path.rs): a server that reads the query separator there reads app.js.map as the file,
+	// so the source-map rule refuses the spelling too.
 	(
 		"GET /app.js.map%3f HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
-		200,
-		"",
+		403,
+		"base.source-map",
 	),
 ];
 

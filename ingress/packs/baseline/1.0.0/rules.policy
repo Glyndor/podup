@@ -7,8 +7,9 @@ deny base.double-encoding form=double-encoding
 deny base.encoded-control form=encoded-control
 deny base.invalid-utf8 form=invalid-utf8
 deny base.trailing form=trailing-dot-space
-# The rule reads the decoded path. A last segment that ends in an encoded ? or # (app.js.map%3f) names a different file,
-# so it is not refused by this rule.
+# The rule reads the decoded path. A last segment that ends in an encoded ? or # (app.js.map%3f) names a different
+# file to a server that keeps the byte, but a server that reads the query separator there reads the path as the file
+# name, so the rule refuses that spelling too.
 deny base.source-map suffix=.map
 # The pack judges a path as a Linux upstream reads it, and claims no Windows reading. Outside the claim: the NTFS stream
 # spellings the rules below do not name, a trailing dot or space before a colon, 8.3 short names (.GIT~1) and device
@@ -19,7 +20,8 @@ deny base.repository segment=.git,.svn,.hg
 # file, written with the colon alone) pass as Windows readings. The policy language has no clause that refuses a colon
 # anywhere in a segment, so an upstream that serves files from a Windows folder cannot be given such a rule today.
 deny base.repository-stream segment-prefix=.git:,.svn:,.hg:
-# The stream of a file (index.php::$DATA) is refused by this rule, as an extra.
-deny base.alternate-stream segment-suffix=::$DATA
+# The stream of a file is refused by this rule, as an extra: a segment that ends in :$DATA, which holds the two-colon
+# spelling (index.php::$DATA) and the one-colon one (index.php:$DATA). The colon alone at the end is not in it.
+deny base.alternate-stream segment-suffix=:$DATA
 deny base.env segment-prefix=.env
 strip base.client-identity client-ip true-client-ip cf-connecting-ip x-client-ip x-cluster-client-ip fly-client-ip fastly-client-ip x-original-forwarded-for x-originating-ip x-real-client-ip x-forwarded-client-ip x-envoy-external-address x-appengine-user-ip cloudfront-viewer-address cloudfront-forwarded-for

@@ -343,3 +343,13 @@ fn chunked_then_content_length_is_refused_as_well_as_the_reverse() {
 		400,
 	);
 }
+
+#[test]
+fn an_http_10_request_never_asks_for_an_upgrade() {
+	let head =
+		run("GET /ws HTTP/1.0\r\nHost: a\r\nUpgrade: websocket\r\nConnection: upgrade\r\n\r\n")
+			.ok()
+			.flatten()
+			.expect("the head is read and accepted");
+	assert!(head.upgrade.is_empty());
+}
