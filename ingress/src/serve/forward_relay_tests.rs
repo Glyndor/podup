@@ -66,10 +66,61 @@ async fn an_upgrade_that_sends_one_byte_over_the_hold_is_not_switched() {
 	assert!(seen.is_empty(), "the upstream was sent {seen:?}");
 }
 
-/// An upstream that answers 413 and closes while the body is still on its way
-/// has its answer relayed.
+/// An upstream that answers 413 while the body is still on its way, then shuts its
+/// writing side and keeps reading the rest, has its answer relayed.
 #[tokio::test]
 async fn an_answer_sent_before_the_whole_body_reaches_the_client() {
+	// A write the upstream no longer takes leaves the answer to be read.
+	assert!(body_failed(BodyError::Sink).is_none());
+
+	let policy = policy("");
+	let (client_peer, mut client) = pair().await;
+	let (mut upstream_peer, mut upstream) = pair().await;
+	let request = head("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 67108864\r\n\r\n");
+	let (mut from_relay, mut to_relay) = client_peer.into_split();
+	let sending = tokio::spawn(async move {
+		let chunk = vec![b'x'; 64 << 10];
+		while to_relay.write_all(&chunk).await.is_ok() {}
+	});
+	let refusing = tokio::spawn(async move {
+		let mut some = [0u8; 4096];
+		upstream_peer.read_exact(&mut some).await.unwrap();
+		upstream_peer
+			.write_all(b"HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n")
+			.await
+			.unwrap();
+		upstream_peer.shutdown().await.unwrap();
+		// Reads and throws away the rest of the body, with the socket open, as a server does.
+		let mut rest = [0u8; 64 << 10];
+		while matches!(upstream_peer.read(&mut rest).await, Ok(n) if n > 0) {}
+	});
+	let got = tokio::time::timeout(
+		Duration::from_secs(10),
+		exchange(
+			&mut client,
+			&mut upstream,
+			&request,
+			b"",
+			&policy.limits,
+			None,
+		),
+	)
+	.await
+	.expect("the exchange did not end");
+	assert!(matches!(got, Ok(413)), "{got:?}");
+	drop(upstream);
+	refusing.await.unwrap();
+	let mut status = [0u8; 12];
+	from_relay.read_exact(&mut status).await.unwrap();
+	assert_eq!(&status, b"HTTP/1.1 413");
+	sending.abort();
+}
+
+/// An upstream that answers 413 and closes while the body is still on its way has its
+/// answer relayed on Linux only, where the system keeps what was received for the peer to read.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_answer_sent_before_an_abrupt_close_reaches_the_client() {
 	// A write the upstream no longer takes leaves the answer to be read.
 	assert!(body_failed(BodyError::Sink).is_none());
 

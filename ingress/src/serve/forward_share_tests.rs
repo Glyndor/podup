@@ -5,7 +5,7 @@ use super::*;
 
 use crate::serve::resolve::tests::{fake, fake_with};
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::Ordering;
 
 use podup_wire::host::Host;
@@ -68,10 +68,7 @@ fn a_share_of_a_large_answer_set_is_never_zero() {
 async fn a_second_request_to_a_name_that_refused_once_is_not_looked_up_again() {
 	let port = open_port().await;
 	let (resolver, counts) = fake_with(
-		Some(vec![
-			Ipv4Addr::new(127, 0, 0, 2).into(),
-			Ipv4Addr::LOCALHOST.into(),
-		]),
+		Some(vec![Ipv6Addr::LOCALHOST.into(), Ipv4Addr::LOCALHOST.into()]),
 		Duration::ZERO,
 	);
 	let policy = named(port, "");

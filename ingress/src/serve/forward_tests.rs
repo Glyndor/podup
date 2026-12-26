@@ -2,7 +2,7 @@ use super::*;
 
 use crate::serve::resolve::tests::{fake, fake_with};
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -295,10 +295,7 @@ async fn a_client_that_leaves_during_the_response_still_gets_the_upstream_status
 async fn a_name_whose_first_address_refuses_is_connected_at_the_next_one() {
 	let port = open_port().await;
 	let (resolver, counts) = fake_with(
-		Some(vec![
-			Ipv4Addr::new(127, 0, 0, 2).into(),
-			Ipv4Addr::LOCALHOST.into(),
-		]),
+		Some(vec![Ipv6Addr::LOCALHOST.into(), Ipv4Addr::LOCALHOST.into()]),
 		Duration::ZERO,
 	);
 	let policy = named(port, "");
@@ -310,10 +307,7 @@ async fn a_name_whose_first_address_refuses_is_connected_at_the_next_one() {
 async fn a_name_whose_every_address_refuses_is_503_and_is_looked_up_again() {
 	let port = closed_port().await;
 	let (resolver, counts) = fake_with(
-		Some(vec![
-			Ipv4Addr::LOCALHOST.into(),
-			Ipv4Addr::new(127, 0, 0, 2).into(),
-		]),
+		Some(vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]),
 		Duration::ZERO,
 	);
 	let policy = named(port, "");
@@ -378,7 +372,7 @@ async fn a_second_address_that_never_answers_gives_way_to_the_third_inside_conne
 	});
 	let (resolver, _counts) = fake_with(
 		Some(vec![
-			Ipv4Addr::new(127, 0, 0, 2).into(),
+			Ipv6Addr::LOCALHOST.into(),
 			Ipv4Addr::new(127, 0, 0, 3).into(),
 			Ipv4Addr::LOCALHOST.into(),
 		]),
