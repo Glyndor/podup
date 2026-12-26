@@ -1,0 +1,213 @@
+name: Update from the previous release
+
+# Proves that people on the release before the newest one can update to it with `podup update`,
+# on Linux (x86_64 and arm64), macOS and Windows.
+#
+# It hangs from the completion of release.yml and not from the release event, because release.yml publishes
+# with the token of its own run, and GitHub starts no workflow for an event that a run's token made.
+#
+# It runs right after a release is out, and not before. `podup update` takes the latest PUBLISHED release,
+# checks its signature against the key pinned in the binary and trusts only GitHub: it has no way to point at
+# a candidate, and none is added. A run of release.yml counts when it succeeded in this repository, from a tag
+# push (the tag is the head branch and the script refuses anything else) or from a dispatch on the default branch
+# (the latest published release is taken). A manual run (workflow_dispatch) tests the latest published release;
+# `from` names an older release to try by hand.
+#
+# The starting binary is downloaded from GitHub and checked against the SHA256SUMS of its own release before
+# it runs; the script is .github/scripts/release/update-from-previous.sh. The job that opens an issue is separate:
+# it holds `actions: read` and `issues: write` and nothing else, runs only when a leg fails, checks nothing out
+# and runs no code of the release.
+
+on:
+  workflow_run:
+    workflows:
+      - "release"
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Release to update from, vMAJOR.MINOR.PATCH. Empty: the release before the latest published."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update from the previous release
+    # A run of release.yml that succeeded here, from a tag push or from a dispatch on the default branch, and
+    # a manual run of this workflow. The tag form of a push is checked by the script, which refuses anything else.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      ((github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v')) ||
+      (github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch))) }}
+    runs-on: ${{ matrix.runner }}
+    # Bound: a download of two files, one short run of each binary and the update itself, which is capped at
+    # 300 s by its own request timeout. Twenty minutes leaves room for a slow runner.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Linux x86_64
+            slug: linux-x86_64
+            runner: ubuntu-latest
+            asset: podup-linux-x86_64
+          - system: Linux arm64
+            slug: linux-arm64
+            runner: ubuntu-24.04-arm
+            asset: podup-linux-arm64
+          - system: macOS arm64
+            slug: macos-arm64
+            runner: macos-latest
+            asset: podup-darwin-arm64
+          - system: Windows x86_64
+            slug: windows-x86_64
+            runner: windows-latest
+            asset: podup-windows-x86_64.exe
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SYSTEM: ${{ matrix.system }}
+      ASSET: ${{ matrix.asset }}
+      # The tag of a push run of release.yml. Empty for a dispatch: the script then takes the latest published release.
+      TO_TAG: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch || '' }}
+      FROM_TAG: ${{ inputs.from }}
+    steps:
+      # A workflow_run runs the default branch, so this checks out the default branch and not the tag. No code of the
+      # tag runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Update from the previous release
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -o pipefail
+          bash .github/scripts/release/update-from-previous.sh 2>&1 | tee "$RUNNER_TEMP/update-from-previous.log"
+
+      - name: Keep the log of a failed leg for the issue
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-from-previous-${{ matrix.slug }}
+          path: ${{ runner.temp }}/update-from-previous.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Runs only when a leg of update failed; a skipped update skips it. It checks nothing out and runs no code
+  # of the release. It lists the jobs of this run, so a leg that left no log (checkout failed, runner lost)
+  # still gets its issue; the logs only add the output. One issue per update and system: a failure that finds
+  # it open adds a comment with its own tail and the link to its run. Every value reaches the script through env.
+  report:
+    name: Open an issue when an update from the previous release fails
+    needs: update
+    if: ${{ failure() && needs.update.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      FROM_INPUT: ${{ inputs.from }}
+      RELEASE_TAG: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch || '' }}
+    steps:
+      - name: Download the logs that were kept
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: update-from-previous-*
+          path: ${{ runner.temp }}/logs
+
+      - name: Open or update one issue per failed system
+        env:
+          LOGS: ${{ runner.temp }}/logs
+        run: |
+          set -euo pipefail
+          tag_ok() { [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+          # The legs of the matrix that did not succeed, by the name GitHub gives each job.
+          failed="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("Update from the previous release"))
+              | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name')"
+          if [ -z "$failed" ]; then
+            echo "::error::no leg of the update reports a failure; see $RUN_URL"
+            exit 1
+          fi
+          status=0
+          while IFS= read -r name; do
+            SYSTEM_NAME=""
+            for s in "Linux x86_64" "Linux arm64" "macOS arm64" "Windows x86_64"; do
+              case "$name" in *"$s"*) SYSTEM_NAME="$s" ;; esac
+            done
+            if [ -z "$SYSTEM_NAME" ]; then
+              echo "::error::the failed job \"$name\" is not a system of the matrix; see $RUN_URL"
+              status=1
+              continue
+            fi
+            SLUG="$(printf '%s' "$SYSTEM_NAME" | tr 'A-Z ' 'a-z-')"
+            log="$LOGS/update-from-previous-$SLUG/update-from-previous.log"
+            FROM=""
+            TO=""
+            if [ -f "$log" ]; then
+              header="$(grep -m1 '^update-from-previous: from=' "$log" || true)"
+              FROM="$(sed -n 's/^update-from-previous: from=\([^ ]*\) .*/\1/p' <<<"$header")"
+              TO="$(sed -n 's/^update-from-previous: from=[^ ]* to=\([^ ]*\) .*/\1/p' <<<"$header")"
+            fi
+            tag_ok "$FROM" || FROM=""
+            if [ -z "$FROM" ] && tag_ok "${FROM_INPUT:-}"; then FROM="$FROM_INPUT"; fi
+            tag_ok "$TO" || TO=""
+            if [ -z "$TO" ] && tag_ok "${RELEASE_TAG:-}"; then TO="$RELEASE_TAG"; fi
+            if [ -z "$TO" ]; then
+              TO="$(gh release view --json tagName --jq '.tagName' 2>/dev/null || true)"
+              tag_ok "$TO" || TO=""
+            fi
+            if [ -n "$FROM" ] && [ -n "$TO" ]; then
+              TITLE="Updating from $FROM to $TO fails on $SYSTEM_NAME"
+            elif [ -n "$TO" ]; then
+              TITLE="Updating to $TO fails on $SYSTEM_NAME"
+            else
+              TITLE="Updating to an unknown release fails on $SYSTEM_NAME"
+            fi
+            export TITLE
+            BODY="$RUNNER_TEMP/body.md"
+            {
+              if [ -n "$FROM" ] && [ -n "$TO" ]; then
+                printf 'The update from %s to %s failed on %s.\n\n' "$FROM" "$TO" "$SYSTEM_NAME"
+              else
+                printf 'The update to %s failed on %s.\n\n' "${TO:-an unknown release}" "$SYSTEM_NAME"
+              fi
+              printf 'Run: %s\n\n' "$RUN_URL"
+              if [ -f "$log" ]; then
+                printf 'Last lines of the output:\n\n````text\n'
+                tail -n 40 "$log"
+                printf '\n````\n\n'
+              else
+                printf 'No log was kept; see the run.\n\n'
+              fi
+              printf 'Close this when the same update passes again. While this stays open, '
+              printf 'each new failure adds a comment here instead of opening another issue.\n'
+            } >"$BODY"
+            NUMBER="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
+              --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')"
+            if [ -n "$NUMBER" ]; then
+              gh issue comment "$NUMBER" --body-file "$BODY"
+              echo "Commented on #$NUMBER: $TITLE."
+            else
+              gh issue create --title "$TITLE" \
+                --label "type:ci" --label "prio:P2" --label "status:ready" --label "area:ci" \
+                --body-file "$BODY"
+              echo "Opened an issue: $TITLE."
+            fi
+          done <<<"$failed"
+          exit "$status"
