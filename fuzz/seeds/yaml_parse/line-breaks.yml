@@ -1,0 +1,6 @@
+services:
+  web:
+    image: alpine # x     privileged: true
+    environment:
+      A: "bc"
+      D: 'e f'
