@@ -10,20 +10,21 @@
 //! overflow.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 use tokio::sync::Notify;
 use tracing::debug;
 
-use crate::backends::engine::host_files::watch::actions::entry_is_unsyncable;
 use crate::backends::engine::host_files::watch::filtering::ignore_filter::RuleFilter;
 use crate::backends::engine::host_files::watch::filtering::uploads::Uploads;
-use crate::backends::engine::host_files::watch::placement::{is_dispatch_event, RuleShape};
+use crate::backends::engine::host_files::watch::filtering::writeback::removal_guard;
+use crate::backends::engine::host_files::watch::placement::{
+	is_dispatch_event, plan_remove_placement, RuleShape,
+};
 use crate::backends::engine::host_files::watch::RuleEntry;
 use crate::compose::types::WatchAction;
-use crate::engine::context::walk::walk_dir;
 use crate::engine::Engine;
 use tracing::{info, warn};
 
@@ -225,10 +226,11 @@ impl Engine {
 						&entry.mounts,
 						&entry.abs_path,
 						Some(&RuleFilter::for_rule(entry, &self.base_dir)),
+						&entry.uploads,
 					)
 					.await
 				{
-					Ok(()) => self.remember_upload(entry, &entry.abs_path).await,
+					Ok(()) => {}
 					Err(e) => {
 						warn!("{label} failed: {e}");
 						covered = false;
@@ -248,40 +250,6 @@ impl Engine {
 	///
 	/// The walk runs on a blocking thread: it reads the whole subtree of a
 	/// synced directory, and doing that on a runtime worker would stall the
-	/// watch loop for as long as the tree takes.
-	pub(in crate::backends::engine::host_files::watch) async fn remember_upload(
-		&self,
-		entry: &RuleEntry,
-		path: &Path,
-	) {
-		let filter = RuleFilter::for_rule(entry, &self.base_dir);
-		let root = entry.abs_path.clone();
-		let blocking_path = path.to_path_buf();
-		let uploads = Arc::clone(&entry.uploads);
-		let walked = tokio::task::spawn_blocking(move || {
-			let is_dir = std::fs::symlink_metadata(&blocking_path).is_ok_and(|m| m.is_dir());
-			let descendants = is_dir.then(|| walk_dir(&blocking_path));
-			if let Ok(mut uploads) = uploads.lock() {
-				let mut warned = HashSet::new();
-				record_upload(
-					&mut uploads,
-					&filter,
-					&mut warned,
-					&root,
-					&blocking_path,
-					descendants,
-				);
-			}
-		})
-		.await;
-		if let Err(e) = walked {
-			warn!(
-				"watch: could not record the upload of {}: {e}",
-				path.display()
-			);
-		}
-	}
-
 	/// The rules the overflow path could not cover. A plain `sync` rule
 	/// with `initial_sync` IS covered (the resync uploads it whole),
 	/// unless `sync_all` could not copy it, in which case the entry passed
@@ -352,10 +320,12 @@ impl Engine {
 		}
 	}
 
-	/// Remove from the container the remembered entries the host no longer
-	/// has: the deletions whose events the overflow dropped. Each container is
-	/// sent only the removals of the files it received. A removal that
-	/// fails stays remembered, so the next overflow tries it again.
+	/// Remove from the container the remembered entries the host no longer has:
+	/// the deletions whose events the overflow dropped, and the files packed and
+	/// deleted between two walks. Each container is sent only the removals of
+	/// what it received. The removals go in batches, one `rm` for many paths, and
+	/// a failed batch is tried path by path. A path that came back on the host
+	/// stays. A removal that fails stays remembered, so the next overflow tries it.
 	async fn mirror_removals(
 		&self,
 		rule_entries: &[RuleEntry],
@@ -370,37 +340,149 @@ impl Engine {
 					Ok(uploads) => uploads.snapshot(),
 					Err(_) => continue,
 				};
-				for path in &snapshot {
-					// The removal of a directory above this path has forgotten it already.
-					let remembered = uploads.lock().is_ok_and(|uploads| uploads.contains(path));
-					if !remembered || !matches!(sync_op_for(path), Ok(SyncOp::Remove)) {
+				let gone: Vec<PathBuf> = snapshot
+					.into_iter()
+					.filter(|path| matches!(sync_op_for(path), Ok(SyncOp::Remove)))
+					.collect();
+				if matches!(entry.shape, RuleShape::File) {
+					for path in &gone {
+						let removed = self
+							.dispatch_sync(
+								&container,
+								&entry.abs_path,
+								path,
+								target,
+								ensured,
+								&entry.mounts,
+								&entry.abs_path,
+								entry.shape,
+								Ok(SyncOp::Remove),
+								None,
+								&entry.uploads,
+							)
+							.await;
+						match removed {
+							Ok(()) => forget(&uploads, path),
+							Err(e) => warn!("resync: {e}"),
+						}
+					}
+					continue;
+				}
+				let mut batch: Vec<(PathBuf, String)> = Vec::new();
+				let mut bytes = 0;
+				// The last removal accepted by the guard: the paths under it go with it.
+				// A refused path does not cover the paths under it, which are tried alone.
+				let mut accepted: Option<PathBuf> = None;
+				for path in &gone {
+					if accepted.as_ref().is_some_and(|root| path.starts_with(root)) {
 						continue;
 					}
-					let removed = self
-						.dispatch_sync(
-							&container,
-							&entry.abs_path,
-							path,
-							target,
-							ensured,
-							&entry.mounts,
-							&entry.abs_path,
-							entry.shape,
-							Ok(SyncOp::Remove),
-							None,
-						)
-						.await;
-					match removed {
-						Ok(()) => {
-							if let Ok(mut uploads) = uploads.lock() {
-								uploads.forget(path);
-							}
+					let placement =
+						plan_remove_placement(entry.shape, &entry.abs_path, path, target);
+					let container_path = match removal_guard(
+						&placement,
+						entry.shape,
+						&entry.mounts,
+						&entry.abs_path,
+					) {
+						Ok(Some(container_path)) => {
+							accepted = Some(path.clone());
+							container_path
 						}
-						Err(e) => warn!("resync: {e}"),
+						Ok(None) => {
+							forget(&uploads, path);
+							continue;
+						}
+						Err(e) => {
+							// Refused for good (a mount point, for one): warned about once,
+							// then forgotten so the next resync does not repeat it.
+							warn!("resync: {e}");
+							forget_exact(&uploads, path);
+							continue;
+						}
+					};
+					if !batch.is_empty()
+						&& (batch.len() >= RM_BATCH_PATHS
+							|| bytes + container_path.len() > RM_BATCH_BYTES)
+					{
+						self.flush_removals(&container, &uploads, std::mem::take(&mut batch))
+							.await;
+						bytes = 0;
 					}
+					bytes += container_path.len();
+					batch.push((path.clone(), container_path));
 				}
+				self.flush_removals(&container, &uploads, batch).await;
 			}
 		}
+	}
+
+	/// Remove one batch of container paths with one `rm`; when that fails, each
+	/// path is tried alone once. A path the host has again by now is left out.
+	async fn flush_removals(
+		&self,
+		container: &str,
+		uploads: &Mutex<Uploads>,
+		batch: Vec<(PathBuf, String)>,
+	) {
+		let batch: Vec<(PathBuf, String)> = batch
+			.into_iter()
+			.filter(|(host, _)| matches!(sync_op_for(host), Ok(SyncOp::Remove)))
+			.collect();
+		if batch.is_empty() {
+			return;
+		}
+		let names: Vec<&str> = batch.iter().map(|(_, cpath)| cpath.as_str()).collect();
+		if self.watch_exec(container, rm_argv(&names)).await.is_ok() {
+			for (host, _) in &batch {
+				forget(uploads, host);
+			}
+			return;
+		}
+		for (host, cpath) in &batch {
+			if !matches!(sync_op_for(host), Ok(SyncOp::Remove)) {
+				continue;
+			}
+			match self.watch_exec(container, rm_argv(&[cpath.as_str()])).await {
+				Ok(()) => forget(uploads, host),
+				Err(e) => warn!("resync: remove {cpath}: {e}"),
+			}
+		}
+	}
+
+	/// The running replicas of `service_name` as (container name, container id),
+	/// in replica order. `None` when the listing fails.
+	pub(in crate::backends::engine::host_files::watch) async fn live_replica_ids(
+		&self,
+		service_name: &str,
+	) -> Option<Vec<(String, String)>> {
+		let entries = match self.project_container_entries().await {
+			Ok(entries) => entries,
+			Err(e) => {
+				debug!("watch: listing the replicas of {service_name} failed: {e}");
+				return None;
+			}
+		};
+		let mut live: Vec<(String, String)> = entries
+			.into_iter()
+			.filter(|entry| {
+				let one_off = entry
+					.labels
+					.get("podup.oneoff")
+					.is_some_and(|v| v == "true");
+				let service = entry.labels.get("podup.service").map(String::as_str);
+				entry.state.eq_ignore_ascii_case("running")
+					&& !one_off
+					&& service == Some(service_name)
+			})
+			.filter_map(|entry| {
+				let name = entry.names.first()?.trim_start_matches('/').to_string();
+				Some((name, entry.id))
+			})
+			.collect();
+		// The same replica order as `watched_replica_names`.
+		live.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
+		Some(live)
 	}
 
 	/// Give each running entry the record of the container that has its name now.
@@ -498,46 +580,31 @@ fn template_covers_running(template: &RuleEntry) -> bool {
 		.is_ok_and(|uploads| uploads.covers_running())
 }
 
-/// Record one upload of `path` under the rule whose root is `root`. `path`
-/// itself is remembered unless it is the root directory, whose removal would
-/// be the removal of the target directory, which is refused. `descendants` is
-/// the walk of `path` when it is a directory. An entry the filter excludes is
-/// not remembered. A walk that failed leaves the record incomplete.
-fn record_upload(
-	uploads: &mut Uploads,
-	filter: &RuleFilter,
-	warned: &mut HashSet<(String, String)>,
-	root: &Path,
-	path: &Path,
-	descendants: Option<std::io::Result<Vec<std::path::PathBuf>>>,
-) {
-	// The packer sends no entry whose name it refuses (`entry_is_unsyncable`), so
-	// the record holds only what reached the container: a lossy name of a host
-	// path that is not valid UTF-8 would otherwise be removed by the recovery.
-	let base = root.parent().unwrap_or(root);
-	let unsent = |p: &Path| entry_is_unsyncable(p.strip_prefix(base).unwrap_or(p));
-	let root_dir = path == root && descendants.is_some();
-	if !root_dir && !unsent(path) && !filter.excludes_with(path, warned) {
-		uploads.remember(path);
+/// Largest number of paths one removal `rm` carries.
+pub(super) const RM_BATCH_PATHS: usize = 128;
+/// Largest number of bytes of paths one removal `rm` carries.
+pub(super) const RM_BATCH_BYTES: usize = 16 * 1024;
+
+/// The argv of one removal of `paths`: `rm -rf -- path...`. Each path is one
+/// argument, so a name with a space, a newline, a leading dash or `$(...)` stays
+/// what it is.
+pub(super) fn rm_argv(paths: &[&str]) -> Vec<String> {
+	let mut argv = vec!["rm".to_string(), "-rf".to_string(), "--".to_string()];
+	argv.extend(paths.iter().map(|path| (*path).to_string()));
+	argv
+}
+
+/// Forget only `path` itself in `uploads`: the paths under it stay remembered.
+fn forget_exact(uploads: &Mutex<Uploads>, path: &Path) {
+	if let Ok(mut uploads) = uploads.lock() {
+		uploads.forget_exact(path);
 	}
-	match descendants {
-		None => {}
-		Some(Ok(paths)) => {
-			for p in paths
-				.iter()
-				.filter(|p| !unsent(p.as_path()))
-				.filter(|p| !filter.excludes_with(p.as_path(), warned))
-			{
-				uploads.remember(p);
-			}
-		}
-		Some(Err(e)) => {
-			warn!(
-				"watch: could not list {} to record what was uploaded from it: {e}",
-				path.display()
-			);
-			uploads.mark_overflowed();
-		}
+}
+
+/// Forget `path` in `uploads`, once its removal reached the container.
+fn forget(uploads: &Mutex<Uploads>, path: &Path) {
+	if let Ok(mut uploads) = uploads.lock() {
+		uploads.forget(path);
 	}
 }
 

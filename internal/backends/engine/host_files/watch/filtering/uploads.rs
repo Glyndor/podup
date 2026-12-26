@@ -6,6 +6,8 @@ use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::backends::engine::host_files::watch::placement::RuleShape;
+
 /// Most paths one rule remembers. Past it the record stops growing and is
 /// marked as overflowed, so the resync can no longer name every deletion it
 /// missed.
@@ -119,15 +121,39 @@ impl Uploads {
 		}
 	}
 
+	/// Forget `path` alone, keeping the paths under it.
+	pub(in crate::backends::engine::host_files::watch) fn forget_exact(&mut self, path: &Path) {
+		self.paths.remove(path);
+	}
+
 	/// True when `path` is remembered.
+	#[cfg(test)]
 	pub(in crate::backends::engine::host_files::watch) fn contains(&self, path: &Path) -> bool {
 		self.paths.contains(path)
 	}
 
-	/// Mark the record as incomplete: some upload could not be recorded, so the
-	/// next overflow names the rule as one whose deletions may be missing.
-	pub(in crate::backends::engine::host_files::watch) fn mark_overflowed(&mut self) {
-		self.overflowed = true;
+	/// Remember what one upload sent: each entry of its archive, as the packer
+	/// wrote it, mapped to the host path it came from. The host is not read, so a
+	/// file that was packed and deleted since is still remembered. For a
+	/// directory rule the entries are relative to `root`; a single-file rule's
+	/// one entry is `root` itself. The root directory is never remembered.
+	pub(in crate::backends::engine::host_files::watch) fn remember_sent(
+		&mut self,
+		root: &Path,
+		shape: RuleShape,
+		sent: &[String],
+	) {
+		for entry in sent {
+			let host = match shape {
+				RuleShape::File => root.to_path_buf(),
+				RuleShape::Directory if entry.is_empty() => continue,
+				RuleShape::Directory => root.join(entry),
+			};
+			if matches!(shape, RuleShape::Directory) && host == root {
+				continue;
+			}
+			self.remember(&host);
+		}
 	}
 
 	/// The remembered paths, in path order.

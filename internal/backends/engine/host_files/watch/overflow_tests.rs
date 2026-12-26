@@ -300,8 +300,9 @@ async fn a_failed_removal_keeps_the_path_for_the_next_overflow() {
 		.into_iter()
 		.filter(|argv| argv.first().map(String::as_str) == Some("rm"))
 		.count();
+	// Each overflow tries the batch, then the path alone once: two `rm`s each.
 	assert_eq!(
-		removals, 2,
+		removals, 4,
 		"the second overflow did not try the removal again"
 	);
 }

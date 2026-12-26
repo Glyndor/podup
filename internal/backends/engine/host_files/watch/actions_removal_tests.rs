@@ -78,6 +78,7 @@ async fn removing_a_directory_entry_issues_a_recursive_delete() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await
 		.unwrap();
@@ -118,6 +119,7 @@ async fn removing_the_rule_target_directory_is_refused() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await
 		.unwrap_err()
@@ -182,6 +184,7 @@ async fn removing_a_directory_containing_a_mount_is_refused() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await
 		.expect_err("a recursive delete must not reach a descendant mount");
@@ -220,6 +223,7 @@ async fn a_removal_reaching_a_volumes_from_mount_is_refused() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await;
 	assert!(
@@ -258,6 +262,7 @@ async fn a_removal_under_volumes_from_without_a_mount_beneath_it_still_runs() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await
 		.unwrap();
@@ -297,6 +302,7 @@ async fn a_removal_under_an_unresolved_volumes_from_reference_is_refused() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await;
 	assert!(
@@ -333,6 +339,7 @@ async fn a_sibling_mount_does_not_block_directory_removal() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await
 		.unwrap();
@@ -364,6 +371,7 @@ async fn a_denied_removal_reports_the_exit_status() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await
 		.expect_err("a removal that exits with status 1 was reported as done")
@@ -400,6 +408,7 @@ async fn a_removal_under_a_container_reference_is_refused_as_inherited() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await
 		.expect_err("a recursive delete under a container reference was not refused")
@@ -433,6 +442,7 @@ async fn removing_the_root_of_a_rule_is_refused_for_any_spelling_of_the_target()
 				RuleShape::Directory,
 				Ok(SyncOp::Remove),
 				None,
+				&Default::default(),
 			)
 			.await
 			.expect_err("the removal of the rule's root was not refused")
@@ -468,6 +478,7 @@ async fn removing_the_file_of_a_single_file_rule_deletes_the_target_file() {
 			RuleShape::File,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await
 		.unwrap();
@@ -506,6 +517,7 @@ async fn a_removal_that_would_write_back_runs_nothing() {
 			RuleShape::Directory,
 			Ok(SyncOp::Remove),
 			None,
+			&Default::default(),
 		)
 		.await
 		.unwrap();

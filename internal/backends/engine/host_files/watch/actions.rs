@@ -73,6 +73,7 @@ impl Engine {
 		mounts: &[EffectiveMount],
 		watched_root: &Path,
 		filter: Option<&RuleFilter>,
+		uploads: &Arc<Mutex<Uploads>>,
 	) -> Result<()> {
 		let SyncPlacement {
 			entry_name,
@@ -177,8 +178,16 @@ impl Engine {
 		// was sent). `watch` used to have its own copy of this PUT, which is how
 		// the two drifted apart and left sync unfixed on Podman 6.
 		let uploaded_kind = crate::engine::copy::uploaded_entry_kind(changed, false);
-		self.put_archive_verified(container, &dest_dir, &entry_name, packed, uploaded_kind)
-			.await?;
+		let landed = self
+			.put_archive_verified(container, &dest_dir, &entry_name, packed, uploaded_kind)
+			.await;
+		// The record holds what the archive carried, not what the host holds now: a
+		// file packed and deleted since is in the container. A lost answer may hide an
+		// archive that landed, so it is remembered too; only a refusal is not.
+		if let (true, Ok(mut record)) = (landed.may_have_landed, uploads.lock()) {
+			record.remember_sent(root, shape, &landed.sent);
+		}
+		landed.outcome?;
 
 		info!("synced {} -> {target}", changed.display());
 		Ok(())
@@ -400,41 +409,6 @@ impl Engine {
 				..entry.clone()
 			})
 			.collect()
-	}
-
-	/// The running replicas of `service_name` as (container name, container id),
-	/// in replica order. `None` when the listing fails.
-	pub(in crate::backends::engine::host_files::watch) async fn live_replica_ids(
-		&self,
-		service_name: &str,
-	) -> Option<Vec<(String, String)>> {
-		let entries = match self.project_container_entries().await {
-			Ok(entries) => entries,
-			Err(e) => {
-				debug!("watch: listing the replicas of {service_name} failed: {e}");
-				return None;
-			}
-		};
-		let mut live: Vec<(String, String)> = entries
-			.into_iter()
-			.filter(|entry| {
-				let one_off = entry
-					.labels
-					.get("podup.oneoff")
-					.is_some_and(|v| v == "true");
-				let service = entry.labels.get("podup.service").map(String::as_str);
-				entry.state.eq_ignore_ascii_case("running")
-					&& !one_off
-					&& service == Some(service_name)
-			})
-			.filter_map(|entry| {
-				let name = entry.names.first()?.trim_start_matches('/').to_string();
-				Some((name, entry.id))
-			})
-			.collect();
-		// The same replica order as `watched_replica_names`.
-		live.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
-		Some(live)
 	}
 
 	/// The running containers a rule of `service` acts on as the project lists

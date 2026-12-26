@@ -15,10 +15,7 @@ use tokio::sync::Notify;
 
 use crate::compose::types::{WatchAction, WatchRule};
 
-use super::{
-	enqueue, record_upload, should_enqueue, sync_op_for, touches_rules, RuleEntry, RuleFilter,
-	SyncOp, Uploads,
-};
+use super::{enqueue, should_enqueue, sync_op_for, touches_rules, RuleEntry, SyncOp};
 
 fn ok_event(kind: EventKind) -> notify::Result<notify::Event> {
 	Ok(notify::Event::new(kind))
@@ -462,111 +459,6 @@ fn a_sibling_sharing_the_rule_name_as_a_prefix_is_not_touched() {
 	assert!(touches_rules(&event_on("/p/src/a.rs"), &roots));
 }
 
-/// A walk of an uploaded directory that fails leaves the record incomplete, so
-/// the next overflow names the rule, and the directory itself is still kept.
-#[test]
-fn a_failed_walk_marks_the_upload_record_incomplete() {
-	let entry = make_entry("web", "/p/src", WatchAction::Sync, true);
-	let filter = RuleFilter::for_rule(&entry, std::path::Path::new("/p"));
-	let mut uploads = Uploads::default();
-	let mut warned = std::collections::HashSet::new();
-	let failed = Some(Err(std::io::Error::other("a directory vanished")));
-	record_upload(
-		&mut uploads,
-		&filter,
-		&mut warned,
-		std::path::Path::new("/p/src"),
-		std::path::Path::new("/p/src/tree"),
-		failed,
-	);
-	assert!(uploads.overflowed());
-	assert_eq!(
-		uploads.snapshot(),
-		vec![std::path::PathBuf::from("/p/src/tree")]
-	);
-}
-
-/// An uploaded directory is remembered with the entries under it, so its
-/// removal is one removal. The rule's own root directory is not remembered,
-/// and a single-file root is.
-#[test]
-fn an_uploaded_directory_is_remembered_below_the_rule_root() {
-	let entry = make_entry("web", "/p/src", WatchAction::Sync, true);
-	let filter = RuleFilter::for_rule(&entry, std::path::Path::new("/p"));
-	let mut warned = std::collections::HashSet::new();
-	let mut uploads = Uploads::default();
-	record_upload(
-		&mut uploads,
-		&filter,
-		&mut warned,
-		std::path::Path::new("/p/src"),
-		std::path::Path::new("/p/src/d"),
-		Some(Ok(vec![std::path::PathBuf::from("/p/src/d/a")])),
-	);
-	assert_eq!(
-		uploads.snapshot(),
-		vec![
-			std::path::PathBuf::from("/p/src/d"),
-			std::path::PathBuf::from("/p/src/d/a"),
-		]
-	);
-
-	let mut root = Uploads::default();
-	record_upload(
-		&mut root,
-		&filter,
-		&mut warned,
-		std::path::Path::new("/p/src"),
-		std::path::Path::new("/p/src"),
-		Some(Ok(vec![std::path::PathBuf::from("/p/src/a")])),
-	);
-	assert_eq!(root.snapshot(), vec![std::path::PathBuf::from("/p/src/a")]);
-
-	let mut file_rule = Uploads::default();
-	record_upload(
-		&mut file_rule,
-		&filter,
-		&mut warned,
-		std::path::Path::new("/p/src"),
-		std::path::Path::new("/p/src"),
-		None,
-	);
-	assert_eq!(
-		file_rule.snapshot(),
-		vec![std::path::PathBuf::from("/p/src")]
-	);
-}
-
-/// The entries of one upload share one set of legacy-pattern warnings, so a
-/// legacy pattern that matches several of them warns once.
-#[test]
-fn an_upload_warns_once_about_a_legacy_pattern_it_matches_many_times() {
-	let mut entry = make_entry("web", "/p/src", WatchAction::Sync, true);
-	entry.rule.ignore = vec!["src/gen/".to_string()];
-	let filter = RuleFilter::for_rule(&entry, std::path::Path::new("/p"));
-	let mut warned = std::collections::HashSet::new();
-	let mut uploads = Uploads::default();
-	let below: Vec<std::path::PathBuf> = (0..3)
-		.map(|i| std::path::PathBuf::from(format!("/p/src/gen/f{i}")))
-		.collect();
-	record_upload(
-		&mut uploads,
-		&filter,
-		&mut warned,
-		std::path::Path::new("/p/src"),
-		std::path::Path::new("/p/src/gen"),
-		Some(Ok(below)),
-	);
-	assert_eq!(
-		uploads.snapshot(),
-		vec![std::path::PathBuf::from("/p/src/gen")]
-	);
-	assert_eq!(
-		warned,
-		std::collections::HashSet::from([("web".to_string(), "src/gen/".to_string())])
-	);
-}
-
 /// The kernel's overflow signal names no path, and still wakes the loop.
 #[test]
 fn an_overflow_event_without_a_path_concerns_the_rules() {
@@ -574,29 +466,6 @@ fn an_overflow_event_without_a_path_concerns_the_rules() {
 	let roots = [(std::path::PathBuf::from("/p/src"), RuleShape::Directory)];
 	let rescan = Ok(notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan));
 	assert!(touches_rules(&rescan, &roots));
-}
-
-/// A host name that is not valid UTF-8 is not sent by the packer, so the upload
-/// record does not hold it: the recovery would otherwise remove its lossy name
-/// from the container.
-#[cfg(unix)]
-#[test]
-fn a_name_the_packer_refuses_is_not_recorded_as_uploaded() {
-	use std::os::unix::ffi::OsStrExt;
-	let entry = make_entry("web", "src", WatchAction::Sync, true);
-	let filter = RuleFilter::for_rule(&entry, std::path::Path::new("/p"));
-	let mut warned = std::collections::HashSet::new();
-	let mut uploads = Uploads::default();
-	let refused = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"/p/src/\xff.txt"));
-	record_upload(
-		&mut uploads,
-		&filter,
-		&mut warned,
-		std::path::Path::new("/p/src"),
-		&refused,
-		None,
-	);
-	assert!(uploads.snapshot().is_empty(), "{:?}", uploads.snapshot());
 }
 
 /// A rename that moves a file into a rule's directory touches the rule: one of

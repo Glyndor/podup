@@ -43,6 +43,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use tracing::debug;
 
@@ -55,8 +56,9 @@ use crate::error::{ComposeError, Result};
 use crate::backends::engine::host_files::watch::actions::entry_is_unsyncable;
 use crate::backends::engine::host_files::watch::events;
 use crate::backends::engine::host_files::watch::filtering::ignore_filter::RuleFilter;
+use crate::backends::engine::host_files::watch::filtering::uploads::Uploads;
 use crate::backends::engine::host_files::watch::placement::{
-	join_container_path, normalise_container_path, plan_remove_placement, RuleShape,
+	join_container_path, normalise_container_path, plan_remove_placement, RuleShape, SyncPlacement,
 };
 use crate::backends::engine::host_files::watch::Engine;
 
@@ -319,17 +321,14 @@ impl Engine {
 				entry.shape,
 				op,
 				Some(&RuleFilter::for_rule(entry, &self.base_dir)),
+				&entry.uploads,
 			)
 			.await;
-		// The record of uploads follows what reached the container: a removal
-		// forgets the path, an upload remembers it for a later overflow resync.
-		if result.is_ok() {
-			if removed {
-				if let Ok(mut uploads) = entry.uploads.lock() {
-					uploads.forget(path);
-				}
-			} else {
-				self.remember_upload(entry, path).await;
+		// The record of uploads follows what reached the container: an upload
+		// remembers what it sent (in the sync), a removal forgets the path.
+		if result.is_ok() && removed {
+			if let Ok(mut uploads) = entry.uploads.lock() {
+				uploads.forget(path);
 			}
 		}
 		result
@@ -368,6 +367,7 @@ impl Engine {
 		shape: RuleShape,
 		op: std::result::Result<events::SyncOp, std::io::Error>,
 		filter: Option<&RuleFilter>,
+		uploads: &Arc<Mutex<Uploads>>,
 	) -> Result<()> {
 		match op {
 			Ok(events::SyncOp::Upload) => {
@@ -380,47 +380,15 @@ impl Engine {
 					mounts,
 					watched_root,
 					filter,
+					uploads,
 				)
 				.await
 			}
 			Ok(events::SyncOp::Remove) => {
-				// Compute the placement with the same function the `rm`
-				// below uses, so the guard and the operation always look at
-				// the same container path. Computing the guard from
-				// `plan_sync_placement` and the `rm` from
-				// `plan_remove_placement` would let a future divergence
-				// between the two slip an unsafe `rm` through.
+				// The guard and the `rm` share one placement, so they cannot disagree.
 				let placement = plan_remove_placement(shape, root, changed, target);
-				let container_path = join_container_path(&placement);
-				if let Some(host) = writes_back(mounts, &container_path, watched_root) {
-					debug!(
-						"skip removal of {container_path}: it is bind-mounted back to {}",
-						host.display()
-					);
+				if removal_guard(&placement, shape, mounts, watched_root)?.is_none() {
 					return Ok(());
-				}
-				// Recursive deletion must not cross a mount boundary, even when
-				// that mount's host source is outside the watched tree. Compare
-				// container components, not host Path syntax (also on Windows).
-				let normalised = normalise_container_path("/", &container_path);
-				let removed_parts = path_components(&normalised);
-				if matches!(shape, RuleShape::Directory)
-					&& mounts.iter().any(|mount| {
-						let target = normalise_container_path("/", &mount.target);
-						path_components(&target).starts_with(&removed_parts)
-					}) {
-					return Err(ComposeError::Watch(
-						"sync: refusing to remove a directory containing a mount".into(),
-					));
-				}
-				// A volumes_from reference this file does not resolve may bring a
-				// bind mount under the directory, which the check above cannot see.
-				if matches!(shape, RuleShape::Directory) {
-					if let Some(reference) = mounts.iter().find_map(|m| m.unresolved.as_deref()) {
-						return Err(ComposeError::Watch(format!(
-							"sync: refusing to remove a directory that may contain a mount inherited through volumes_from: {reference}"
-						)));
-					}
 				}
 				self.remove_from_container(container, placement, changed)
 					.await
@@ -431,6 +399,55 @@ impl Engine {
 			))),
 		}
 	}
+}
+
+/// The container path a removal of `placement` deletes, after the guards that keep
+/// it inside the rule's mapped area: the rule's own target and anything that would
+/// cross a mount are refused. `None` when the path is bind-mounted back into the
+/// watched tree, so the removal is skipped.
+pub(in crate::backends::engine::host_files::watch) fn removal_guard(
+	placement: &SyncPlacement,
+	shape: RuleShape,
+	mounts: &[EffectiveMount],
+	watched_root: &Path,
+) -> Result<Option<String>> {
+	let container_path = join_container_path(placement);
+	if container_path == "/" || container_path.trim() == placement.dest_dir.trim() {
+		return Err(ComposeError::Watch(format!(
+			"sync: refusing to remove the rule target directory {container_path}"
+		)));
+	}
+	if let Some(host) = writes_back(mounts, &container_path, watched_root) {
+		debug!(
+			"skip removal of {container_path}: it is bind-mounted back to {}",
+			host.display()
+		);
+		return Ok(None);
+	}
+	// Recursive deletion must not cross a mount boundary, even when
+	// that mount's host source is outside the watched tree. Compare
+	// container components, not host Path syntax (also on Windows).
+	let normalised = normalise_container_path("/", &container_path);
+	let removed_parts = path_components(&normalised);
+	if matches!(shape, RuleShape::Directory)
+		&& mounts.iter().any(|mount| {
+			let target = normalise_container_path("/", &mount.target);
+			path_components(&target).starts_with(&removed_parts)
+		}) {
+		return Err(ComposeError::Watch(
+			"sync: refusing to remove a directory containing a mount".into(),
+		));
+	}
+	// A volumes_from reference this file does not resolve may bring a
+	// bind mount under the directory, which the check above cannot see.
+	if matches!(shape, RuleShape::Directory) {
+		if let Some(reference) = mounts.iter().find_map(|m| m.unresolved.as_deref()) {
+			return Err(ComposeError::Watch(format!(
+	"sync: refusing to remove a directory that may contain a mount inherited through volumes_from: {reference}"
+)));
+		}
+	}
+	Ok(Some(container_path))
 }
 
 // ---------------------------------------------------------------------------

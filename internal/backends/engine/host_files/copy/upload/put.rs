@@ -43,6 +43,7 @@ use super::super::Engine;
 use super::verify::{LandedFailure, SentKind};
 use super::{super::join_archive_path, verify};
 use crate::error::{ComposeError, Result};
+use crate::libpod::error::PodmanError;
 use crate::libpod::urlencoded;
 use crate::libpod::API_PREFIX;
 
@@ -58,7 +59,7 @@ impl Engine {
 		entry: &str,
 		packed: PackedStream,
 		uploaded_kind: Option<SentKind>,
-	) -> Result<()> {
+	) -> ArchiveUpload {
 		let path = archive_put_path(container, dir);
 		let verify_path = (!entry.is_empty()).then(|| {
 			format!(
@@ -114,12 +115,16 @@ impl Engine {
 		// tar that was still closed properly, and the receiver answered 2xx to
 		// what it was given: it is reported, not confirmed.
 		if put_result.is_ok() {
-			return match pack_outcome(producer).await {
+			let (sent, pack) = pack_outcome(producer).await;
+			let outcome = match pack {
 				Err(_) if receiver_dropped.load(std::sync::atomic::Ordering::Relaxed) => Ok(()),
-				Err(e) => Err(e),
-				Ok(_) => Ok(()),
+				other => other,
 			};
+			return ArchiveUpload::new(paths_of(&sent), true, outcome);
 		}
+		// A refusal from the daemon took none of the archive; anything else may have
+		// landed in part or in full.
+		let refused = matches!(&put_result, Err(PodmanError::Api { .. }));
 
 		// The PUT errored (IncompleteMessage or something worse). Wait for
 		// the pack task to finish and report its outcome: a pack error
@@ -127,25 +132,24 @@ impl Engine {
 		// because the body stream may have been cut mid-flight and the
 		// destination will not match, so the "did not land" message would
 		// mask the original cause (a permission denied, a vanished file).
-		let sent = match pack_outcome(producer).await {
-			Ok(sent) => sent,
-			Err(e) => {
-				// Pack errored; the PUT body's outcome is no longer useful.
-				// Drop the PUT result and surface the pack error.
-				drop(put_result);
-				return Err(e);
-			}
-		};
+		let (sent, pack) = pack_outcome(producer).await;
+		if let Err(e) = pack {
+			// Pack errored; the PUT body's outcome is no longer useful. Drop the PUT
+			// result and surface the pack error.
+			drop(put_result);
+			return ArchiveUpload::new(paths_of(&sent), !refused, Err(e));
+		}
 
 		// Pack succeeded. Now look at the PUT.
+		let sent_paths = paths_of(&sent);
 		let err = match put_result {
-			Ok(()) => return Ok(()),
+			Ok(()) => return ArchiveUpload::new(sent_paths, true, Ok(())),
 			Err(e) => e,
 		};
 		// Only the Podman-6 apply-then-close is recoverable; any other error is a
 		// genuine failure and propagates unchanged.
 		if !err.is_incomplete_message() {
-			return Err(ComposeError::Podman(err));
+			return ArchiveUpload::new(sent_paths, !refused, Err(ComposeError::Podman(err)));
 		}
 		let landed: std::result::Result<(), LandedFailure> = match (&verify_path, &expected) {
 			(Some(p), Some(want)) => {
@@ -204,7 +208,7 @@ impl Engine {
 			_ => self.tree_landed(container, dir, sent).await,
 		};
 		let failure = match landed {
-			Ok(()) => return Ok(()),
+			Ok(()) => return ArchiveUpload::new(sent_paths, true, Ok(())),
 			Err(failure) => failure,
 		};
 		// The upload finished but its result could not be confirmed. Say what
@@ -215,11 +219,41 @@ impl Engine {
 		// can sit in the destination for a moment before the runtime
 		// cleans them up.
 		let detail = verify::format_landed_failure(&failure, dir);
-		Err(ComposeError::Copy(format!(
-			"the upload to {dir} could not be confirmed: the container runtime closed the \
+		ArchiveUpload::new(
+			sent_paths,
+			true,
+			Err(ComposeError::Copy(format!(
+				"the upload to {dir} could not be confirmed: the container runtime closed the \
 			 connection without a response, and {detail}. The copy may or may not have landed; \
 			 check {dir} in the container."
-		)))
+			))),
+		)
+	}
+}
+
+/// The paths of the entries of a packed archive.
+fn paths_of(sent: &[verify::SentEntry]) -> Vec<String> {
+	sent.iter().map(|entry| entry.path.clone()).collect()
+}
+
+/// What one archive upload carried and what became of it.
+pub(in crate::backends::engine) struct ArchiveUpload {
+	/// The paths of the entries the archive carried, as packed: what the
+	/// container may hold from this upload, whatever the host holds now.
+	pub(in crate::backends::engine) sent: Vec<String>,
+	/// False only when the daemon refused the archive, so none of it was taken.
+	pub(in crate::backends::engine) may_have_landed: bool,
+	/// Whether the upload is confirmed.
+	pub(in crate::backends::engine) outcome: Result<()>,
+}
+
+impl ArchiveUpload {
+	fn new(sent: Vec<String>, may_have_landed: bool, outcome: Result<()>) -> Self {
+		Self {
+			sent,
+			may_have_landed,
+			outcome,
+		}
 	}
 }
 
@@ -248,11 +282,12 @@ pub(in crate::backends::engine) fn archive_put_path(container: &str, dir: &str) 
 /// message a truncated upload would otherwise produce.
 async fn pack_outcome(
 	producer: tokio::task::JoinHandle<super::super::pack::transport::PackOutcome>,
-) -> Result<Vec<verify::SentEntry>> {
-	let outcome = producer
-		.await
-		.map_err(|e| ComposeError::Build(format!("cp: archive pack task: {e}")))?;
-	let (sent, result) = outcome;
-	result?;
-	Ok(sent)
+) -> (Vec<verify::SentEntry>, Result<()>) {
+	match producer.await {
+		Ok((sent, result)) => (sent, result),
+		Err(e) => (
+			Vec::new(),
+			Err(ComposeError::Build(format!("cp: archive pack task: {e}"))),
+		),
+	}
 }
