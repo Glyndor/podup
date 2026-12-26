@@ -1,11 +1,22 @@
 use super::*;
 use crate::backends::engine::workload::container::host::published_ports::tests::{
-	free_port, is_bound, on_free_port, Attempt,
+	free_port, is_bound, on_free_port, refused_pick, Attempt,
 };
+use crate::error::ComposeError;
 
 /// The create body of one service publishing `ports`, against a daemon that
 /// answers the inspect of `proj-web-1` with `inspect` (absent when `None`).
 async fn create_body(ports: &str, inspect: Option<String>) -> serde_json::Value {
+	try_create_body(ports, inspect)
+		.await
+		.expect("create_and_start must succeed against the fake socket")
+}
+
+/// The same create, with the error of the create returned instead of a panic.
+async fn try_create_body(
+	ports: &str,
+	inspect: Option<String>,
+) -> crate::error::Result<serde_json::Value> {
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.ends_with("/containers/proj-web-1/json") {
 			match &inspect {
@@ -41,10 +52,9 @@ async fn create_body(ports: &str, inspect: Option<String>) -> serde_json::Value 
 			true,
 			&std::collections::BTreeMap::new(),
 		)
-		.await
-		.expect("create_and_start must succeed against the fake socket");
+		.await?;
 	let bodies = fake.bodies.lock().unwrap().clone();
-	decode_create_body(&bodies)
+	Ok(decode_create_body(&bodies))
 }
 
 /// A range that publishes one container port sends one mapping, on a port of
@@ -52,20 +62,29 @@ async fn create_body(ports: &str, inspect: Option<String>) -> serde_json::Value 
 #[tokio::test]
 #[cfg(unix)]
 async fn a_host_range_on_one_container_port_publishes_one_port_of_it() {
-	let first = free_port().await;
-	let last = first + 2;
-	let body = create_body(&format!("127.0.0.1:{first}-{last}:80"), None).await;
-	let mappings = body["portmappings"]
-		.as_array()
-		.expect("portmappings must be an array");
-	assert_eq!(mappings.len(), 1, "{mappings:?}");
-	let host_port = mappings[0]["host_port"].as_u64().expect("a host port");
-	assert!(
-		(u64::from(first)..=u64::from(last)).contains(&host_port),
-		"{host_port}"
-	);
-	assert_eq!(mappings[0]["container_port"], 80);
-	assert_eq!(mappings[0]["host_ip"], "127.0.0.1");
+	// One port of the range must be free: another test of this run may take some.
+	on_free_port(|first| async move {
+		let last = first + 2;
+		let body = match try_create_body(&format!("127.0.0.1:{first}-{last}:80"), None).await {
+			Ok(body) => body,
+			Err(error) => {
+				return refused_pick(error, first..=last, &[first, first + 1, last], 1).await
+			}
+		};
+		let mappings = body["portmappings"]
+			.as_array()
+			.expect("portmappings must be an array");
+		assert_eq!(mappings.len(), 1, "{mappings:?}");
+		let host_port = mappings[0]["host_port"].as_u64().expect("a host port");
+		assert!(
+			(u64::from(first)..=u64::from(last)).contains(&host_port),
+			"{host_port}"
+		);
+		assert_eq!(mappings[0]["container_port"], 80);
+		assert_eq!(mappings[0]["host_ip"], "127.0.0.1");
+		Attempt::Held
+	})
+	.await;
 }
 
 /// The port the container being replaced publishes in the range is taken again
@@ -257,14 +276,15 @@ async fn a_range_with_every_port_taken_is_refused_before_the_create() {
 	);
 }
 
-/// A range skips a single host port that another service of the project names,
-/// though nothing binds that port yet: web's range never takes api's port.
-#[tokio::test]
-#[cfg(unix)]
-async fn a_range_skips_a_single_port_another_service_names() {
-	let first = free_port().await;
-	let last = first + 2;
-	let fake = fake_podman::start(move |method, target| {
+/// Creates `web` on the range `first`..=`last`, while `api` names `api_port` in
+/// the same project without starting it. Gives the body of web's create, or its
+/// error.
+async fn web_create_beside_api(
+	first: u16,
+	last: u16,
+	api_port: u16,
+) -> crate::error::Result<serde_json::Value> {
+	let fake = fake_podman::start(|method, target| {
 		if method == "GET" && target.contains("/json") {
 			(404, r#"{"message":"no such container"}"#.to_string())
 		} else if method == "GET" && target.contains("/containers/json") {
@@ -277,7 +297,7 @@ async fn a_range_skips_a_single_port_another_service_names() {
 	});
 	let engine = engine_for(&fake);
 	let file = crate::compose::parse_str(&format!(
-		"services:\n  web:\n    image: example/web:1\n    ports:\n      - \"127.0.0.1:{first}-{last}:80\"\n  api:\n    image: example/api:1\n    ports:\n      - \"{first}:3000\"\n"
+		"services:\n  web:\n    image: example/web:1\n    ports:\n      - \"127.0.0.1:{first}-{last}:80\"\n  api:\n    image: example/api:1\n    ports:\n      - \"{api_port}:3000\"\n"
 	))
 	.expect("compose must parse");
 	let web = file.services.get("web").unwrap().clone();
@@ -290,15 +310,135 @@ async fn a_range_skips_a_single_port_another_service_names() {
 			false,
 			&std::collections::BTreeMap::new(),
 		)
-		.await
-		.expect("the create succeeds");
+		.await?;
 	let bodies = fake.bodies.lock().unwrap().clone();
-	let body = decode_create_body(&bodies);
-	let host_port = body["portmappings"][0]["host_port"]
-		.as_u64()
-		.expect("a host port");
-	assert!(
-		(u64::from(first) + 1..=u64::from(last)).contains(&host_port),
-		"web took {host_port}, which api names: {body}"
-	);
+	Ok(decode_create_body(&bodies))
+}
+
+/// A range skips a single host port that another service of the project names,
+/// though nothing binds that port yet: web's range never takes api's port.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_range_skips_a_single_port_another_service_names() {
+	// The range needs one of its two ports after the named one to be free: another
+	// test of this run may take them meanwhile.
+	on_free_port(|first| async move {
+		let last = first + 2;
+		let body = match web_create_beside_api(first, last, first).await {
+			Ok(body) => body,
+			Err(error) => return refused_pick(error, first..=last, &[first + 1, last], 1).await,
+		};
+		let host_port = body["portmappings"][0]["host_port"]
+			.as_u64()
+			.expect("a host port");
+		if (u64::from(first) + 1..=u64::from(last)).contains(&host_port) {
+			return Attempt::Held;
+		}
+		Attempt::Wrong(format!("web took {host_port}, which api names: {body}"))
+	})
+	.await;
+}
+
+/// A range skips the middle host port of its three when another service names
+/// it: web gets its first or its last port, never the named one.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_range_skips_the_middle_port_another_service_names() {
+	// The range needs its first and its last port to be free: another test of this
+	// run may take them meanwhile.
+	on_free_port(|first| async move {
+		let last = first + 2;
+		let body = match web_create_beside_api(first, last, first + 1).await {
+			Ok(body) => body,
+			Err(error) => return refused_pick(error, first..=last, &[first, last], 1).await,
+		};
+		let host_port = body["portmappings"][0]["host_port"]
+			.as_u64()
+			.expect("a host port");
+		if host_port == u64::from(first) || host_port == u64::from(last) {
+			return Attempt::Held;
+		}
+		Attempt::Wrong(format!("web took {host_port}, which api names: {body}"))
+	})
+	.await;
+}
+
+/// Holds the loopback ports `first..=last`, or gives `None` when one of them is taken.
+async fn hold_all(first: u16, last: u16) -> Option<Vec<tokio::net::TcpListener>> {
+	let mut held = Vec::new();
+	for port in first..=last {
+		held.push(
+			tokio::net::TcpListener::bind(("127.0.0.1", port))
+				.await
+				.ok()?,
+		);
+	}
+	Some(held)
+}
+
+/// The exhaustion error that the range `first..=last` gives when no port of it is free.
+fn exhausted(first: u16, last: u16) -> ComposeError {
+	ComposeError::InvalidPort(format!(
+		"no free host port in {first}-{last} for container port 80/tcp"
+	))
+}
+
+#[tokio::test]
+async fn an_unrelated_create_error_is_a_wrong_answer_even_with_every_port_held() {
+	on_free_port(|first| async move {
+		let Some(_held) = hold_all(first, first + 2).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		let error = ComposeError::InvalidPort("an unrelated refusal".to_string());
+		match refused_pick(error, first..=first + 2, &[first, first + 1, first + 2], 1).await {
+			Attempt::Wrong(_) => Attempt::Held,
+			_ => Attempt::Wrong("an unrelated error was not a wrong answer".to_string()),
+		}
+	})
+	.await;
+}
+
+#[tokio::test]
+async fn an_exhaustion_error_with_every_port_held_is_taken_meanwhile() {
+	on_free_port(|first| async move {
+		let Some(_held) = hold_all(first, first + 2).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		match refused_pick(
+			exhausted(first, first + 2),
+			first..=first + 2,
+			&[first, first + 1, first + 2],
+			1,
+		)
+		.await
+		{
+			Attempt::TakenMeanwhile => Attempt::Held,
+			_ => Attempt::Wrong(
+				"an exhaustion with every port held was not taken meanwhile".to_string(),
+			),
+		}
+	})
+	.await;
+}
+
+#[tokio::test]
+async fn an_exhaustion_error_with_a_port_free_is_a_wrong_answer() {
+	on_free_port(|first| async move {
+		let Some(_held) = hold_all(first, first + 1).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		match refused_pick(
+			exhausted(first, first + 2),
+			first..=first + 2,
+			&[first, first + 1, first + 2],
+			1,
+		)
+		.await
+		{
+			Attempt::Wrong(_) => Attempt::Held,
+			Attempt::TakenMeanwhile => Attempt::TakenMeanwhile,
+			Attempt::Held => Attempt::Wrong("a refusal was held".to_string()),
+		}
+	})
+	.await;
 }

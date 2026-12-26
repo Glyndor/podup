@@ -1,5 +1,6 @@
 use super::*;
 use crate::compose::types::PortMapping;
+use crate::error::ComposeError;
 
 /// A loopback port held by a listener for as long as the listener lives.
 pub(super) async fn held_port() -> (tokio::net::TcpListener, u16) {
@@ -20,6 +21,35 @@ pub(in crate::backends::engine::workload::container) async fn is_bound(port: u16
 	tokio::net::TcpListener::bind(("127.0.0.1", port))
 		.await
 		.is_err()
+}
+
+/// A create that failed with `error` while `needed` of the `eligible` ports were
+/// expected to be free. Only the exhaustion error of `range` may be retried: it is
+/// taken meanwhile when fewer of `eligible` are free now, a wrong answer while
+/// enough are free. Any other error is a wrong answer at once.
+pub(in crate::backends::engine::workload::container) async fn refused_pick(
+	error: ComposeError,
+	range: std::ops::RangeInclusive<u16>,
+	eligible: &[u16],
+	needed: usize,
+) -> Attempt {
+	let exhausted = ["80/tcp", "443/tcp"].iter().any(|port| {
+		matches!(&error, ComposeError::InvalidPort(message)
+			if *message == format!("no free host port in {}-{} for container port {port}", range.start(), range.end()))
+	});
+	if !exhausted {
+		return Attempt::Wrong(format!("unexpected create failure: {error}"));
+	}
+	let mut free = 0;
+	for port in eligible {
+		free += usize::from(!is_bound(*port).await);
+	}
+	if free < needed {
+		return Attempt::TakenMeanwhile;
+	}
+	Attempt::Wrong(format!(
+		"the pick of {needed} of {range:?} was refused with {free} free of {eligible:?}"
+	))
 }
 
 /// What one attempt of [`on_free_port`] found.
@@ -128,6 +158,8 @@ async fn the_lowest_free_port_is_picked_when_nothing_was_published_before() {
 
 #[tokio::test]
 async fn the_port_the_replaced_container_publishes_is_kept_while_free() {
+	// The replaced container is running, so its port is returned without a probe:
+	// no port of the range has to be free for this test.
 	let first = free_port().await;
 	let last = first + 2;
 	let ports = parsed(&format!("127.0.0.1:{first}-{last}:80"));
@@ -225,20 +257,24 @@ async fn a_running_previous_container_keeps_its_port_without_a_probe() {
 
 #[tokio::test]
 async fn two_ranges_of_one_container_do_not_share_a_host_port() {
-	let first = free_port().await;
-	let mut ports = parsed(&format!("127.0.0.1:{first}-{}:80", first + 2));
-	ports.extend(parsed(&format!("127.0.0.1:{first}-{}:443", first + 2)));
-	let chosen = choose_range_ports(
-		&no_claims(),
-		"proj-web-1",
-		ports,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_eq!(chosen.len(), 2, "{chosen:?}");
-	assert_ne!(chosen[0].host_port, chosen[1].host_port);
+	// Two ports of the range must be free: another test of this run may take some.
+	on_free_port(|first| async move {
+		let last = first + 2;
+		let mut ports = parsed(&format!("127.0.0.1:{first}-{last}:80"));
+		ports.extend(parsed(&format!("127.0.0.1:{first}-{last}:443")));
+		let claims = no_claims();
+		let none = std::collections::HashSet::new();
+		let chosen = match choose_range_ports(&claims, "proj-web-1", ports, &[], &none).await {
+			Ok(chosen) => chosen,
+			Err(error) => {
+				return refused_pick(error, first..=last, &[first, first + 1, last], 2).await;
+			}
+		};
+		assert_eq!(chosen.len(), 2, "{chosen:?}");
+		assert_ne!(chosen[0].host_port, chosen[1].host_port);
+		Attempt::Held
+	})
+	.await;
 }
 
 #[tokio::test]
@@ -250,24 +286,14 @@ async fn two_containers_of_one_run_do_not_share_a_free_port() {
 		let claims = no_claims();
 		let web = parsed(&format!("127.0.0.1:{first}-{last}:80"));
 		let api = parsed(&format!("127.0.0.1:{first}-{last}:3000"));
-		let web = choose_range_ports(
-			&claims,
-			"proj-web-1",
-			web,
-			&[],
-			&std::collections::HashSet::new(),
-		)
-		.await
-		.unwrap();
-		let api = choose_range_ports(
-			&claims,
-			"proj-api-1",
-			api,
-			&[],
-			&std::collections::HashSet::new(),
-		)
-		.await
-		.unwrap();
+		let none = std::collections::HashSet::new();
+		let web = choose_range_ports(&claims, "proj-web-1", web, &[], &none)
+			.await
+			.unwrap();
+		let none = std::collections::HashSet::new();
+		let api = choose_range_ports(&claims, "proj-api-1", api, &[], &none)
+			.await
+			.unwrap();
 		let api_port = api[0].host_port.expect("a host port");
 		if web[0].host_port == Some(first)
 			&& api_port != first
@@ -288,26 +314,16 @@ async fn a_claim_is_given_back_with_its_container() {
 	on_free_port(|first| async move {
 		let claims = no_claims();
 		let web = parsed(&format!("127.0.0.1:{first}-{}:80", first + 2));
-		let web = choose_range_ports(
-			&claims,
-			"proj-web-1",
-			web,
-			&[],
-			&std::collections::HashSet::new(),
-		)
-		.await
-		.unwrap();
+		let none = std::collections::HashSet::new();
+		let web = choose_range_ports(&claims, "proj-web-1", web, &[], &none)
+			.await
+			.unwrap();
 		release_claims(&claims, "proj-web-1");
 		let api = parsed(&format!("127.0.0.1:{first}-{}:3000", first + 2));
-		let api = choose_range_ports(
-			&claims,
-			"proj-api-1",
-			api,
-			&[],
-			&std::collections::HashSet::new(),
-		)
-		.await
-		.unwrap();
+		let none = std::collections::HashSet::new();
+		let api = choose_range_ports(&claims, "proj-api-1", api, &[], &none)
+			.await
+			.unwrap();
 		if web[0].host_port == Some(first) && api[0].host_port == Some(first) {
 			return Attempt::Held;
 		}
@@ -378,34 +394,31 @@ async fn an_entry_without_a_range_passes_through_as_it_is() {
 /// the same run does not take it.
 #[tokio::test]
 async fn a_named_port_is_not_taken_by_the_range_of_another_service() {
-	let first = free_port().await;
-	let claims = no_claims();
-	let web = parsed(&format!("127.0.0.1:{first}:80"));
-	let web = choose_range_ports(
-		&claims,
-		"proj-web-1",
-		web,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_eq!(web[0].host_port, Some(first));
-	let api = parsed(&format!("127.0.0.1:{first}-{}:80", first + 2));
-	let api = choose_range_ports(
-		&claims,
-		"proj-api-1",
-		api,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_ne!(
-		api[0].host_port, web[0].host_port,
-		"the range took the port the other service names"
-	);
-	assert!((first + 1..=first + 2).contains(&api[0].host_port.expect("a host port")));
+	// The range needs one of the two ports after the named one to be free: another
+	// test of this run may take them meanwhile.
+	on_free_port(|first| async move {
+		let claims = no_claims();
+		let web = parsed(&format!("127.0.0.1:{first}:80"));
+		let none = std::collections::HashSet::new();
+		let web = choose_range_ports(&claims, "proj-web-1", web, &[], &none)
+			.await
+			.unwrap();
+		assert_eq!(web[0].host_port, Some(first));
+		let api = parsed(&format!("127.0.0.1:{first}-{}:80", first + 2));
+		let api = match choose_range_ports(&claims, "proj-api-1", api, &[], &none).await {
+			Ok(api) => api,
+			Err(error) => {
+				return refused_pick(error, first..=first + 2, &[first + 1, first + 2], 1).await;
+			}
+		};
+		assert_ne!(
+			api[0].host_port, web[0].host_port,
+			"the range took the port the other service names"
+		);
+		assert!((first + 1..=first + 2).contains(&api[0].host_port.expect("a host port")));
+		Attempt::Held
+	})
+	.await;
 }
 
 /// A range skips the host port that another entry of its own service names,
@@ -529,24 +542,24 @@ async fn a_range_without_host_address_is_probed_on_the_wildcard() {
 /// its candidate before it probes.
 #[tokio::test]
 async fn two_range_picks_awaited_together_get_different_ports() {
-	let first = free_port().await;
-	let claims = no_claims();
-	let none = std::collections::HashSet::new();
-	let web = choose_range_ports(
-		&claims,
-		"proj-web-1",
-		parsed(&format!("127.0.0.1:{first}-{}:80", first + 1)),
-		&[],
-		&none,
-	);
-	let api = choose_range_ports(
-		&claims,
-		"proj-api-1",
-		parsed(&format!("127.0.0.1:{first}-{}:3000", first + 1)),
-		&[],
-		&none,
-	);
-	let (web, api) = tokio::join!(web, api);
-	let (web, api) = (web.unwrap(), api.unwrap());
-	assert_ne!(web[0].host_port, api[0].host_port, "{web:?} {api:?}");
+	// Both picks need one of the two ports of the range: another test of this run
+	// may take them meanwhile.
+	on_free_port(|first| async move {
+		let claims = no_claims();
+		let none = std::collections::HashSet::new();
+		let web = parsed(&format!("127.0.0.1:{first}-{}:80", first + 1));
+		let api = parsed(&format!("127.0.0.1:{first}-{}:3000", first + 1));
+		let web = choose_range_ports(&claims, "proj-web-1", web, &[], &none);
+		let api = choose_range_ports(&claims, "proj-api-1", api, &[], &none);
+		let (web, api) = tokio::join!(web, api);
+		let (web, api) = match (web, api) {
+			(Ok(web), Ok(api)) => (web, api),
+			(Err(error), _) | (_, Err(error)) => {
+				return refused_pick(error, first..=first + 1, &[first, first + 1], 2).await;
+			}
+		};
+		assert_ne!(web[0].host_port, api[0].host_port, "{web:?} {api:?}");
+		Attempt::Held
+	})
+	.await;
 }
