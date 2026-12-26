@@ -85,11 +85,20 @@ jobs:
           $files = @(git ls-files -- '*.ps1')
           if ($files.Count -eq 0) { throw 'No .ps1 file is tracked; nothing to parse.' }
           $failures = 0
+          $parsed = @()
           foreach ($file in $files) {
+            # A file that declares #Requires -Version 7 uses PowerShell 7 syntax that
+            # 5.1 cannot read, so 5.1 names it and leaves it to the PowerShell 7 step.
+            $first = Get-Content -LiteralPath $file -TotalCount 1
+            if ($file -ne 'install.ps1' -and $first -match '^\s*#Requires\s+-Version\s+7') {
+              Write-Host "Skipped $($file) in Windows PowerShell 5.1: it declares #Requires -Version 7."
+              continue
+            }
             $path = (Resolve-Path -LiteralPath $file).ProviderPath
             $tokens = $null
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+            $parsed += $file
             foreach ($err in $errors) {
               $failures++
               $line = $err.Extent.StartLineNumber
@@ -97,7 +106,12 @@ jobs:
               Write-Host "$($file):$($line): $($err.Message)"
             }
           }
-          Write-Host "Parsed $($files.Count) file(s) with $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion): $failures error(s)."
+          # install.ps1 runs on 5.1, so it is never skipped: a run that did not parse it fails.
+          if ($parsed -notcontains 'install.ps1') {
+            Write-Host '::error file=install.ps1::install.ps1 was not parsed by Windows PowerShell 5.1.'
+            exit 1
+          }
+          Write-Host "Parsed $($parsed.Count) of $($files.Count) file(s) with $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion): $failures error(s)."
           if ($failures -gt 0) { exit 1 }
       - name: Parse every .ps1 with PowerShell 7
         shell: pwsh

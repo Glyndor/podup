@@ -96,7 +96,15 @@ jobs:
           PODUP_INSTALL_DIR: ${{ runner.temp }}\podup-refused
         run: |
           $env:PATH = "$(Join-Path $env:RUNNER_TEMP 'store-alias');$env:SystemRoot\System32"
-          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File install.ps1
+          # The installer's refusal goes to stderr, which Stop would end the step on, so the
+          # call runs at Continue and its whole output is captured, printed and checked.
+          $ErrorActionPreference = 'Continue'
+          $output = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File install.ps1 2>&1
           $code = $LASTEXITCODE
+          $text = ($output | Out-String)
+          Write-Host $text
           if ($code -ne 1) { throw "Expected the installer to exit 1, got $code." }
+          if ($text -notmatch 'Tried: python3 exited with code 9009') { throw 'The refusal does not say that python3 was tried and refused.' }
           if (Test-Path -LiteralPath $env:PODUP_INSTALL_DIR) { throw 'The installer left a folder behind.' }
+          # The wrapper ends a step with the last $LASTEXITCODE, which is the refusal's 1 here.
+          exit 0

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 <#
 Drive .github/scripts/hardening/check-hardening.ps1 over the four properties, with one
 control binary per property. Each control is a copy of the good binary with
