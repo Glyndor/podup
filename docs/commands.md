@@ -19,7 +19,7 @@ podup [GLOBAL OPTIONS] <COMMAND> [COMMAND OPTIONS] [SERVICE...]
 | `--profile <NAMES>` | `COMPOSE_PROFILES` | Active profiles, comma-separated. |
 | `--project-directory <PATH>` | | Base directory for relative paths (env_file, build context, bind mounts, config/secret sources). Defaults to the compose file's directory. |
 | `--ansi <WHEN>` | | Colour output: `auto`, `always` or `never`. `--ansi always` forces colour even into a pipe or file and overrides `NO_COLOR`; `--ansi auto` honours `NO_COLOR` and TTY detection. |
-| `--env-file <PATH>` | | Env file(s) for interpolation. External extends chains retain the root compose file's resolved env paths. Repeatable; later files win. A relative path is read from the working directory, not the compose file's. Replaces `.env` rather than adding to it. Process environment takes precedence. `COMPOSE_ENV_FILES` (comma-separated) is the same list. A value in an env file can refer to the process environment and to the keys before it (`B=${A} World`, `${X:-fallback}`); a single-quoted value stays literal. `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`, `COMPOSE_PROJECT_NAME` and `COMPOSE_PROFILES` can be set in these files too: a flag wins over the process environment, and that over the file. With `run`, also seeds the one-off container's environment below service `environment:` and `-e`. The variables it defines interpolate the compose file; they do not reach the `env_file:` of a service. |
+| `--env-file <PATH>` | | Env file(s) for interpolation. External extends chains retain the root compose file's resolved env paths. Repeatable; later files win. A relative path is read from the working directory, not the compose file's. Replaces `.env` rather than adding to it. Process environment takes precedence. `COMPOSE_ENV_FILES` (comma-separated) is the same list. A value in an env file can refer to the process environment and to the keys before it (`B=${A} World`, `${X:-fallback}`); a single-quoted value stays literal. `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`, `COMPOSE_PROJECT_NAME` and `COMPOSE_PROFILES` can be set in these files too: a flag wins over the process environment, and that over the file. The variables it defines interpolate the compose file and the `env_file:` entries of the services, and a bare `environment:` key takes its value from them; they are not added to the environment of a `run` container. |
 | `--no-warn` | | Suppress the advisory warnings: the client-address notice for published ports and the notes about what rootless Podman cannot honour. It does not silence the security warnings, which `up`, `create`, `run`, `exec`, `config`, `generate quadlet` and the rest print on every run: host namespaces and privilege (`network_mode: host`, `privileged: true`, `pid`/`ipc`/`uts`/`cgroup: host`, `userns_mode: host`, and a `container:` or `service:` namespace shared with another container) and a port published on every interface. `config` honours the switch like `up`. |
 | `--dry-run` | | Show what a command would do and change nothing: no request that is not a read reaches Podman, and nothing is written on the host. The commands that only read (`ps`, `config`, `ls`, `images`, `volumes`, `audit`, `version`, `port`, `logs`, `events`, `egress events`, `stats`, `generate quadlet` to stdout, `autostart status`) run as usual, and `autostart install` prints the unit and the actions it would run. Every other command refuses with an error that names it and exits 2, before it touches anything, rather than ignoring the flag. A `--dry-run` written after the command of `run` or `exec` belongs to that command, so podup refuses it instead of running; put the flag before the command name. |
 | `-h, --help` | | Per-command help, including inherited global options. `help [COMMAND]` shows command-specific help without those global options. |
@@ -46,7 +46,11 @@ podup [GLOBAL OPTIONS] <COMMAND> [COMMAND OPTIONS] [SERVICE...]
 ### `up`
 Create and start all services (or only the named ones, plus their transitive `depends_on`). Accepts a trailing service list. Jobs are never started by `up`.
 
-A container that already exists is left in place when two facts both hold: its recorded config hash equals what the compose file renders now, and the image it is bound to is still the image its service resolves to. Either changing replaces it. `--no-recreate` keeps an existing container regardless; `--force-recreate` replaces it regardless.
+A container that already exists is left in place when two facts both hold: its recorded config hash equals what the compose file renders now, and the image it is bound to is still the image its service resolves to. Either changing replaces it. A service that mounts a relative host path also needs its container to have been created from the same project directory, since the same file mounts other files from another one. `--no-recreate` keeps an existing container regardless; `--force-recreate` replaces it regardless.
+
+A replacement is created under the name `<container>-podup-new` and takes the name once the old container is stopped and removed. If the create fails, the old container keeps running as it was. If the removal is refused, the old container is started again and the error is reported.
+
+The first `up` after upgrading replaces, once, the containers of services that use an external secret or config whose `name:` differs from its key, since that name now counts toward the config hash. The containers of other services are kept.
 
 When `up` replaces an existing container, the services that declare `depends_on.<service>.restart: true` on it are restarted once it is up again, as `restart` does; `--no-deps` turns that off.
 
@@ -85,6 +89,8 @@ Dependency restarts are not persisted across failed `up` runs. If `up` replaces 
 | `--always-recreate-deps` | Recreate the containers of the services that were not named on the command line even when they are unchanged. With no service named there is nothing to single out. Cannot be combined with `--no-recreate`. | off |
 | `-y, --yes` | Accepted for compatibility. `up` never asks for confirmation, so there is nothing to answer. | off |
 
+An attached `up` keeps following a container whose restart policy starts it again (`always`, `unless-stopped`, or `on-failure` after a non-zero exit). The follow starts again from the moment the previous output ended, so a line written in that second can be printed twice. The project is stopped only once no followed container has run again within five seconds of its output ending. Under `--abort-on-container-exit`, `--abort-on-container-failure` or `--exit-code-from` the first stop ends the attach, and a restart does not count.
+
 `--wait` implies `-d` and checks every replica of each selected service. Each service is polled for its own budget (interval × retries + start_period). `--wait-timeout` is the whole budget of the wait, as it is for `start --wait`: it extends a service's budget when it is longer and ends the wait when it is spent. The pull, build and create before the wait are not part of it, and a `service_healthy` wait that gates a dependent inside `up` keeps its own budget. `docker compose up --wait --wait-timeout` does not extend the budget: it fails as soon as the runtime marks the container unhealthy (1.8 s with two retries and a 30 s timeout, measured against the same Podman 6.2.0 socket) and caps the wait at the timeout while retries remain.
 
 A container that ends while podup waits for it fails the wait instead of waiting out the budget. When Podman reports that the kernel killed it for running out of memory, the error says so and names `mem_limit`; raise it, or lower what the service uses. An exit code of 137 on its own only means SIGKILL, so it is reported as an exit code and nothing more is claimed. Podman keeps that fact only while the container exists and has not restarted since, so it is no history: a container that was removed and created again is no longer known to have been killed for memory.
@@ -98,14 +104,14 @@ podup up -d --build
 ```
 
 ### `down [SERVICE...]`
-Stop and remove containers, networks, and (with `-v`) volumes. With service names, only the containers of those services are stopped and removed: the networks, the pod and the volumes are shared with the services that stay, so they are left alone, `-v` is refused, and `--rmi` removes only the images of the named services. A name the file does not declare is an error raised before anything is removed, and naming services needs a compose file (`podup -p NAME down SERVICE`, with the project flag before the command, refuses it by label alone). With `-v`, podup removes the project's named volumes and the data in them; volumes declared `external: true` are left alone (measured on 2026-09-19).
+Stop and remove containers, networks, and (with `-v`) volumes. A container started by hand from an image that carries podup's labels, such as one an earlier podup built, is not a container of the project: `down` leaves it running, and `--remove-orphans` does not remove it either. With service names, only the containers of those services are stopped and removed: the networks, the pod and the volumes are shared with the services that stay, so they are left alone, `-v` is refused, and `--rmi` removes only the images of the named services. A name the file does not declare is an error raised before anything is removed, and naming services needs a compose file (`podup -p NAME down SERVICE`, with the project flag before the command, refuses it by label alone). With `-v`, podup removes the project's named volumes and the data in them; volumes declared `external: true` are left alone (measured on 2026-09-19).
 
 | Flag | Description | Default |
 |---|---|---|
 | `-v, --volumes` | Also remove named volumes declared in the compose file. | off |
 | `--remove-orphans` | Remove containers for services no longer in the file. | off |
 | `--force` | Run `-v` or `--remove-orphans` even when the project was created from another directory (a second checkout, or `COMPOSE_PROJECT_NAME` in another `.env`); without it they are refused, because they would remove that directory's volumes or containers. | off |
-| `--rmi <SCOPE>` | Also remove service images: `all`, or `local` (only the images built from a `build:` section that set no `image:` tag of their own). | keep images |
+| `--rmi <SCOPE>` | Also remove service images: `all`, or `local` (only the images built from a `build:` section that set no `image:` tag of their own). The image removed for a service with `build:` and no `image:` is the project-scoped `<project>-<service>:latest`; the names in its `build.tags` are kept. | keep images |
 | `-t, --timeout <SECS>` | Seconds to wait for containers to stop before killing them; `-1` waits without limit for a container that ignores SIGTERM. | Podman default |
 
 ### `create`
@@ -162,6 +168,8 @@ Build or rebuild service images (optionally only the named services).
 
 Build progress goes to stderr. A terminal board shows each image's step and recent output; failure prints the full stream. `up --build` shares that board. Other stderr sinks receive stream lines prefixed by image tag. Image IDs go to non-terminal stdout only.
 
+podup writes no label of its own on the images it builds: a container started from such an image would inherit the label and could be taken for a container of the project. Images built by an earlier podup keep the labels they were built with. The intermediate stage images of a multi-stage build are untagged and unlabelled, so they are reclaimed as dangling images by `podman image prune`, and `podman image prune --filter label=podup.project=<project>` no longer reclaims them.
+
 In the reported no-user-systemd WSL case, failed builds may need `cgroup_manager = "cgroupfs"`; see the migration guide's Windows section. On failure podup adds this hint if the API reports systemd as the cgroup manager.
 
 ## Inspection
@@ -181,6 +189,8 @@ List project containers.
 | `-s, --size` | Add a SIZE column with each container's on-disk footprint. | off |
 
 An empty result prints `no containers` on stderr and leaves stdout empty in table output. Under `--format json` an empty result is `[]`; under `-q/--quiet` neither the note nor a row is printed.
+
+A container started by hand from an image podup built carries that image's `podup.project` and `podup.service` labels but no `podup.config-hash`, which podup writes on the containers it creates and on those its generated Quadlet units start. `ps`, `stats` and `ls` still list such a container under the service and project of those labels, because they read the labels alone; `up`, `down`, `scale`, `start`, `stop` and `restart` leave it alone, and `--remove-orphans` does not remove it.
 
 Positional `SERVICE` names restrict the selected services. Services without containers, and containers with no service label, are omitted by `--services`, and control characters in a label are escaped; use `--all-services` to include them. Empty NDJSON and service lists print nothing on stdout. NDJSON uses empty strings for unavailable command and network names and for an unrequested size, and `null` for Publishers when no ports exist.
 
@@ -209,6 +219,8 @@ View container output for the named services (or all).
 | `--no-color` | Monochrome prefix even on a colour-capable stdout. | off |
 | `--no-log-prefix` | Drop the `{service} \| ` tag entirely. | off |
 | `--index <N>` | Show only replica N (1-based) of a scaled service, by its number. A number no replica holds fails the command. | all replicas |
+
+With `-f`, a container that its restart policy starts again is followed again, and the lines it writes after the restart are printed. The follow resumes from the time of the last line printed, so no line is printed twice. A stream that ends while the container still runs, as at the `--until` bound, ends the follow. After a stop the follow waits up to five seconds for the policy to start the container again, so a stop made by hand ends the follow five seconds later. It ends when the container is removed, or when it stops and its policy does not start it again. A failure to read the container's state, or to open its log again while it may still run, is an error.
 
 ### `events [SERVICE...]`
 Stream Podman events for this project's containers. The default output is one `TIME TYPE ACTION NAME` line per event; the timestamp is the engine event's time in the local zone (UTC marked `Z` if no zone is available; missing times are blank). `--format json` emits one object per line (NDJSON) with an added `Action` field (the original `status` stays), normalized image-remove/death verbs, and `exitCode` copied only for `died` events. `--json` is a hidden deprecated alias for `--format json`. With one or more service names the feed is narrowed client-side to events for those services; an unknown name fails with `service 'NAME' not found` before the stream is opened.
@@ -315,7 +327,9 @@ podup run --rm web sh -c 'echo hello'
 
 > **Differs from docker on purpose.** `run` removes the container by default here; `docker compose run` keeps it unless `--rm` is passed.
 
-A one-off runs once: neither `restart:` nor `deploy.restart_policy` of the service applies to it, and it does not take the service name or the network aliases of the service, so a lookup of the service does not reach it (`docker compose run` needs `--use-aliases` for that, and podup has no such flag). Attached `run` removes its container by default; use `--no-rm` to keep it. Detached `run` keeps it. TTY allocation requires both stdin and stdout to be terminals; `-T` or `-d` disables it. A PTY merges stdout/stderr and uses CRLF, so redirects and pipes use ordinary streams.
+A service with `build:` and `pull_policy: build` is rebuilt before a one-off runs, as `up` rebuilds it, so the container starts from the current source. `--no-build` skips that rebuild, and a `--pull` override replaces the `build` policy.
+
+A one-off runs once: neither `restart:` nor `deploy.restart_policy` of the service applies to it, and it does not take the service name or the network aliases of the service, so a lookup of the service does not reach it (`docker compose run` needs `--use-aliases` for that, and podup has no such flag). Attached `run` removes its container by default; use `--no-rm` to keep it. Detached `run` keeps it. TTY allocation requires both stdin and stdout to be terminals; `-T` or `-d` disables it. A PTY merges stdout/stderr and uses CRLF, so redirects and pipes use ordinary streams. A SIGINT or SIGTERM sent to an attached `run` is passed on to the container, and `run` waits for the command to end, removes the container as usual and exits with the command's status; a command that ignores the signal keeps running. A signal that arrives when there is no running command to take it, such as during the cleanup or with `-d`, ends `run` with 130 (SIGINT) or 143 (SIGTERM) once that work is done.
 
 ### `exec <SERVICE> <COMMAND...>`
 Execute a command in a running service container.
@@ -355,7 +369,7 @@ Attach to a service container's output (stdout/stderr), streaming it until the c
 
 | Flag | Description | Default |
 |---|---|---|
-| `--index <N>` | Target this replica (1-based) of a scaled service. | 1 |
+| `--index <N>` | Target this replica (1-based) of a scaled service. Without it, the lowest-numbered running replica. | 1 |
 | `--no-stdin` | Accepted for compatibility; stdin is never attached anyway. | off |
 | `--sig-proxy [<BOOL>]` | Accepted for compatibility; no effect. | off |
 | `--detach-keys <KEYS>` | Accepted for compatibility; no effect. | none |

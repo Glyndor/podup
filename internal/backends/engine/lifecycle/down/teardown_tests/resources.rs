@@ -11,8 +11,8 @@ use crate::error::ComposeError;
 #[cfg(unix)]
 async fn down_propagates_a_real_removal_failure_after_completing_the_rest() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db"}}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -61,7 +61,8 @@ async fn down_propagates_a_real_removal_failure_after_completing_the_rest() {
 #[tokio::test]
 #[cfg(unix)]
 async fn down_tolerates_a_stalled_stop_when_the_force_remove_succeeds() {
-	let containers = r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}}]"#;
+	let containers =
+		r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
 			(200, containers.to_string())

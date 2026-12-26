@@ -1,3 +1,4 @@
+use super::super::backup::backup_path;
 use super::super::*;
 
 // Independent opens must contend on the same lock throughout the self-test.
@@ -13,10 +14,7 @@ fn a_competing_update_cannot_destroy_the_rollback_backup() {
 		|path| {
 			let second = install_verified_at(path, b"competing update", |_| Ok(()), |_| Ok(()));
 			assert!(second.is_err(), "a second transaction must be refused");
-			assert_eq!(
-				std::fs::read(path.with_extension("old")).unwrap(),
-				b"original"
-			);
+			assert_eq!(std::fs::read(backup_path(path)).unwrap(), b"original");
 			assert_eq!(std::fs::read(path).unwrap(), b"bad update");
 			Err(ComposeError::Update("failed probe".into()))
 		},
@@ -28,7 +26,7 @@ fn a_competing_update_cannot_destroy_the_rollback_backup() {
 	install_verified_at(&target, b"good update", |_| Ok(()), |_| Ok(())).unwrap();
 	install_verified_at(&target, b"next update", |_| Ok(()), |_| Ok(())).unwrap();
 	assert_eq!(std::fs::read(&target).unwrap(), b"next update");
-	assert!(!target.with_extension("old").exists());
+	assert!(!backup_path(&target).exists());
 }
 
 #[test]
@@ -59,7 +57,7 @@ fn losing_the_backup_during_the_probe_reports_a_rollback_failure() {
 		b"bad update",
 		|_| Ok(()),
 		|path| {
-			std::fs::remove_file(path.with_extension("old")).unwrap();
+			std::fs::remove_file(backup_path(path)).unwrap();
 			Err(ComposeError::Update("failed probe".into()))
 		},
 	)
@@ -87,11 +85,50 @@ fn a_precheck_that_refuses_leaves_the_installed_file_alone() {
 	assert!(err.to_string().contains("newer is installed"), "{err}");
 	assert_eq!(std::fs::read(&target).unwrap(), b"installed");
 	assert!(
-		!target.with_extension("old").exists(),
+		!backup_path(&target).exists(),
 		"no backup is made for an install that never started"
 	);
 	// The lock was released: a later install goes through.
 	install_verified_at(&target, b"next", |_| Ok(()), |_| Ok(())).unwrap();
+}
+
+/// A copy the operator keeps beside the binary under the name `podup.old` is not
+/// the updater's backup: a successful install neither replaces it nor removes it.
+#[test]
+fn an_install_leaves_a_saved_copy_named_old_beside_the_binary_alone() {
+	let dir = tempfile::tempdir().unwrap();
+	let target = dir.path().join("podup");
+	let saved = dir.path().join("podup.old");
+	std::fs::write(&target, b"original").unwrap();
+	std::fs::write(&saved, b"saved copy").unwrap();
+	install_verified_at(&target, b"new", |_| Ok(()), |_| Ok(())).unwrap();
+	assert_eq!(std::fs::read(&saved).unwrap(), b"saved copy");
+	assert_eq!(std::fs::read(&target).unwrap(), b"new");
+	assert!(
+		!backup_path(&target).exists(),
+		"the updater removes its own backup"
+	);
+}
+
+/// The same holds when the self-test fails: the rollback restores the binary and
+/// leaves the saved copy untouched.
+#[test]
+fn a_rollback_leaves_a_saved_copy_named_old_beside_the_binary_alone() {
+	let dir = tempfile::tempdir().unwrap();
+	let target = dir.path().join("podup");
+	let saved = dir.path().join("podup.old");
+	std::fs::write(&target, b"original").unwrap();
+	std::fs::write(&saved, b"saved copy").unwrap();
+	let err = install_verified_at(
+		&target,
+		b"bad update",
+		|_| Ok(()),
+		|_| Err(ComposeError::Update("failed probe".into())),
+	)
+	.unwrap_err();
+	assert!(err.to_string().contains("rolled back"), "{err}");
+	assert_eq!(std::fs::read(&target).unwrap(), b"original");
+	assert_eq!(std::fs::read(&saved).unwrap(), b"saved copy");
 }
 
 fn version(text: &str) -> crate::update::verify::Version {

@@ -8,6 +8,17 @@ use crate::libpod::API_PREFIX;
 use crate::backends::engine::objects::ownership::Owner;
 use crate::engine::Engine;
 
+/// What the project's pod is, compared with the hash the file gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PodState {
+	/// No pod carries the project's name.
+	Absent,
+	/// The pod carries the hash the file gives it.
+	Current,
+	/// The pod carries another hash, so it has to be recreated.
+	Stale,
+}
+
 impl Engine {
 	/// Ensure the project's pod exists with the current hash, recreating it
 	/// when it differs. Called by `up`/`create` after networks and volumes
@@ -35,7 +46,38 @@ impl Engine {
 		for warning in shm.into_iter().chain(options) {
 			tracing::warn!("{warning}");
 		}
-		let desired_hash = super::pod_config_hash(parsed_ports, file);
+		let desired_hash = super::pod_config_hash(parsed_ports, file, &self.project);
+		match self.pod_state(&desired_hash).await? {
+			PodState::Current => Ok(false),
+			PodState::Absent => {
+				crate::ui::progress::start("Pod", &self.project, "Creating");
+				self.create_pod_now(file, parsed_ports, &desired_hash)
+					.await?;
+				crate::ui::progress_line("Pod", &self.project, "Created");
+				Ok(false)
+			}
+			PodState::Stale => {
+				self.refuse_foreign_members().await?;
+				crate::ui::progress::start("Pod", &self.project, "Recreating");
+				// Removing the pod with `force=true` also removes every member
+				// container, which is why the callers check before any change that
+				// every service that had a container is created again.
+				let del_path = format!(
+					"{API_PREFIX}/pods/{}?force=true",
+					crate::libpod::urlencoded(&self.project),
+				);
+				self.client.delete_ok(&del_path).await?;
+				self.announce_pod_handover();
+				self.create_pod_now(file, parsed_ports, &desired_hash)
+					.await?;
+				crate::ui::progress_line("Pod", &self.project, "Recreated");
+				Ok(true)
+			}
+		}
+	}
+
+	/// What the project's pod is, compared with the hash the file gives it.
+	pub(crate) async fn pod_state(&self, desired_hash: &str) -> Result<PodState> {
 		let inspect_path = format!(
 			"{API_PREFIX}/pods/{}/json",
 			crate::libpod::urlencoded(&self.project),
@@ -45,10 +87,6 @@ impl Engine {
 			.get_json::<crate::libpod::types::pod::PodInspect>(&inspect_path)
 			.await
 		{
-			// The pod exists: compare its recorded hash against the one we
-			// would set now. A match means nothing changed since last `up`;
-			// a mismatch means the pod's port/network/host surface drifted
-			// and the pod must be recreated.
 			Ok(inspect) => {
 				// A pod that merely shares the project's name is not ours to reuse
 				// or to remove with `force=true`: that takes every container in it.
@@ -57,34 +95,28 @@ impl Engine {
 					.get("podup.project")
 					.map_or(Owner::Unlabelled, |p| Owner::Project(p.clone()));
 				self.require_owned("pod", &self.project, &owner)?;
-				let recorded = inspect.labels.get(super::POD_HASH_LABEL).cloned();
-				if recorded.as_deref() == Some(desired_hash.as_str()) {
-					return Ok(false);
-				}
-				crate::ui::progress::start("Pod", &self.project, "Recreating");
-				// Tear down the stale pod before recreating it: removing a pod
-				// with `force=true` also drops the infra container and every
-				// joined container. The project containers were already removed
-				// by the caller of `ensure_pod`, so this only touches the
-				// infra container.
-				let del_path = format!(
-					"{API_PREFIX}/pods/{}?force=true",
-					crate::libpod::urlencoded(&self.project),
-				);
-				self.client.delete_ok(&del_path).await?;
-				self.create_pod_now(file, parsed_ports, &desired_hash)
-					.await?;
-				crate::ui::progress_line("Pod", &self.project, "Recreated");
-				Ok(true)
+				// podup writes the hash label with the project label on every pod it
+				// creates. A pod that has only the project label is not one of its pods,
+				// and replacing it would remove every container in it, so it is refused.
+				// An empty hash is not one podup writes, so it is read as no hash at all.
+				let Some(recorded) = inspect
+					.labels
+					.get(super::POD_HASH_LABEL)
+					.filter(|hash| !hash.is_empty())
+				else {
+					return Err(crate::error::ComposeError::Unsupported(format!(
+						"pod '{}' is labelled podup.project but carries no {}; refusing to replace it, since replacing it removes every container in it. Remove it by hand to let this project create its pod.",
+						self.project,
+						super::POD_HASH_LABEL,
+					)));
+				};
+				Ok(if recorded.as_str() == desired_hash {
+					PodState::Current
+				} else {
+					PodState::Stale
+				})
 			}
-			// 404: the pod does not exist yet. Create it.
-			Err(e) if e.is_status(404) => {
-				crate::ui::progress::start("Pod", &self.project, "Creating");
-				self.create_pod_now(file, parsed_ports, &desired_hash)
-					.await?;
-				crate::ui::progress_line("Pod", &self.project, "Created");
-				Ok(false)
-			}
+			Err(e) if e.is_status(404) => Ok(PodState::Absent),
 			Err(e) => Err(crate::error::ComposeError::Podman(e)),
 		}
 	}
@@ -119,6 +151,20 @@ impl Engine {
 			return Ok(());
 		}
 		self.require_owned("pod", &self.project, &owner)?;
+		// A pod that holds a container of another project, or of none, stays: the
+		// removal would take that container with it.
+		let foreign = self.foreign_pod_members(&self.project).await?;
+		if !foreign.is_empty() {
+			tracing::warn!(
+				"pod {} is left in place: it holds {}, which {} not part of project {}",
+				self.project,
+				foreign.join(", "),
+				if foreign.len() == 1 { "is" } else { "are" },
+				self.project
+			);
+			crate::ui::progress_line("Pod", &self.project, "Kept");
+			return Ok(());
+		}
 		let path = format!(
 			"{API_PREFIX}/pods/{}?force=true",
 			crate::libpod::urlencoded(&self.project),
@@ -164,6 +210,22 @@ impl Engine {
 			let Some(name) = pod.get("Name").and_then(|n| n.as_str()) else {
 				continue;
 			};
+			let foreign = match self.foreign_pod_members(name).await {
+				Ok(foreign) => foreign,
+				Err(e) => {
+					first_err.get_or_insert(e);
+					continue;
+				}
+			};
+			if !foreign.is_empty() {
+				tracing::warn!(
+					"pod {name} is left in place: it holds {}, which {} not part of project {}",
+					foreign.join(", "),
+					if foreign.len() == 1 { "is" } else { "are" },
+					self.project
+				);
+				continue;
+			}
 			let del = format!(
 				"{API_PREFIX}/pods/{}?force=true",
 				crate::libpod::urlencoded(name),

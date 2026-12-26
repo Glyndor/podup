@@ -246,7 +246,22 @@ fn second_reinstall_keeps_the_previously_preserved_legacy_path() {
 			"web",
 			"proj_secret_token,target=proj_secret_token,uid=1001,gid=1002,mode=440",
 		);
-		assert_eq!(std::fs::read_to_string(path).unwrap(), first);
+		// The reinstall keeps the secret's path, and now also writes the
+		// configuration hash label that a Quadlet unit carries.
+		let second = std::fs::read_to_string(path).unwrap();
+		let secrets = |text: &str| -> Vec<String> {
+			text.lines()
+				.filter(|line| line.starts_with("Secret="))
+				.map(str::to_string)
+				.collect()
+		};
+		assert_eq!(secrets(&second), secrets(&first), "{second}");
+		assert!(
+			second
+				.lines()
+				.any(|line| line.starts_with("Label=podup.config-hash=")),
+			"{second}"
+		);
 	});
 }
 

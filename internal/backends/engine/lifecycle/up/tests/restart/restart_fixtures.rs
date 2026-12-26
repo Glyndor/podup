@@ -233,6 +233,26 @@ pub(super) fn listed_as(entry: &serde_json::Value, name: &str) -> bool {
 		.is_some_and(|names| names.iter().any(|n| n == &format!("/{name}")))
 }
 
+/// The listing change a rename makes: `POST /containers/{from}/rename?name={to}`
+/// gives the listed container `from` the name `to`, as a replacement does when it
+/// takes the name of the container it replaced. Any other request changes nothing.
+pub(super) fn apply_rename(listed: &mut [serde_json::Value], method: &str, target: &str) {
+	if method != "POST" || !target.contains("/rename?name=") {
+		return;
+	}
+	let from = target
+		.split("/containers/")
+		.nth(1)
+		.and_then(|rest| rest.split('/').next())
+		.unwrap_or_default();
+	let to = target.split("name=").nth(1).unwrap_or_default();
+	for entry in listed.iter_mut() {
+		if listed_as(entry, from) {
+			entry["Names"] = serde_json::json!([format!("/{to}")]);
+		}
+	}
+}
+
 /// What a rejected request is answered with.
 pub(super) enum Reply {
 	/// A status and a body, verbatim.

@@ -59,13 +59,21 @@ fn decode_create_body(bodies: &[Vec<u8>]) -> serde_json::Value {
 	serde_json::from_slice(body).expect("create body must be valid JSON")
 }
 
+mod build_only_image;
 mod empty_exec;
 mod image_healthcheck;
+mod label_file_oneoff;
 mod network_order;
 mod one_off;
 mod pasta_options;
 mod platform_variant;
+mod pod_ports;
+mod port_ranges;
 mod profile;
+mod range_claims;
+mod range_inspect;
+mod replica_oneoff;
+mod rootless_device_rules;
 mod service_namespaces;
 mod spec_fields;
 mod tmpfs_owner;

@@ -38,6 +38,8 @@ pub(super) fn route(method: &str, target: &str, existing_hash: Option<&str>) -> 
 		(200, r#"{"ID":"secret-id"}"#.to_string())
 	} else if method == "POST" && target.contains("/containers/create") {
 		(200, r#"{"Id":"abc","Warnings":[]}"#.to_string())
+	} else if method == "POST" && target.contains("/rename") {
+		(204, String::new())
 	} else if method == "POST" && target.contains("/containers/") && target.contains("/wait") {
 		(200, r#"{"StatusCode":0}"#.to_string())
 	} else if method == "POST" && (target.contains("/start") || target.contains("/images/pull")) {
@@ -126,6 +128,11 @@ pub(super) fn engine_for(fake: &fake_podman::FakePodman, project: &str) -> Engin
 }
 
 mod down;
+mod foreign_members;
 mod pod_create_body;
 mod pod_hash;
+mod pod_membership;
+mod pod_replace;
+mod pod_stale_members;
+mod pod_state_owner;
 mod ps;

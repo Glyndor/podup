@@ -13,7 +13,7 @@ use tracing::warn;
 use crate::compose::types::{BlkioConfig, Service};
 use crate::error::ComposeError;
 use crate::libpod::types::container::{
-	LinuxBlockIO, LinuxDevice, LinuxDeviceCgroup, LinuxThrottleDevice, LinuxWeightDevice,
+	LinuxBlockIO, LinuxDevice, LinuxThrottleDevice, LinuxWeightDevice,
 };
 
 mod label_files;
@@ -25,17 +25,6 @@ pub(crate) use label_files::{read_label_file_labels, LabelFileIssue, LabelFileLa
 // Device helpers
 // ---------------------------------------------------------------------------
 
-/// A parsed compose `devices:` entry: the device node to create plus, when the
-/// entry carried an explicit `:permissions` segment, the cgroup access rule that
-/// restricts it.
-pub(crate) struct ParsedDevice {
-	/// The device node to expose inside the container.
-	pub device: LinuxDevice,
-	/// The cgroup access rule derived from the trailing `:permissions` segment,
-	/// present only when one was given.
-	pub cgroup_rule: Option<LinuxDeviceCgroup>,
-}
-
 /// Pure split of a compose `devices:` entry (`host[:container[:access]]`) into
 /// its three parts. No filesystem, no allocation: just the input string sliced
 /// on `:`. The first part is the host path and is always present (a string
@@ -43,10 +32,9 @@ pub(crate) struct ParsedDevice {
 /// absent; a present-but-empty third part (`"host::"`) is also `None`,
 /// matching the engine's "absent permissions" semantics.
 ///
-/// [`parse_device`] consumes the host and the access; the validator consumes
-/// the access alone. Both call this function so there is one split, two
-/// callers, and a future change to the field format updates both by editing
-/// one body.
+/// [`parse_device`] consumes the host; the validator consumes the access alone.
+/// Both call this function so there is one split, two callers, and a future
+/// change to the field format updates both by editing one body.
 pub(crate) fn device_spec_parts(s: &str) -> (&str, Option<&str>, Option<&str>) {
 	let mut parts = s.splitn(3, ':');
 	let host = parts.next().unwrap_or("");
@@ -55,39 +43,22 @@ pub(crate) fn device_spec_parts(s: &str) -> (&str, Option<&str>, Option<&str>) {
 	(host, cont, access)
 }
 
-/// Parse a compose `devices:` entry (`host:container:permissions`) into a
-/// [`ParsedDevice`]. The container path defaults to the host path when the
-/// `:container` segment is absent; major/minor/type are derived by `stat`ing the
-/// host node. A trailing `:permissions` segment (e.g. `r`, `rwm`) is retained as
-/// a `device_cgroup_rule`: the OCI `LinuxDevice` has no access field, so the
-/// restriction must ride alongside as a cgroup rule for the live up path to
-/// honor it consistently with the quadlet backend and docker-compose.
-pub(crate) fn parse_device(s: &str) -> ParsedDevice {
-	let (host, cont, access) = device_spec_parts(s);
-	let host = host.to_string();
-	let cont = cont.map(str::to_string).unwrap_or_else(|| host.clone());
-
-	let (major, minor, device_type) = device_major_minor(&host);
-
-	let cgroup_rule = access.map(|access| LinuxDeviceCgroup {
-		allow: true,
-		device_type: Some(device_type.clone()),
-		major: Some(major),
-		minor: Some(minor),
-		access: Some(access.to_string()),
-	});
-
-	ParsedDevice {
-		device: LinuxDevice {
-			path: cont,
-			device_type,
-			major,
-			minor,
-			file_mode: None,
-			uid: None,
-			gid: None,
-		},
-		cgroup_rule,
+/// Build the device node for a compose `devices:` entry (`host[:container[:permissions]]`).
+/// The whole entry is the `path`, as the Podman CLI sends it: Podman reads the
+/// host node, the container path and the permissions from that string, and
+/// the major/minor/type derived by `stat`ing the host node are sent with it.
+/// A CDI name has no `:` and goes as it is.
+pub(crate) fn parse_device(s: &str) -> LinuxDevice {
+	let (host, _cont, _access) = device_spec_parts(s);
+	let (major, minor, device_type) = device_major_minor(host);
+	LinuxDevice {
+		path: s.to_string(),
+		device_type,
+		major,
+		minor,
+		file_mode: None,
+		uid: None,
+		gid: None,
 	}
 }
 

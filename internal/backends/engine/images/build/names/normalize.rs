@@ -68,10 +68,21 @@ impl Engine {
 /// canonical name podup has to keep: the user tagged it themselves
 /// and a fresh normalisation would land on a different name.
 ///
-/// Preserve qualified references exactly. For short names with a tag,
-/// accept a registry-resolved alias only for the same repository and tag.
-/// Keep the historical first-alias fallback for untagged short names.
+/// Preserve qualified references exactly. For short names, accept a
+/// registry-resolved alias only for the same repository and tag. A name
+/// without a tag means its `latest` tag, so it is matched as `<name>:latest`;
+/// when no alias has that tag, the caller falls back to the pure normalisation.
 fn match_repo_tag<'a>(repo_tags: &'a [String], input: &str) -> Option<&'a str> {
+	let reference = if input
+		.rsplit('/')
+		.next()
+		.is_some_and(|name| name.contains(':'))
+	{
+		input.to_string()
+	} else {
+		format!("{input}:latest")
+	};
+	let input = reference.as_str();
 	let canonical = normalize_docker_reference(input);
 	if canonical == input {
 		return repo_tags
@@ -79,28 +90,16 @@ fn match_repo_tag<'a>(repo_tags: &'a [String], input: &str) -> Option<&'a str> {
 			.find(|tag| tag.as_str() == input)
 			.map(String::as_str);
 	}
-	if input
-		.rsplit('/')
-		.next()
-		.is_some_and(|name| name.contains(':'))
-	{
-		return repo_tags
-			.iter()
-			.find(|tag| {
-				tag.as_str() == canonical
-					|| tag.split_once('/').is_some_and(|(registry, repository)| {
-						(registry == "localhost"
-							|| registry.contains('.')
-							|| registry.contains(':'))
-							&& repository == input
-					})
-			})
-			.map(String::as_str);
-	}
-	if let Some(tag) = repo_tags.iter().find(|tag| !tag.contains(':')) {
-		return Some(tag.as_str());
-	}
-	repo_tags.first().map(String::as_str)
+	repo_tags
+		.iter()
+		.find(|tag| {
+			tag.as_str() == canonical
+				|| tag.split_once('/').is_some_and(|(registry, repository)| {
+					(registry == "localhost" || registry.contains('.') || registry.contains(':'))
+						&& repository == input
+				})
+		})
+		.map(String::as_str)
 }
 
 #[cfg(test)]

@@ -55,6 +55,25 @@ pub(super) fn rule_shape(root: &Path) -> RuleShape {
 	}
 }
 
+/// True when no directory between `root` and `path` is a link, so the pinned
+/// walk that reads `path` will open it. The entry `path` itself is not
+/// checked: a link there is copied as a link. A path that is not under `root`
+/// is not reached.
+pub(super) fn reached_without_links(root: &Path, path: &Path) -> bool {
+	let Ok(rel) = path.strip_prefix(root) else {
+		return false;
+	};
+	let parts: Vec<_> = rel.components().collect();
+	let mut current = root.to_path_buf();
+	for part in parts.iter().take(parts.len().saturating_sub(1)) {
+		current.push(part);
+		if std::fs::symlink_metadata(&current).is_ok_and(|m| m.file_type().is_symlink()) {
+			return false;
+		}
+	}
+	true
+}
+
 /// Resolve the container-side path a removed host entry should be deleted
 /// from, mirroring [`plan_sync_placement`] for a `Remove` event.
 ///

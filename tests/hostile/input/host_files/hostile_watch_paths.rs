@@ -10,7 +10,9 @@ mod fake_engine;
 mod host_files;
 
 use fake_engine::FakeEngine;
-use host_files::{accepts, entries, partial_archive_bytes, Running, BUDGET, MARKER, SAFE};
+use host_files::{
+	accepts, entries, listing_running_web, partial_archive_bytes, Running, BUDGET, MARKER, SAFE,
+};
 
 #[tokio::test]
 async fn symlink_event_root_is_refused_and_uploads_nothing() {
@@ -47,7 +49,7 @@ async fn symlink_event_root_is_refused_and_uploads_nothing() {
 /// the pipe is never opened and the initial sync still sends the other files.
 #[test]
 fn excluded_fifo_does_not_stop_the_initial_sync() {
-	let fake = FakeEngine::start(accepts);
+	let fake = FakeEngine::start(listing_running_web);
 	fs::create_dir(fake.dir().join("src")).unwrap();
 	fs::write(fake.dir().join("src/keep.txt"), SAFE).unwrap();
 	assert!(Command::new("mkfifo")

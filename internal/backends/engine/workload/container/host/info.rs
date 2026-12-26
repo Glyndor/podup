@@ -1,8 +1,8 @@
 //! What the daemon says about its host, and the limits the host cannot
 //! honour.
 //!
-//! `GET /info` answers with the host's security posture, the log driver it
-//! defaults to, and the cgroup layout it runs on. Every container of one
+//! `GET /info` answers with the log driver the host defaults to and the cgroup
+//! layout it runs on. Every container of one
 //! `up` meets the same host, so the answer is fetched once and kept: the
 //! daemon is asked a single time instead of once per service and per fact.
 //!
@@ -26,20 +26,12 @@ pub(in crate::backends::engine) struct Info {
 
 #[derive(Deserialize, Default, Clone)]
 struct Host {
-	#[serde(default)]
-	security: Security,
 	#[serde(rename = "logDriver", default)]
 	log_driver: String,
 	#[serde(rename = "cgroupVersion", default)]
 	cgroup_version: String,
 	#[serde(rename = "cgroupControllers", default)]
 	cgroup_controllers: Vec<String>,
-}
-
-#[derive(Deserialize, Default, Clone)]
-struct Security {
-	#[serde(default)]
-	rootless: bool,
 }
 
 /// The cgroup facts the daemon reports about its host.
@@ -79,11 +71,6 @@ impl HostCgroups {
 }
 
 impl Info {
-	/// Whether the daemon runs rootless.
-	pub(in crate::backends::engine) fn is_rootless(&self) -> bool {
-		self.host.security.rootless
-	}
-
 	/// The log driver the host defaults to when a service names none.
 	pub(in crate::backends::engine) fn log_driver(&self) -> &str {
 		&self.host.log_driver

@@ -11,9 +11,11 @@ use std::path::{Component, Path, PathBuf};
 use rustix::fs::{self, Timespec, Timestamps};
 
 use self::directory::{Directory, ExtractionState};
-use self::limits::Limits;
+use self::limits::{Limits, MAX_PATH_COMPONENTS};
 use super::destination::destination_refusal;
 use crate::error::{ComposeError, Result};
+
+const TOO_MANY_ENTRIES: &str = "cp: container archive holds too many entries";
 
 /// Route buffered copies while retaining the selected destination descriptors.
 pub(in crate::backends::engine::host_files::copy) fn extract_archive(
@@ -80,8 +82,7 @@ fn single_file<R: Read>(
 				dst.display()
 			)));
 		}
-		let mut output = parent.file(name).map_err(ComposeError::Io)?;
-		copy_entry(&mut entry, &mut output)?;
+		let output = fill_file(parent, name, |output| copy_entry(&mut entry, output))?;
 		apply_mode(&output, entry.header())?;
 		written = true;
 	}
@@ -123,27 +124,51 @@ fn extract_limited<R: Read>(
 			continue;
 		}
 		if !limits.take_entry() {
-			return Err(ComposeError::Build(
-				"cp: container archive holds too many entries".into(),
-			));
+			return Err(ComposeError::Build(TOO_MANY_ENTRIES.into()));
 		}
 		let path = archive_path(&entry.path().map_err(ComposeError::Io)?)?;
 		if path.as_os_str().is_empty() {
 			continue;
 		}
-		let (parent, name) = root
-			.parent_with(&path, true, |dir, walked| {
-				state.record_directory(dir, walked, None)
-			})
-			.map_err(ComposeError::Io)?;
+		let mut over_budget = false;
+		let found = root.parent_with(&path, true, |dir, walked| match dir {
+			// A directory is created only when the budget has room for it, so a
+			// refused walk creates nothing on disk.
+			None if limits.entries == 0 => {
+				over_budget = true;
+				Err(io::Error::other(TOO_MANY_ENTRIES))
+			}
+			None => Ok(()),
+			// A directory first met on the way to the name costs one entry, as a
+			// header does, so one entry cannot create a deep tree for free.
+			Some(dir) => {
+				if state.record_implicit(dir, walked)? && !limits.take_entry() {
+					over_budget = true;
+					return Err(io::Error::other(TOO_MANY_ENTRIES));
+				}
+				Ok(())
+			}
+		});
+		let (parent, name) = match found {
+			Ok(parent_and_name) => parent_and_name,
+			Err(_) if over_budget => {
+				return Err(ComposeError::Build(TOO_MANY_ENTRIES.into()));
+			}
+			Err(error) => return Err(ComposeError::Io(error)),
+		};
 		let old_directory =
 			entry.header().as_ustar().is_none() && entry.path_bytes().ends_with(b"/");
 		if kind.is_dir() || (old_directory && !kind.is_symlink() && !kind.is_hard_link()) {
 			let dir = parent.child(&name, true).map_err(ComposeError::Io)?;
 			let mode = entry.header().mode().ok();
-			state
-				.record_directory(&dir, &path, mode)
-				.map_err(ComposeError::Io)?;
+			if state
+				.record_header(&dir, &path, mode)
+				.map_err(ComposeError::Io)?
+			{
+				// The directory was charged when it was first met on the way to an
+				// entry; this header is the entry that counts for it.
+				limits.refund_entry();
+			}
 			if let Some(mode) = mode {
 				// Owner access is needed until all descendant entries are complete.
 				dir.chmod(mode | 0o700).map_err(ComposeError::Io)?;
@@ -159,6 +184,9 @@ fn extract_limited<R: Read>(
 				));
 			}
 			if kind.is_symlink() {
+				state
+					.forget_name(&parent, &name)
+					.map_err(ComposeError::Io)?;
 				parent.symlink(&name, &target).map_err(ComposeError::Io)?;
 				if let Ok(mtime) = entry.header().mtime() {
 					parent
@@ -175,7 +203,7 @@ fn extract_limited<R: Read>(
 						root,
 						&archive_path(&target)?,
 						entry.header().mode().ok(),
-						&state,
+						&mut state,
 					)
 					.map_err(ComposeError::Io)?;
 				if let Some(linked) = linked {
@@ -184,13 +212,20 @@ fn extract_limited<R: Read>(
 			}
 		} else {
 			// Match tar's POSIX fallback: unrecognized entry kinds are files.
-			let mut output = parent.file(&name).map_err(ComposeError::Io)?;
-			if kind.is_gnu_sparse() {
-				sparse::copy(&mut entry, &mut output, &mut limits.sparse_bytes)
-					.map_err(ComposeError::Io)?;
-			} else {
-				copy_entry(&mut entry, &mut output)?;
-			}
+			state
+				.forget_name(&parent, &name)
+				.map_err(ComposeError::Io)?;
+			let output = fill_file(&parent, &name, |output| {
+				if kind.is_gnu_sparse() {
+					sparse::copy(&mut entry, output, &mut limits.sparse_bytes)
+						.map_err(ComposeError::Io)
+				} else {
+					copy_entry(&mut entry, output)
+				}
+			})?;
+			// The mode comes first, so a failure to set the time leaves the file with
+			// its archive mode and not with the private creation mode.
+			apply_mode(&output, entry.header())?;
 			if let Ok(mtime) = entry.header().mtime() {
 				let time = Timespec {
 					tv_sec: mtime.max(1) as i64,
@@ -205,11 +240,33 @@ fn extract_limited<R: Read>(
 				)
 				.map_err(|e| ComposeError::Io(e.into()))?;
 			}
-			apply_mode(&output, entry.header())?;
 			state.record_file(&output).map_err(ComposeError::Io)?;
 		}
 	}
 	Ok(state)
+}
+
+/// Create a regular file and fill it with `fill`. The file is private until the
+/// caller applies the archive's mode. When `fill` returns an error, the file is
+/// removed again, unless the name has since been given to another file; the
+/// error of `fill` is returned either way. A process killed mid-copy leaves its
+/// partial file behind.
+fn fill_file(
+	parent: &Directory,
+	name: &std::ffi::OsStr,
+	fill: impl FnOnce(&mut File) -> Result<()>,
+) -> Result<File> {
+	let mut output = parent.file(name).map_err(ComposeError::Io)?;
+	if let Err(error) = fill(&mut output) {
+		if let Err(cleanup) = parent.unlink_if_same(name, &output) {
+			tracing::warn!(
+				"cp: cannot remove the partial file {}: {cleanup}",
+				name.to_string_lossy()
+			);
+		}
+		return Err(error);
+	}
+	Ok(output)
 }
 
 fn copy_entry<R: Read>(entry: &mut tar::Entry<'_, R>, output: &mut File) -> Result<()> {
@@ -224,6 +281,8 @@ fn copy_entry<R: Read>(entry: &mut tar::Entry<'_, R>, output: &mut File) -> Resu
 	Ok(())
 }
 
+/// Set the sanitized archive mode on a file. A header whose mode cannot be read
+/// leaves the file at its private creation mode, 0600.
 fn apply_mode(output: &File, header: &tar::Header) -> Result<()> {
 	if let Ok(mode) = header.mode() {
 		directory::set_mode(output, mode).map_err(ComposeError::Io)?;
@@ -246,6 +305,11 @@ fn archive_path(path: &Path) -> Result<PathBuf> {
 			Component::ParentDir | Component::Prefix(_) => return Err(escape(path)),
 			Component::CurDir | Component::RootDir => {}
 		}
+	}
+	if normalized.components().count() > MAX_PATH_COMPONENTS {
+		return Err(ComposeError::Build(format!(
+			"cp: archive entry path has more than {MAX_PATH_COMPONENTS} components"
+		)));
 	}
 	Ok(normalized)
 }

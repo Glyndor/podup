@@ -4,6 +4,8 @@
 //! of its own to hold (docker's 126/127 for a command that cannot be launched,
 //! 130 for an interrupt) and because `main` had reached the source line limit.
 
+use super::control_escape::escape_log_controls;
+
 /// Compose input retained until the top-level error is printed.
 #[derive(Default)]
 pub(crate) struct ErrorContext {
@@ -44,6 +46,33 @@ pub(crate) fn command_failure_exit_code(msg: &str) -> i32 {
 	}
 }
 
+/// The message of a top-level error, with terminal control characters escaped.
+/// The engine's text can carry them, from an image's own error output, and a
+/// raw escape byte would reach the terminal as a control sequence. The
+/// bidirectional and zero-width characters are escaped as well, as they are in
+/// every line podup prints, so the text of an error is not always the text the
+/// engine sent.
+pub(super) fn error_message(e: &podup::ComposeError) -> String {
+	escape_log_controls(&e.to_string()).into_owned()
+}
+
+/// The hints printed after a top-level error, with terminal control characters
+/// escaped, for the same reason as [`error_message`].
+pub(super) fn error_hints(e: &podup::ComposeError, context: &ErrorContext) -> Vec<String> {
+	let mut hints = Vec::new();
+	if let Some(hint) = context
+		.compose
+		.as_ref()
+		.and_then(|(file, project)| podup::service_hint::hint_for(e, file, project))
+	{
+		hints.push(escape_log_controls(&hint).into_owned());
+	}
+	if let Some(hint) = crate::startup::apparmor_hint::hint_for(&e.to_string()) {
+		hints.push(escape_log_controls(&hint).into_owned());
+	}
+	hints
+}
+
 /// Print a top-level error to stderr with a colour-aware bold-red `error:` label.
 /// anstream strips the styling when stderr is not a terminal or colour is off.
 pub(crate) fn print_error(e: &podup::ComposeError, context: &ErrorContext) {
@@ -55,18 +84,12 @@ pub(crate) fn print_error(e: &podup::ComposeError, context: &ErrorContext) {
 	let mut err = anstream::stderr();
 	let _ = writeln!(
 		err,
-		"podup: {}error:{} {e}",
+		"podup: {}error:{} {}",
 		style.render(),
-		style.render_reset()
+		style.render_reset(),
+		error_message(e)
 	);
-	if let Some(hint) = context
-		.compose
-		.as_ref()
-		.and_then(|(file, project)| podup::service_hint::hint_for(e, file, project))
-	{
-		let _ = writeln!(err, "{hint}");
-	}
-	if let Some(hint) = crate::startup::apparmor_hint::hint_for(&e.to_string()) {
+	for hint in error_hints(e, context) {
 		let _ = writeln!(err, "{hint}");
 	}
 }

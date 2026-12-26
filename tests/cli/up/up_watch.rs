@@ -12,7 +12,7 @@ mod fake_engine;
 mod host_files;
 
 use fake_engine::FakeEngine;
-use host_files::{accepts, Running};
+use host_files::{listing_after_web_start, Running};
 
 /// Start `podup up --watch` with the log level `watch` itself runs at: the
 /// rule count is logged at info, which the default floor of `up` leaves out.
@@ -44,7 +44,10 @@ services:
 ";
 
 fn engine() -> FakeEngine {
-	let engine = FakeEngine::start(accepts);
+	let web_started = std::sync::atomic::AtomicBool::new(false);
+	let engine = FakeEngine::start_stateful(move |line: &str, request: &str| {
+		listing_after_web_start(&web_started, line, request)
+	});
 	fs::create_dir(engine.dir().join("src")).unwrap();
 	fs::write(engine.dir().join("src/file.txt"), "content").unwrap();
 	fs::write(engine.dir().join("compose.yaml"), COMPOSE).unwrap();

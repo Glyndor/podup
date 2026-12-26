@@ -61,8 +61,13 @@ fn target(root: &Path, mode: u32) -> std::path::PathBuf {
 	target
 }
 
+/// The backup sibling the updater holds while a transaction owns the target.
+fn backup(root: &Path) -> std::path::PathBuf {
+	root.join("podup.podup-update-old")
+}
+
 fn no_staging_files(root: &Path) {
-	assert!(!root.join("podup.old").exists(), "backup not cleaned up");
+	assert!(!backup(root).exists(), "backup not cleaned up");
 	for entry in fs::read_dir(root).unwrap() {
 		assert!(
 			!entry
@@ -134,12 +139,12 @@ fn concurrent_processes_cannot_share_the_backup_during_self_test() {
 		);
 		std::thread::sleep(std::time::Duration::from_millis(10));
 	}
-	assert_eq!(fs::read(target.with_extension("old")).unwrap(), OLD);
+	assert_eq!(fs::read(backup(dir.path())).unwrap(), OLD);
 	let contender = dir.path().join("contender");
 	fs::write(&contender, GOOD).unwrap();
 	let mut second = start(&target, &contender);
 	finish(&mut second, "cannot acquire update lock");
-	assert_eq!(fs::read(target.with_extension("old")).unwrap(), OLD);
+	assert_eq!(fs::read(backup(dir.path())).unwrap(), OLD);
 	assert_eq!(fs::read(&target).unwrap(), fs::read(&payload).unwrap());
 	fs::write(target.with_extension("release"), []).unwrap();
 	finish(&mut first, "INSTALL_OK");

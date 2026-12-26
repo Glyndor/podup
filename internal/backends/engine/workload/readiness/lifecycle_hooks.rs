@@ -166,13 +166,15 @@ impl Engine {
 				match msg {
 					LogOutput::StdOut { message } => {
 						let mut out = std::io::stdout().lock();
-						let _ = write_frame(&mut out, &message);
-						let _ = out.flush();
+						if let Err(e) = write_hook_frame(&mut out, &message) {
+							tracing::debug!("lifecycle hook output was not shown: {e}");
+						}
 					}
 					LogOutput::StdErr { message } => {
 						let mut err = std::io::stderr().lock();
-						let _ = write_frame(&mut err, &message);
-						let _ = err.flush();
+						if let Err(e) = write_hook_frame(&mut err, &message) {
+							tracing::debug!("lifecycle hook output was not shown: {e}");
+						}
 					}
 				}
 			}
@@ -203,6 +205,14 @@ impl Engine {
 
 		Ok(())
 	}
+}
+
+/// Write one frame of a hook's output and flush it. Hook output is best effort:
+/// whether the hook succeeded depends on its exit code, not on the output being
+/// shown, so a failed write is returned for the caller to log and does not fail
+/// the hook.
+fn write_hook_frame<W: Write>(out: &mut W, bytes: &[u8]) -> std::io::Result<()> {
+	write_frame(out, bytes).and_then(|()| out.flush())
 }
 
 /// The timeout error of a hook that outlives its budget. Warns, then returns the

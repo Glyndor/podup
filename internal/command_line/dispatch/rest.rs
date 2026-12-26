@@ -347,7 +347,7 @@ pub(super) async fn dispatch_rest(
 		Commands::Audit { .. } => unreachable!("handled above"),
 		Commands::Generate { .. } => unreachable!("handled above"),
 		Commands::Autostart { .. } => unreachable!("handled above"),
-		Commands::Watch => engine.watch(file).await?,
+		Commands::Watch => engine.watch_standalone(file).await?,
 		Commands::Help { .. } => unreachable!("handled before compose parsing"),
 		Commands::Version { .. } => unreachable!("handled before compose parsing"),
 		Commands::Ls { .. } => unreachable!("handled before compose parsing"),

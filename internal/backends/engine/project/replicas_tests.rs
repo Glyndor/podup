@@ -70,3 +70,41 @@ fn order_replicas_sorts_by_replica_number() {
 		names(&["proj-web-1", "proj-web-2", "proj-web-10"])
 	);
 }
+
+#[test]
+fn resolve_replica_index_counts_replicas_by_number_past_nine() {
+	let live: Vec<String> = (1..=10).rev().map(|i| format!("proj-web-{i}")).collect();
+	assert_eq!(
+		resolve_replica_name("web", "proj-web", &live, Some(2)).unwrap(),
+		"proj-web-2"
+	);
+	assert_eq!(
+		resolve_replica_name("web", "proj-web", &live, Some(10)).unwrap(),
+		"proj-web-10"
+	);
+	assert_eq!(
+		resolve_replica_name("web", "proj-web", &live, None).unwrap(),
+		"proj-web-1"
+	);
+}
+
+#[test]
+fn resolve_replica_index_is_the_number_when_a_lower_replica_is_gone() {
+	// web-1 was removed: index 2 is still web-2, and index 1 names nothing.
+	let live = names(&["proj-web-3", "proj-web-2"]);
+	assert_eq!(
+		resolve_replica_name("web", "proj-web", &live, Some(2)).unwrap(),
+		"proj-web-2"
+	);
+	assert!(resolve_replica_name("web", "proj-web", &live, Some(1)).is_err());
+}
+
+#[test]
+fn resolve_replica_without_an_index_on_no_replica_is_not_found() {
+	let err = resolve_replica_name("web", "proj-web", &[], None)
+		.expect_err("a service with no replica has nothing to pick");
+	assert!(
+		matches!(err, ComposeError::ServiceNotFound(ref name) if name == "web"),
+		"unexpected error: {err:?}"
+	);
+}

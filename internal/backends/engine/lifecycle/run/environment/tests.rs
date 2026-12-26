@@ -10,37 +10,26 @@ fn lookup<'a>(list: &'a [String], key: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn env_file_seeds_environment() {
-	let file: HashMap<String, String> = [("FOO".to_string(), "from-file".to_string())].into();
-	let list = merge_run_environment(file, HashMap::new(), Vec::new());
-	assert_eq!(lookup(&list, "FOO"), Some("from-file"));
-}
-
-#[test]
-fn service_environment_overrides_env_file() {
-	let file: HashMap<String, String> = [("FOO".to_string(), "from-file".to_string())].into();
+fn service_environment_reaches_the_container() {
 	let service: HashMap<String, Option<String>> =
 		[("FOO".to_string(), Some("from-service".to_string()))].into();
-	let list = merge_run_environment(file, service, Vec::new());
+	let list = merge_run_environment(service, Vec::new());
 	assert_eq!(lookup(&list, "FOO"), Some("from-service"));
 }
 
 #[test]
 fn dash_e_override_wins_over_all() {
-	let file: HashMap<String, String> = [("FOO".to_string(), "from-file".to_string())].into();
 	let service: HashMap<String, Option<String>> =
 		[("FOO".to_string(), Some("from-service".to_string()))].into();
-	let list = merge_run_environment(file, service, vec!["FOO=from-cli".to_string()]);
+	let list = merge_run_environment(service, vec!["FOO=from-cli".to_string()]);
 	assert_eq!(lookup(&list, "FOO"), Some("from-cli"));
 }
 
 #[test]
-fn distinct_keys_from_each_layer_are_kept() {
-	let file: HashMap<String, String> = [("A".to_string(), "a".to_string())].into();
+fn distinct_keys_from_each_source_are_kept() {
 	let service: HashMap<String, Option<String>> =
 		[("B".to_string(), Some("b".to_string()))].into();
-	let list = merge_run_environment(file, service, vec!["C=c".to_string()]);
-	assert_eq!(lookup(&list, "A"), Some("a"));
+	let list = merge_run_environment(service, vec!["C=c".to_string()]);
 	assert_eq!(lookup(&list, "B"), Some("b"));
 	assert_eq!(lookup(&list, "C"), Some("c"));
 }

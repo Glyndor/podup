@@ -2,9 +2,10 @@
 //!
 //! * `resolve_log_targets`: validate services, resolve against the bulk
 //!   replica map, build the target list.
-//! * `stream_concurrent_targets`: the `follow && len > 1` parallel branch.
-//! * `stream_one_target`: the sequential branch (one container at a time;
-//!   stdout locked for the whole stream).
+//! * `stream_concurrent_targets`: the `follow` branch. Each target is followed
+//!   across its restarts by `follow.rs`, all of them under `join_all`.
+//! * `stream_one_target`: the sequential branch without `follow` (one container
+//!   at a time; stdout locked for the whole stream).
 //!
 //! Each helper owns its own complete stream loop, so the move is not a
 //! mid-loop cut; the orchestrator below keeps the same call order as the
@@ -19,6 +20,7 @@ use crate::libpod::{urlencoded, LogOutput, API_PREFIX};
 use super::super::options::{LogsDisplay, LogsOptions};
 use super::super::Engine;
 use super::filters::validate_log_filters;
+use super::follow::ConcurrentOutcome;
 use super::prefix::LinePrefixer;
 use super::stream::{display_label, log_query, stop_on_write_error, stream_lost_output};
 
@@ -32,23 +34,6 @@ enum StreamOneOutcome {
 	/// without truncation: `truncated_err` is already recorded when it
 	/// applies). The parent sets `streamed_any = true`.
 	Streamed,
-}
-
-/// Outcome of streaming one container on the concurrent path.
-///
-/// The two failure classes have to stay apart, because the parent treats them
-/// differently: a container that would not open a stream is tolerated while
-/// a sibling streams, and a stream that died while its container kept
-/// running means output was lost, which no sibling can excuse.
-enum ConcurrentOutcome {
-	/// The stream opened and ran to its end, cleanly.
-	Streamed,
-	/// The stream never opened. The container may be missing or not yet
-	/// created; the parent records it as a tolerated failure.
-	OpenFailed(crate::libpod::PodmanError),
-	/// The stream died while the container was still running, so live output
-	/// was truncated (#1104).
-	Truncated(crate::libpod::PodmanError),
 }
 
 impl Engine {
@@ -107,11 +92,11 @@ impl Engine {
 
 		// When follow=true, streams never end until containers stop. Run them
 		// concurrently so multiple containers don't block each other.
-		if follow && targets.len() > 1 {
+		if follow {
 			streamed_any = self
 				.stream_concurrent_targets(
 					targets,
-					&query,
+					&opts,
 					&display,
 					&mut truncated_err,
 					&mut streamed_err,
@@ -234,8 +219,8 @@ impl Engine {
 		(targets, first_err)
 	}
 
-	/// Stream every target concurrently under `join_all`, returning
-	/// `streamed_any` (true iff at least one container streamed).
+	/// Follow every target to its end under `join_all`, returning `streamed_any`
+	/// (true iff at least one container streamed).
 	///
 	/// The two failure classes are kept apart here and handed to the parent
 	/// separately: a container that would not open a stream is tolerated
@@ -246,118 +231,14 @@ impl Engine {
 	async fn stream_concurrent_targets(
 		&self,
 		targets: Vec<String>,
-		query: &str,
+		opts: &LogsOptions,
 		display: &LogsDisplay,
 		truncated_err: &mut Option<ComposeError>,
 		streamed_err: &mut Option<ComposeError>,
 	) -> bool {
-		let prefix = !display.no_log_prefix;
-		let allow_color = !display.no_color;
 		let futs: Vec<_> = targets
-			.into_iter()
-			.map(|container_name| {
-				let client = &self.client;
-				let query = query.to_string();
-				async move {
-					let path = format!(
-						"{API_PREFIX}/containers/{}/logs?{query}",
-						urlencoded(&container_name),
-					);
-					let resp = match client.get_stream(&path).await {
-						Ok(r) => r,
-						Err(e) => {
-							tracing::warn!("logs {container_name}: {e}");
-							return ConcurrentOutcome::OpenFailed(e);
-						}
-					};
-					// The libpod `/logs` endpoint always frames its body with
-					// 8-byte multiplexed headers (stdout/stderr channel byte +
-					// payload length + payload), including for TTY containers.
-					// The Docker compat handler used raw bytes for TTY
-					// containers, so an `is_tty` selector was correct on the
-					// compat path; on the libpod path it left the channel byte
-					// (0x01 for stdout) on the first byte of every line and
-					// rendered the stream unreadable. The raw path stays for
-					// the hijacked attach/exec stream in `attach.rs`, which
-					// goes to `/attach_websocket`, not `/logs`.
-					let mut stream = crate::libpod::parse_multiplexed(resp.into_body());
-					// These futures run concurrently under `join_all` on the
-					// same task, so the stdout/stderr lock is taken and
-					// released within each frame rather than held across the
-					// `.await` above: holding a guard across the await would
-					// let a sibling future block the thread on the same lock
-					// and deadlock. Each frame still locks once and flushes,
-					// keeping interleaved `logs -f` output prompt.
-					let label = display_label(&container_name, &self.project);
-					let mut out_pfx = LinePrefixer::new(&label, prefix, allow_color);
-					let mut err_pfx = LinePrefixer::new(&label, prefix, allow_color);
-					// Set when the stream ends with the container still
-					// running: live output was truncated.
-					let mut truncated: Option<crate::libpod::PodmanError> = None;
-					while let Some(msg) = stream.next().await {
-						let wrote = match msg {
-							Ok(LogOutput::StdOut { message }) => {
-								out_pfx.write(&mut std::io::stdout().lock(), &message)
-							}
-							Ok(LogOutput::StdErr { message }) => {
-								err_pfx.write(&mut std::io::stderr().lock(), &message)
-							}
-							// A `logs -f` stream ends when its container stops, and
-							// libpod marks that with a chunked terminator. A lost
-							// terminator arrives here as an `Err` indistinguishable
-							// at the transport layer from a real mid-stream break
-							// (#1104), so resolve it out of band: if the container is
-							// still running, live output was truncated and the
-							// command failed.
-							//
-							// Measured on real 5.4.2 (not repeated on 6.2.0) by restarting the libpod socket
-							// under an attached `logs -f`: the arm is reached, the
-							// container is still running, and this used to exit 0.
-							// docker compose reports `unexpected EOF` and exits 1 on
-							// the same failure, so 0 was a divergence, not parity.
-							//
-							// The re-check is point-in-time, so a genuine break that
-							// coincides with the container stopping is knowingly
-							// read as a clean end, because the transport cannot separate
-							// them and the container is gone either way.
-							Err(e) => {
-								let kind = e.stream_end_kind();
-								// The stream ended with an error. A frame the
-								// daemon sent that does not parse is a failed
-								// read whatever the container was doing; a
-								// transport that died under a container that
-								// keeps running lost live output (#1104). The
-								// container's own state tells those two
-								// apart.
-								let still_running =
-									self.container_still_running(&container_name).await;
-								if stream_lost_output(&e, false, still_running) {
-									tracing::warn!(
-										"logs {container_name}: the stream ended before the \
-										 output was complete [{kind}]: {e}"
-									);
-									truncated = Some(e);
-								} else {
-									tracing::warn!(
-										"logs {container_name}: the stream ended as the \
-										 container stopped [{kind}]"
-									);
-								}
-								break;
-							}
-						};
-						if stop_on_write_error(&container_name, wrote) {
-							break;
-						}
-					}
-					out_pfx.flush_tail(&mut std::io::stdout().lock());
-					err_pfx.flush_tail(&mut std::io::stderr().lock());
-					match truncated {
-						Some(e) => ConcurrentOutcome::Truncated(e),
-						None => ConcurrentOutcome::Streamed,
-					}
-				}
-			})
+			.iter()
+			.map(|container_name| self.follow_logs(container_name, opts, display))
 			.collect();
 		let mut streamed_any = false;
 		for outcome in futures_util::future::join_all(futs).await {

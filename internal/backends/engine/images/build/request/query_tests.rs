@@ -1,11 +1,10 @@
 //! Unit tests on the query string the build request sends to libpod.
 //!
-//! The build query carries podup's ownership labels on every image the
-//! build produced, including the intermediate stage images `labels=`
-//! leaves unlabelled. These tests pin that contract on the wire shape:
-//! `labels=` carries podup's keys, `layerLabel=` repeats each one as its
-//! own url-encoded `key=value` parameter, and a user `build.labels`
-//! named `podup.project` cannot override podup's value.
+//! The build query carries no ownership label of podup's own: a container
+//! started from the image would inherit it, and podup would read that
+//! container as one of its own. These tests pin that contract on the wire
+//! shape: `labels=` carries only the user's `build.labels`, and no
+//! `layerLabel=` parameter is sent.
 //!
 //! Each test stands up a fake Podman, runs a single build through it,
 //! and inspects the captured request line.
@@ -140,7 +139,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn build_query_carries_podup_labels_and_layer_labels() {
+	async fn build_query_carries_no_podup_label() {
 		let (_dir, _fake, engine, _ctx, requests) = start_capture("proj");
 
 		let file = crate::parse_str(
@@ -158,37 +157,22 @@ mod tests {
 			.split_once('?')
 			.expect("the build target carries a query string");
 
-		// `labels=` must carry both podup keys with this project's value.
-		let labels_value: serde_json::Value =
-			serde_json::from_str(&labels_json(query.1)).expect("labels= is JSON");
-		let labels_map = labels_value.as_object().expect("labels= JSON is an object");
-		assert_eq!(
-			labels_map.get("podup.project").and_then(|v| v.as_str()),
-			Some("proj"),
-			"the labels= JSON does not carry podup.project=<project>: {labels_map:?}"
+		// No build.labels were written, so podup adds no labels= either.
+		assert!(
+			extract(query.1, "labels=").is_none(),
+			"a build with no build.labels sent labels=: {}",
+			query.1
 		);
-		assert_eq!(
-			labels_map.get("podup.service").and_then(|v| v.as_str()),
-			Some("app"),
-			"the labels= JSON does not carry podup.service=<service>: {labels_map:?}"
-		);
-
-		// Exactly two layerLabel= parameters, url-encoded, one per podup
-		// key. They must come in deterministic order so a parser can split
-		// them on `=` to recover each `key=value` cleanly.
+		// Neither podup key goes out as a layer label on the intermediate images.
 		let layers = layer_labels(query.1);
-		assert_eq!(
-			layers,
-			vec![
-				"podup.project=proj".to_string(),
-				"podup.service=app".to_string(),
-			],
-			"the two layerLabel= parameters are not what was expected: {layers:?}"
+		assert!(
+			layers.is_empty(),
+			"the build sent layerLabel= parameters: {layers:?}"
 		);
 	}
 
 	#[tokio::test]
-	async fn a_user_build_label_named_podup_project_does_not_override_podup() {
+	async fn a_user_build_label_named_podup_project_is_sent_as_written() {
 		let (_dir, _fake, engine, _ctx, requests) = start_capture("proj");
 
 		// The compose file supplies a `build.labels: {podup.project: other}`
@@ -211,16 +195,16 @@ mod tests {
 			serde_json::from_str(&labels_json(query.1)).expect("labels= is JSON");
 		let labels_map = labels_value.as_object().expect("labels= JSON is an object");
 
-		// podup's keys win.
+		// The user's label reaches the image as the user wrote it.
 		assert_eq!(
 			labels_map.get("podup.project").and_then(|v| v.as_str()),
-			Some("proj"),
-			"a user `podup.project` label must not displace podup's value: {labels_map:?}"
+			Some("other"),
+			"a user `podup.project` label must be sent as written: {labels_map:?}"
 		);
-		assert_eq!(
-			labels_map.get("podup.service").and_then(|v| v.as_str()),
-			Some("app"),
-			"the user's `podup.project` forgery must not displace podup.service: {labels_map:?}"
+		// podup adds no label of its own, so the service name is absent.
+		assert!(
+			!labels_map.contains_key("podup.service"),
+			"podup stamped podup.service on the image: {labels_map:?}"
 		);
 
 		// The unrelated user label is still carried through.
@@ -230,16 +214,11 @@ mod tests {
 			"unrelated user labels must still arrive: {labels_map:?}"
 		);
 
-		// The layerLabel side is unaffected: it carries podup's two keys
-		// regardless of the user's labels.
+		// No layer label goes out, whatever the user's labels are.
 		let layers = layer_labels(query.1);
-		assert_eq!(
-			layers,
-			vec![
-				"podup.project=proj".to_string(),
-				"podup.service=app".to_string(),
-			],
-			"the layerLabel= parameters are unaffected by the user's labels: {layers:?}"
+		assert!(
+			layers.is_empty(),
+			"the build sent layerLabel= parameters: {layers:?}"
 		);
 	}
 
@@ -356,40 +335,6 @@ mod tests {
 			outputformat_count, 1,
 			"the build query must carry the docker-distribution outputformat exactly once, \
 			 found {outputformat_count}: {query:?}"
-		);
-	}
-
-	/// The two labels are url-encoded into `key=value` form, just like every
-	/// other value in this query string. A label value containing characters
-	/// Podman's parser rejects when raw (`:`, `+`, `&`) must reach the
-	/// server percent-encoded, so a project name with a colon survives the
-	/// round-trip.
-	#[tokio::test]
-	async fn layer_label_values_are_url_encoded() {
-		// A project name containing a colon and a `+` to exercise both
-		// characters that Podman rejects when raw in a query value.
-		let (_dir, _fake, engine, _ctx, requests) = start_capture("pr+oj:1");
-
-		let file = crate::parse_str(
-			"services:\n  app+svc:\n    image: proj/img:1\n    build:\n      context: .\n",
-		)
-		.unwrap();
-		engine
-			.build_all_with_options(&file, &[], &crate::engine::BuildOptions::default())
-			.await
-			.expect("a build the fake accepts succeeds");
-
-		let requests = requests.lock().unwrap().clone();
-		let target = build_target(&requests);
-		// The raw query still contains the percent-escapes; the decoded
-		// form matches the project's value.
-		assert!(
-			target.contains("layerLabel=podup.project%3Dpr%2Boj%3A1"),
-			"the project name's colon and plus must be percent-encoded: {target}"
-		);
-		assert!(
-			target.contains("layerLabel=podup.service%3Dapp%2Bsvc"),
-			"the service name's plus must be percent-encoded: {target}"
 		);
 	}
 }

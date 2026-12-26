@@ -37,7 +37,13 @@ pub(in super::super) fn quadlet_units_present(project: &str) -> crate::Result<Ve
 		let name = entry.file_name();
 		let name = name.to_string_lossy();
 		if name.starts_with(&prefix) && name.ends_with(".container") {
-			found.push(entry.path());
+			// A unit whose marker names another project is that project's, and
+			// a prefix match alone does not make it this one's. A unit without
+			// a marker is a legacy install of this project and still counts.
+			let owner = super::super::quadlet::unit_owner(&entry.path());
+			if !matches!(owner, Ok(Some(_))) {
+				found.push(entry.path());
+			}
 		}
 	}
 	found.sort();

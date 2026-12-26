@@ -94,3 +94,30 @@ fn inline_tar_excludes_build_secrets_via_dockerignore() {
 		"secret entry must be COPY-excluded via .dockerignore: {di:?}"
 	);
 }
+
+/// With a build secret, the ignore file the build reads is rewritten, and the
+/// other ignore file of the context is packed as it is: the build secret does
+/// not change which context files the build receives.
+#[test]
+fn an_unchosen_ignore_file_is_packed_when_build_secrets_are_present() {
+	let dir = tempdir().unwrap();
+	fs::write(dir.path().join("Dockerfile"), b"FROM alpine\nCOPY . /app\n").unwrap();
+	fs::write(dir.path().join(".containerignore"), b"*.log\n").unwrap();
+	fs::write(dir.path().join(".dockerignore"), b"*.tmp\n").unwrap();
+
+	let extra = vec![(".podup-build-secret-tok".to_string(), b"hunter2".to_vec())];
+	let bytes = build_context_tar(dir.path(), "Dockerfile", &extra).unwrap();
+	let entries = tar_entries(&bytes);
+	let unchosen = entries
+		.iter()
+		.rev()
+		.find(|(name, _, _)| name == ".dockerignore")
+		.expect("the ignore file the build does not read is packed as it is");
+	assert_eq!(unchosen.1, tar::EntryType::Regular, "{entries:?}");
+	assert!(
+		String::from_utf8_lossy(&unchosen.2)
+			.lines()
+			.any(|line| line == "*.tmp"),
+		"the unchosen ignore file keeps its own rules"
+	);
+}

@@ -35,18 +35,43 @@ impl Engine {
 	/// create/delete. On non-unix platforms this is a best-effort no-op
 	/// (the lock file is created but not `flock`ed).
 	pub fn lock_project(&self) -> Result<ProjectLock> {
-		if !staging::is_safe_project_name(&self.project) {
-			return Err(ComposeError::Unsupported(format!(
-				"unsafe project name '{}'; refusing to create a lock file",
-				self.project
-			)));
-		}
-		let base = staging::staging_base()?;
-		let path = base.join(format!("{}.lock", self.project));
-		let file = open_lock_file(&path)?;
-		acquire(&file)?;
-		Ok(ProjectLock { file })
+		acquire_project_lock(&self.project)
 	}
+}
+
+/// Acquire the exclusive lock of `project`, blocking until it is available.
+///
+/// A free function so that a caller can run it on a blocking thread with an
+/// owned copy of the project name.
+pub(in crate::backends::engine) fn acquire_project_lock(project: &str) -> Result<ProjectLock> {
+	let file = open_project_lock(project)?;
+	acquire(&file)?;
+	Ok(ProjectLock { file })
+}
+
+/// Take the exclusive lock of `project` if it is free, without waiting. `None`
+/// when another process holds it, so a caller that waits polls this function.
+pub(in crate::backends::engine) fn try_acquire_project_lock(
+	project: &str,
+) -> Result<Option<ProjectLock>> {
+	let file = open_project_lock(project)?;
+	if try_acquire(&file)? {
+		Ok(Some(ProjectLock { file }))
+	} else {
+		Ok(None)
+	}
+}
+
+/// The lock file of `project`, opened for locking under the staging base.
+fn open_project_lock(project: &str) -> Result<std::fs::File> {
+	if !staging::is_safe_project_name(project) {
+		return Err(ComposeError::Unsupported(format!(
+			"unsafe project name '{project}'; refusing to create a lock file"
+		)));
+	}
+	let base = staging::staging_base()?;
+	let path = base.join(format!("{project}.lock"));
+	open_lock_file(&path)
 }
 
 #[cfg(unix)]
@@ -92,25 +117,44 @@ fn open_lock_file(path: &std::path::Path) -> Result<std::fs::File> {
 #[cfg(unix)]
 fn acquire(file: &std::fs::File) -> Result<()> {
 	use std::os::unix::io::AsRawFd;
+	if try_acquire(file)? {
+		return Ok(());
+	}
+	tracing::info!("waiting for project lock held by another podup process...");
+	let fd = file.as_raw_fd();
+	// SAFETY: `fd` is a valid, open file descriptor owned by `file` for the
+	// duration of this call; flock only takes the fd and a flag and touches no
+	// caller memory.
+	let rc = unsafe { libc::flock(fd, libc::LOCK_EX) };
+	if rc != 0 {
+		return Err(ComposeError::Io(std::io::Error::last_os_error()));
+	}
+	Ok(())
+}
+
+/// Take the lock of `file` if it is free, without waiting: `Ok(false)` when
+/// another process holds it.
+#[cfg(unix)]
+fn try_acquire(file: &std::fs::File) -> Result<bool> {
+	use std::os::unix::io::AsRawFd;
 	let fd = file.as_raw_fd();
 	// SAFETY: `fd` is a valid, open file descriptor owned by `file` for the
 	// duration of this call; flock only takes the fd and a flag and touches no
 	// caller memory.
 	let rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
 	if rc == 0 {
-		return Ok(());
+		return Ok(true);
 	}
 	let err = std::io::Error::last_os_error();
 	if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
-		tracing::info!("waiting for project lock held by another podup process...");
-		// SAFETY: same invariants as the non-blocking call above.
-		let rc = unsafe { libc::flock(fd, libc::LOCK_EX) };
-		if rc != 0 {
-			return Err(ComposeError::Io(std::io::Error::last_os_error()));
-		}
-		return Ok(());
+		return Ok(false);
 	}
 	Err(ComposeError::Io(err))
+}
+
+#[cfg(not(unix))]
+fn try_acquire(_file: &std::fs::File) -> Result<bool> {
+	Ok(true)
 }
 
 #[cfg(not(unix))]

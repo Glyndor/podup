@@ -27,8 +27,8 @@ services:
 /// The project listing every command below prefetches: one live replica per
 /// service, handed back in the shuffled order a real libpod is free to use.
 const LIVE: &str = r#"[
-	{"Names":["/proj-two-1"],"State":"running","Labels":{"podup.service":"two"}},
-	{"Names":["/proj-one-1"],"State":"running","Labels":{"podup.service":"one"}}
+	{"Names":["/proj-two-1"],"State":"running","Labels":{"podup.service":"two","podup.config-hash":"h"}},
+	{"Names":["/proj-one-1"],"State":"running","Labels":{"podup.service":"one","podup.config-hash":"h"}}
 ]"#;
 
 /// A fake that answers the project listing and accepts every state change.
@@ -156,7 +156,7 @@ async fn a_never_created_service_gets_no_row() {
 		if method == "GET" && target.contains("/containers/json") {
 			(
 				200,
-				r#"[{"Names":["/proj-one-1"],"Labels":{"podup.service":"one"}}]"#.to_string(),
+				r#"[{"Names":["/proj-one-1"],"Labels":{"podup.service":"one","podup.config-hash":"h"}}]"#.to_string(),
 			)
 		} else {
 			(200, String::new())
@@ -198,8 +198,8 @@ async fn unpause_paused_touches_only_the_paused_containers() {
 		if method == "GET" && target.contains("/containers/json") {
 			(
 				200,
-				r#"[{"Names":["/proj-one-1"],"State":"running","Labels":{"podup.service":"one"}},
-				    {"Names":["/proj-two-1"],"State":"running","Labels":{"podup.service":"two"}}]"#
+				r#"[{"Names":["/proj-one-1"],"State":"running","Labels":{"podup.service":"one","podup.config-hash":"h"}},
+				    {"Names":["/proj-two-1"],"State":"running","Labels":{"podup.service":"two","podup.config-hash":"h"}}]"#
 					.to_string(),
 			)
 		} else {
@@ -230,8 +230,8 @@ async fn unpause_paused_touches_only_the_paused_containers() {
 		if method == "GET" && target.contains("/containers/json") {
 			(
 				200,
-				r#"[{"Names":["/proj-one-1"],"State":"running","Labels":{"podup.service":"one"}},
-				    {"Names":["/proj-two-1"],"State":"paused","Labels":{"podup.service":"two"}}]"#
+				r#"[{"Names":["/proj-one-1"],"State":"running","Labels":{"podup.service":"one","podup.config-hash":"h"}},
+				    {"Names":["/proj-two-1"],"State":"paused","Labels":{"podup.service":"two","podup.config-hash":"h"}}]"#
 					.to_string(),
 			)
 		} else {

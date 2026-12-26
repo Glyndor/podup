@@ -1,4 +1,4 @@
-use super::{log_query, stream_broke_mid_output};
+use super::{log_query, log_query_with, stream_broke_mid_output};
 use crate::engine::query::LogsOptions;
 
 #[test]
@@ -20,9 +20,39 @@ fn log_query_includes_set_options() {
 	assert!(q.contains("follow=true"));
 	assert!(q.contains("timestamps=true"));
 	assert!(q.contains("&tail=20"));
-	assert!(q.contains("&since=10m"));
+	// A relative `since` goes out as the Unix time ten minutes back.
+	let since = query_value(&q, "since").expect("since is sent");
+	assert!(since.parse::<i64>().is_ok(), "{since}");
 	// `:` is percent-encoded in the query value.
 	assert!(q.contains("&until=2024-01-01T00%3A00%3A00"));
+}
+
+/// The value of `key` in a query string, if it is present.
+fn query_value<'a>(q: &'a str, key: &str) -> Option<&'a str> {
+	q.split('&')
+		.find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
+}
+
+/// `logs --until 10m` means ten minutes ago. libpod reads a bare duration as
+/// that far after now, so the value has to be the Unix time ten minutes back.
+#[test]
+fn log_query_sends_a_relative_until_as_a_time_in_the_past() {
+	let now = || {
+		std::time::SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.expect("after the epoch")
+			.as_secs() as i64
+	};
+	let before = now();
+	let q = log_query(&LogsOptions {
+		until: Some("10m".into()),
+		..LogsOptions::default()
+	});
+	let after = now();
+	let until: i64 = query_value(&q, "until")
+		.and_then(|v| v.parse().ok())
+		.unwrap_or_else(|| panic!("until must be a Unix time, got {q:?}"));
+	assert!((before - 600..=after - 600).contains(&until), "{q:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -50,4 +80,45 @@ fn an_unreadable_state_counts_as_a_break() {
 	// reported a still-running container as stopped when the socket restarted
 	// under an attached `logs -f`.
 	assert!(stream_broke_mid_output(None));
+}
+
+#[test]
+fn the_timestamps_argument_wins_over_the_options_in_either_direction() {
+	let off = LogsOptions {
+		timestamps: false,
+		..LogsOptions::default()
+	};
+	assert!(log_query_with(&off, true).contains("timestamps=true"));
+	let on = LogsOptions {
+		timestamps: true,
+		..LogsOptions::default()
+	};
+	assert!(log_query_with(&on, false).contains("timestamps=false"));
+}
+
+#[test]
+fn a_relative_since_is_sent_as_the_unix_time_ten_minutes_back() {
+	let now = || {
+		i64::try_from(
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.expect("after the epoch")
+				.as_secs(),
+		)
+		.expect("a Unix time fits")
+	};
+	let before = now();
+	let q = log_query(&LogsOptions {
+		since: Some("10m".into()),
+		..LogsOptions::default()
+	});
+	let after = now();
+	let since: i64 = query_value(&q, "since")
+		.expect("since is sent")
+		.parse()
+		.expect("a Unix time");
+	assert!(
+		(before - 601..=after - 599).contains(&since),
+		"{since} is not ten minutes before now: {q}"
+	);
 }

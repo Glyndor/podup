@@ -89,7 +89,7 @@ async fn optional_failed_start_after_removal_restarts_dependents() {
 }
 
 #[tokio::test]
-async fn optional_refused_create_after_removal_restarts_dependents() {
+async fn optional_refused_create_leaves_the_old_container_and_its_dependents_alone() {
 	let logs = Arc::new(Mutex::new(Vec::new()));
 	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
 	tracing::callsite::rebuild_interest_cache();
@@ -101,8 +101,8 @@ async fn optional_refused_create_after_removal_restarts_dependents() {
 	assert!(text.contains("optional service db did not start"), "{text}");
 	assert_eq!(
 		local.count("/containers/proj-api-1/restart"),
-		1,
-		"db's old container was removed in this run, whatever the create answered"
+		0,
+		"db's create was refused before anything was removed, so api is not restarted"
 	);
 }
 

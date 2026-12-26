@@ -20,9 +20,9 @@ fn engine_with(client: crate::libpod::Client, project: &str) -> Engine {
 #[tokio::test]
 async fn logs_targets_every_live_replica_after_scale() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web"}}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -154,8 +154,8 @@ async fn logs_follow_reports_a_truncated_stream_even_when_a_sibling_finished_cle
 	// One multiplexed stdout frame, the shape libpod frames its log body in.
 	let frame = "\u{1}\0\0\0\0\0\0\u{5}hello".to_string();
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"},"State":"running"},
-		{"Names":["/proj-worker-1"],"Labels":{"podup.service":"worker"},"State":"running"}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"},"State":"running"},
+		{"Names":["/proj-worker-1"],"Labels":{"podup.service":"worker","podup.config-hash":"h"},"State":"running"}
 	]"#;
 	let fake = fake_podman::start_replying(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -198,8 +198,8 @@ async fn logs_follow_reports_a_truncated_stream_even_when_a_sibling_finished_cle
 async fn logs_follow_accepts_a_stream_that_ended_with_its_container() {
 	let frame = "\u{1}\0\0\0\0\0\0\u{5}hello".to_string();
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"},"State":"exited"},
-		{"Names":["/proj-worker-1"],"Labels":{"podup.service":"worker"},"State":"running"}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"},"State":"exited"},
+		{"Names":["/proj-worker-1"],"Labels":{"podup.service":"worker","podup.config-hash":"h"},"State":"running"}
 	]"#;
 	let fake = fake_podman::start_replying(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -240,8 +240,7 @@ async fn logs_follow_accepts_a_stream_that_ended_with_its_container() {
 async fn logs_report_a_truncated_frame_from_a_stopped_container() {
 	// A frame header that promises five bytes and delivers two.
 	let frame = "\u{1}\0\0\0\0\0\0\u{5}he".to_string();
-	let containers =
-		r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"},"State":"exited"}]"#;
+	let containers = r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"},"State":"exited"}]"#;
 	let fake = fake_podman::start_replying(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
 			fake_podman::FakeReply::Body(200, containers.to_string())
@@ -275,8 +274,7 @@ async fn logs_report_an_oversized_frame_from_a_stopped_container() {
 	// A frame header announcing four gigabytes, which is over the limit the
 	// client accepts.
 	let frame = "\u{1}\0\0\0\u{ff}\u{ff}\u{ff}\u{ff}".to_string();
-	let containers =
-		r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"},"State":"exited"}]"#;
+	let containers = r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"},"State":"exited"}]"#;
 	let fake = fake_podman::start_replying(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
 			fake_podman::FakeReply::Body(200, containers.to_string())
@@ -307,9 +305,9 @@ async fn logs_report_an_oversized_frame_from_a_stopped_container() {
 #[tokio::test]
 async fn logs_index_targets_only_that_replica() {
 	let containers = r#"[
-		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web"}}
+		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -352,8 +350,8 @@ async fn logs_index_targets_only_that_replica() {
 #[tokio::test]
 async fn logs_index_without_that_replica_fails() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web"}}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {

@@ -144,5 +144,9 @@ pub(crate) fn apply_nested_resets(service: &mut Service, paths: &[Vec<String>]) 
 	rebuilt.pull_refresh_after_reset = service.pull_refresh_after_reset;
 	rebuilt.command_reset = service.command_reset;
 	rebuilt.entrypoint_reset = service.entrypoint_reset;
+	// The raw document's key presence and the profile's fills are read after
+	// the merge, and the write-out above drops them too.
+	rebuilt.declared_keys = std::mem::take(&mut service.declared_keys);
+	rebuilt.profile_filled = std::mem::take(&mut service.profile_filled);
 	*service = rebuilt;
 }

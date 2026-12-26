@@ -17,10 +17,9 @@ use crate::error::{ComposeError, Result};
 use crate::libpod::{urlencoded, API_PREFIX};
 
 use crate::backends::engine::observe::query::Engine;
+use crate::backends::engine::project::replicas::{order_replicas, resolve_replica_name};
 use attach_stream::write_attach_frame;
-use helpers::{
-	dedup_preserving_order, is_running_status, parse_port_proto, process_table, select_replica,
-};
+use helpers::{dedup_preserving_order, is_running_status, parse_port_proto, process_table};
 
 // The two pure helpers `images` and `ps` reach for: the age renderer for
 // their CREATED cells and the image-reference splitter for the `images`
@@ -172,14 +171,14 @@ impl Engine {
 		// compose replica count: a service scaled purely via CLI `--scale` has no
 		// `scale:` in the file, so the static count is 1 and would target the
 		// never-created un-indexed base name. Falls back to the static names
-		// when nothing is running yet; the bulk map (`#1445`) only sees what
-		// Podman has, not the compose file.
-		let live_by_service = self.live_project_replicas_sorted().await?;
-		let live = match live_by_service.get(service_name) {
-			Some(names) if !names.is_empty() => names.clone(),
+		// when nothing is running yet. One-off `run` containers are not replicas,
+		// so they are left out of the names `--index` counts.
+		let live = match self.live_service_replicas().await?.remove(service_name) {
+			Some(names) if !names.is_empty() => names,
 			_ => self.replica_names(service_name, service),
 		};
-		let container_name = select_replica(live, service_name, index)?;
+		let base = self.container_name(service_name, service);
+		let container_name = resolve_replica_name(service_name, &base, &live, index)?;
 
 		let path = format!(
 			"{API_PREFIX}/containers/{}/json",
@@ -232,6 +231,50 @@ impl Engine {
 		}
 	}
 
+	/// The state Podman reports for `container`, or an empty string when it
+	/// reports none.
+	async fn container_status(&self, container: &str) -> Result<String> {
+		let path = format!("{API_PREFIX}/containers/{}/json", urlencoded(container));
+		let info = self
+			.client
+			.get_json::<crate::libpod::types::container::ContainerInspect>(&path)
+			.await
+			.map_err(ComposeError::Podman)?;
+		Ok(info.state.and_then(|s| s.status).unwrap_or_default())
+	}
+
+	/// The replica `attach` follows when no `--index` is given, with its status:
+	/// the lowest-numbered running one. When none runs it is the lowest-numbered
+	/// one, so the caller reports that container as not running. A replica that
+	/// was removed after the listing is skipped. A service with no replica at all
+	/// is an error.
+	async fn default_replica(
+		&self,
+		service_name: &str,
+		base: &str,
+		live: &[String],
+	) -> Result<(String, String)> {
+		let mut first = None;
+		for name in order_replicas(base, live) {
+			let status = match self.container_status(&name).await {
+				Ok(status) => status,
+				Err(ComposeError::Podman(e)) if e.is_status(404) => continue,
+				Err(e) => return Err(e),
+			};
+			if is_running_status(&status) {
+				return Ok((name, status));
+			}
+			if first.is_none() {
+				first = Some((name, status));
+			}
+		}
+		first.ok_or_else(|| {
+			ComposeError::Unsupported(format!(
+				"attach: no running container for service '{service_name}'"
+			))
+		})
+	}
+
 	/// Attach to a single service container's output (`docker compose attach`).
 	///
 	/// Streams the first replica's stdout/stderr (follow) to this process's
@@ -242,53 +285,61 @@ impl Engine {
 	}
 
 	/// Like [`Engine::attach`] but targets a specific replica via `--index`
-	/// (1-based); `None` uses the first replica. This is what lets `attach` reach
-	/// a scaled service's later replicas.
+	/// (1-based); `None` follows the lowest-numbered running replica. This is
+	/// what lets `attach` reach a scaled service's later replicas.
 	pub async fn attach_with_index(
 		&self,
 		file: &ComposeFile,
 		service_name: &str,
 		index: Option<u32>,
 	) -> Result<()> {
-		if !file.services.contains_key(service_name) {
-			return Err(ComposeError::ServiceNotFound(service_name.into()));
+		let service = file
+			.services
+			.get(service_name)
+			.ok_or_else(|| ComposeError::ServiceNotFound(service_name.into()))?;
+		// Replicas are numbered from one, so index 0 is refused here, before the
+		// daemon is asked anything.
+		if index == Some(0) {
+			return Err(ComposeError::ReplicaIndex {
+				service: service_name.to_string(),
+				index: 0,
+			});
 		}
 		// Resolve against the containers Podman actually has so a service scaled at
 		// runtime (`up --scale=3` => `…-1`/`…-2`/`…-3`) attaches to a real replica
-		// instead of the unsuffixed base name, which would 404. `--index`
-		// (1-based) selects a specific live replica; `None` picks the
-		// lowest-numbered live container for a stable choice.
-		let mut live = self
-			.list_project_container_names(Some(service_name))
-			.await?;
-		live.sort();
-		let container = match index {
+		// instead of the unsuffixed base name, which would 404. The replicas are
+		// numbered by their number, as `exec` and `cp` number them, and one-off
+		// `run` containers are not replicas.
+		let live = self
+			.live_service_replicas()
+			.await?
+			.remove(service_name)
+			.unwrap_or_default();
+		let base = self.container_name(service_name, service);
+		let (container, status) = match index {
 			Some(i) => {
-				let idx = (i as usize).checked_sub(1).ok_or_else(|| {
-					ComposeError::Unsupported(format!("attach: --index must be >= 1 (got {i})"))
-				})?;
-				live.into_iter().nth(idx).ok_or_else(|| {
-					ComposeError::ServiceNotFound(format!("{service_name} (replica index {i})"))
-				})?
+				let container = resolve_replica_name(service_name, &base, &live, index)?;
+				// The replica was listed a moment ago: one removed since is a missing
+				// replica, the same error an `--index` out of range gives.
+				let status = match self.container_status(&container).await {
+					Ok(status) => status,
+					Err(ComposeError::Podman(e)) if e.is_status(404) => {
+						return Err(ComposeError::ReplicaIndex {
+							service: service_name.to_string(),
+							index: i,
+						})
+					}
+					Err(e) => return Err(e),
+				};
+				(container, status)
 			}
-			None => live.into_iter().next().ok_or_else(|| {
-				ComposeError::Unsupported(format!(
-					"attach: no running container for service '{service_name}'"
-				))
-			})?,
+			None => self.default_replica(service_name, &base, &live).await?,
 		};
 
 		// `docker compose attach` errors when the target is not running. Without
 		// this check the libpod logs endpoint replays the *entire* history of a
 		// stopped container and then ends the stream, so `attach` would print the
 		// whole log and exit 0. Inspect the state first and fail closed otherwise.
-		let inspect_path = format!("{API_PREFIX}/containers/{}/json", urlencoded(&container));
-		let info = self
-			.client
-			.get_json::<crate::libpod::types::container::ContainerInspect>(&inspect_path)
-			.await
-			.map_err(ComposeError::Podman)?;
-		let status = info.state.and_then(|s| s.status).unwrap_or_default();
 		if !is_running_status(&status) {
 			let shown = if status.is_empty() {
 				"unknown"
@@ -386,3 +437,7 @@ fn attach_log_query() -> &'static str {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "attach_index_tests.rs"]
+mod attach_index_tests;

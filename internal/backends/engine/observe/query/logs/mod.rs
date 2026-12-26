@@ -8,8 +8,10 @@
 
 mod egress_events;
 mod filters;
+mod follow;
 mod prefix;
 mod stream;
+mod timestamps;
 mod with_display;
 
 pub use egress_events::check_egress_events;

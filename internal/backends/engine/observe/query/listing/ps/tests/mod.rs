@@ -36,6 +36,7 @@ fn entry(status: &str, state: &str) -> ContainerListEntry {
 		size: None,
 		// Absent on regular containers; infra containers set it explicitly.
 		is_infra: false,
+		pod_name: String::new(),
 	}
 }
 

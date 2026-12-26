@@ -138,9 +138,14 @@ fn collect_payload_union<'a>(
 ) -> Result<HashMap<String, Payload<'a>>> {
 	let mut payloads: HashMap<String, Payload<'a>> = HashMap::new();
 	for service in file.services.values() {
-		for plan in collect_native_plans(project, service, file, base_dir)? {
-			if let Some(payload) = plan.payload {
-				payloads.entry(plan.source).or_insert(payload);
+		// An init step mounts its own secrets and configs, which the service does
+		// not list, so each effective step is walked as a container of its own.
+		let steps = crate::compose::pre_start::build_steps(service);
+		for container in std::iter::once(service).chain(steps.iter()) {
+			for plan in collect_native_plans(project, container, file, base_dir)? {
+				if let Some(payload) = plan.payload {
+					payloads.entry(plan.source).or_insert(payload);
+				}
 			}
 		}
 	}

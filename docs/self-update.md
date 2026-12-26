@@ -12,13 +12,15 @@ The trust anchor is **not** the download domain, DNS, or TLS. It is the set of *
 
 `podup update` performs, in order, failing closed at the first problem:
 
-1. Resolve GitHub release metadata and compare versions; stop for `--check` or a non-newer release unless forced. On Windows, best-effort stale `.old` cleanup can happen before that return.
+1. Resolve GitHub release metadata and compare versions; stop for `--check` or a non-newer release unless forced. On Windows, best-effort cleanup of a leftover `<file name>.podup-update-old` backup can happen before that return.
 2. Refuse a package-manager-managed binary. Before asset downloads, an update-enabled binary refuses replacement if dpkg owns its path, or it resolves inside Homebrew/Scoop layouts; `--force` does not bypass this. Use `apt upgrade podup`, `brew upgrade podup` or `scoop update podup`. Manual/cargo layouts can update. Dpkg refusal may diagnose allowed-origin/blacklist problems, not whether automatic scheduling runs.
 3. Verify `SHA256SUMS.sig` against an embedded key before downloading the binary; reject missing/malformed keys or signatures. The manifest and signature are fetched over HTTPS.
 4. Look up the binary's expected SHA-256 in the now-trusted `SHA256SUMS`, download the platform binary over HTTPS, and verify its bytes match (the digest comparison runs in constant time).
-5. Atomically replace the running executable. The staging file is created with `create_new` (`O_EXCL`) and opened with `O_NOFOLLOW` at mode `0600`; the target's mode is copied while stripping any setuid/setgid/sticky bits, fsync, then `rename` over the target. On Windows the in-use `.exe` is renamed aside first and cleaned up on the next `podup update` run.
+5. Atomically replace the running executable. The staging file is created with `create_new` (`O_EXCL`) and opened with `O_NOFOLLOW` at mode `0600`; the target's mode is copied while stripping any setuid/setgid/sticky bits, fsync, then `rename` over the target. A root run that replaces a binary owned by another account gives the staged file and the update lock to that account, so the account can update later without root. This is a trade-off: that account can then replace the binary that root runs, so run `podup update` as root only on an install that root owns, or whose owner is trusted with the binary root runs. A filesystem that refuses the hand-over (NFS with root_squash, an unmapped uid in a user namespace) leaves the staged file and the lock owned by root, prints a message, and still installs. The previous binary is kept as a backup named `<file name>.podup-update-old` beside it (for example `podup.podup-update-old`); a file the operator keeps under another name, such as `podup.old`, is never replaced or removed. On Windows the in-use `.exe` is renamed aside to that backup first and cleaned up on the next `podup update` run.
 
 Any failure exits with code `3` (distinct from clap's `2` for usage errors and from a generic `1`). Verification failures preserve the binary; post-install version failure attempts restoration, which can fail.
+
+Versions before this one lock `<stem>.old.lock` and back up to `<stem>.old`, where `<stem>` is the file name without its extension; this version uses `<file name>.podup-update-old` and its lock. During the upgrade, an update by one version does not exclude an update by the other, so run one update at a time until both versions have finished.
 
 ## install.sh
 

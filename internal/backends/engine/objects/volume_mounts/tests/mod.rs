@@ -18,5 +18,6 @@ mod ensure_bind_source;
 mod hostile_short_form;
 mod long_form;
 mod outside_project;
+mod relative_bind;
 mod short_form;
 mod volume_type;

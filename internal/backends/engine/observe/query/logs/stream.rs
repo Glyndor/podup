@@ -98,18 +98,31 @@ pub(in crate::backends::engine) fn stream_lost_output(
 
 /// Build the libpod `containers/{}/logs` query string from the options.
 pub(super) fn log_query(opts: &LogsOptions) -> String {
+	log_query_with(opts, opts.timestamps)
+}
+
+/// [`log_query`] with the daemon's time on each line set by `timestamps` rather
+/// than by the options. A follow asks for the time, whatever the options say,
+/// because it needs the time of each line to know what it has printed.
+pub(super) fn log_query_with(opts: &LogsOptions, timestamps: bool) -> String {
 	let mut q = format!(
 		"stdout=true&stderr=true&follow={}&timestamps={}",
-		opts.follow, opts.timestamps
+		opts.follow, timestamps
 	);
 	if let Some(tail) = &opts.tail {
 		q.push_str(&format!("&tail={}", urlencoded(tail)));
 	}
 	if let Some(since) = &opts.since {
-		q.push_str(&format!("&since={}", urlencoded(since)));
+		q.push_str(&format!(
+			"&since={}",
+			urlencoded(&crate::engine::query::absolute_since(since))
+		));
 	}
 	if let Some(until) = &opts.until {
-		q.push_str(&format!("&until={}", urlencoded(until)));
+		q.push_str(&format!(
+			"&until={}",
+			urlencoded(&crate::engine::query::absolute_bound(until))
+		));
 	}
 	q
 }

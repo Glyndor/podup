@@ -27,6 +27,9 @@
 //! - Two services publishing the same host port: pod mode hands the
 //!   union of every service's `ports:` to the pod, and Podman rejects
 //!   duplicate host ports with HTTP 500. Pre-empt it.
+//! - Two services giving one network different static addresses, MAC
+//!   addresses or aliases: the pod has one attachment per network, so the
+//!   services that set one of them must agree on it.
 //! - Two services publishing the same port on different host IPs: the
 //!   union collapses the two into the same Podman entry, and the per-IP
 //!   binding is silently lost. Refuse so the user picks one or the other.
@@ -176,6 +179,16 @@ pub(crate) fn validate_pod_or_refuse(file: &ComposeFile) -> Result<(), String> {
 			}
 			host_port_owner.insert(key, name.to_string());
 		}
+	}
+
+	// 4. Addresses, aliases and the MAC address: the pod has one attachment per
+	//    network, so the services that set one of them must agree on it.
+	if let Some(conflict) = super::pod_network_options(file, &str::to_string)
+		.conflicts
+		.into_iter()
+		.next()
+	{
+		return Err(conflict);
 	}
 
 	Ok(())

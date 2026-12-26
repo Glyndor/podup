@@ -46,10 +46,12 @@ impl Engine {
 			// keep an unqualified `proj-extra:1` on the docker.io
 			// canonical form is to expand it here, before the POST.
 			let normalized = self.normalize_image_reference(extra_tag).await?;
-			let (repo, tag_str) = normalized
-				.rsplit_once(':')
-				.map(|(r, t)| (r.to_string(), t.to_string()))
-				.unwrap_or_else(|| (normalized.clone(), "latest".to_string()));
+			// A `:` is the tag separator only when no `/` follows it; otherwise it
+			// is the port of a registry host, as in `localhost:5000/app`.
+			let (repo, tag_str) = match normalized.rsplit_once(':') {
+				Some((r, t)) if !t.contains('/') => (r.to_string(), t.to_string()),
+				_ => (normalized.clone(), "latest".to_string()),
+			};
 			let encoded_source = image_urlencoded(wire_tag);
 			let tag_path = format!(
 				"{API_PREFIX}/images/{encoded_source}/tag?repo={}&tag={}",
@@ -66,3 +68,7 @@ impl Engine {
 		Ok(())
 	}
 }
+
+#[cfg(all(test, unix))]
+#[path = "extra_tags_tests.rs"]
+mod tests;

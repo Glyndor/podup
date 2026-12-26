@@ -83,7 +83,7 @@ pub(super) fn tcp_destinations(rules: &[EgressRule]) -> Vec<(String, u16)> {
 
 /// The host names of the `tcp:` entries, without repeats. An address gets no
 /// alias: a client that dials an address never reaches the proxy's name.
-fn tcp_aliases(rules: &[EgressRule]) -> Vec<String> {
+pub(super) fn tcp_aliases(rules: &[EgressRule]) -> Vec<String> {
 	let mut names: Vec<String> = Vec::new();
 	for (host, _) in tcp_destinations(rules) {
 		if let Ok(Host::Name(name)) = normalise_host(&host) {
@@ -93,4 +93,30 @@ fn tcp_aliases(rules: &[EgressRule]) -> Vec<String> {
 		}
 	}
 	names
+}
+
+/// Whether a `host:` entry of `rules` allows a name that `NO_PROXY` would match
+/// once `name` is listed there. `NO_PROXY` matches a name and every name under
+/// it. An exact host is matched when it lies under `name`; a wildcard's names are
+/// matched when `name` lies under the wildcard's domain, or when that domain lies
+/// under `name`.
+pub(super) fn host_entry_reaches(name: &str, rules: &[EgressRule]) -> bool {
+	rules
+		.iter()
+		.filter_map(|rule| rule.host.as_deref())
+		.any(|host| {
+			let (base, wildcard) = host
+				.strip_prefix("*.")
+				.map_or((host, false), |rest| (rest, true));
+			let Ok(Host::Name(base)) = normalise_host(base) else {
+				return false;
+			};
+			is_under(&base, name) || (wildcard && is_under(name, &base))
+		})
+}
+
+/// Whether `name` is `domain` itself or a name under it.
+fn is_under(name: &str, domain: &str) -> bool {
+	name.strip_suffix(domain)
+		.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
 }

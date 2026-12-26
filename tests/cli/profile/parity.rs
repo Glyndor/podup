@@ -73,7 +73,8 @@ fn config_audit_and_quadlet_agree_on_the_effective_values() {
 		"PidsLimit=256",
 		"NoNewPrivileges=true",
 		"Restart=on-failure",
-		"StartLimitBurst=3",
+		"StartLimitBurst=4",
+		"StartLimitIntervalSec=infinity",
 	] {
 		assert!(
 			base_unit.contains(expected),
@@ -93,7 +94,8 @@ fn config_audit_and_quadlet_agree_on_the_effective_values() {
 		"PidsLimit=256",
 		"NoNewPrivileges=true",
 		"Restart=on-failure",
-		"StartLimitBurst=3",
+		"StartLimitBurst=4",
+		"StartLimitIntervalSec=infinity",
 	] {
 		assert!(
 			web_unit.contains(expected),

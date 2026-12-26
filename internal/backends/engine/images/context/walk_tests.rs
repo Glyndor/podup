@@ -180,3 +180,68 @@ fn a_file_held_open_for_writing_is_still_walked() {
 	);
 	drop(writer);
 }
+
+/// The result of opening `path` as a leaf, as the error text when it is
+/// refused. It runs on its own thread with a time limit, so an open that waits
+/// fails the test instead of hanging it.
+#[cfg(all(unix, feature = "watch"))]
+fn refusal_of_leaf(path: PathBuf) -> Option<String> {
+	let (tx, rx) = std::sync::mpsc::channel();
+	std::thread::spawn(move || {
+		let _ = tx.send(super::open_leaf_pinned(&path).err().map(|e| e.to_string()));
+	});
+	rx.recv_timeout(std::time::Duration::from_secs(10))
+		.expect("opening the leaf did not return within 10 seconds")
+}
+
+#[cfg(all(unix, feature = "watch"))]
+#[test]
+fn a_leaf_under_a_linked_parent_is_refused() {
+	let dir = tempfile::tempdir().unwrap();
+	let outside = tempfile::tempdir().unwrap();
+	let context = dir.path().canonicalize().unwrap();
+	std::fs::write(outside.path().join("private"), b"OUTSIDE-MARKER").unwrap();
+	std::os::unix::fs::symlink(outside.path(), context.join("link")).unwrap();
+	std::fs::write(context.join("own"), b"own").unwrap();
+
+	assert_eq!(refusal_of_leaf(context.join("own")), None);
+	assert!(
+		refusal_of_leaf(context.join("link").join("private")).is_some(),
+		"a file was opened through a linked parent"
+	);
+}
+
+#[cfg(all(unix, feature = "watch"))]
+#[test]
+fn a_leaf_that_is_a_fifo_is_refused_without_waiting_for_a_writer() {
+	let dir = tempfile::tempdir().unwrap();
+	let context = dir.path().canonicalize().unwrap();
+	let status = std::process::Command::new("mkfifo")
+		.arg(context.join("pipe"))
+		.status()
+		.expect("mkfifo");
+	assert!(status.success());
+
+	assert!(refusal_of_leaf(context.join("pipe")).is_some());
+}
+
+/// A leaf that is a link is returned as its own target text, whatever it points
+/// at: nothing is followed, so a link to `/etc/passwd` or to a file of the
+/// context is never opened.
+#[cfg(all(unix, feature = "watch"))]
+#[test]
+fn a_leaf_link_is_returned_as_its_text_and_not_followed() {
+	use super::Entry;
+	let dir = tempfile::tempdir().unwrap();
+	let context = dir.path().canonicalize().unwrap();
+	std::fs::write(context.join("target.txt"), b"target").unwrap();
+	for (link, target) in [("link", "/etc/passwd"), ("rel", "target.txt")] {
+		std::os::unix::fs::symlink(target, context.join(link)).unwrap();
+		let entry = super::open_leaf_pinned(&context.join(link))
+			.expect("a link leaf is returned, not refused");
+		assert!(
+			matches!(&entry, Entry::Symlink(text) if text == std::path::Path::new(target)),
+			"{link} must be returned as its text {target}"
+		);
+	}
+}

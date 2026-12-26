@@ -49,3 +49,19 @@ fn audit_unconfined_security_opt_passes_on_a_profile_or_other_option() {
 		assert!(reasons.is_empty(), "{entry}: {reasons:#?}");
 	}
 }
+
+#[test]
+fn audit_unconfined_security_opt_passes_on_a_key_or_value_with_a_space() {
+	// The engine matches the key exactly and takes the value whole, so a space
+	// beside either side makes the entry one it ignores, or a value that is not
+	// `unconfined` and so turns nothing off.
+	for entry in [
+		"seccomp = unconfined",
+		" seccomp=unconfined",
+		"seccomp=unconfined ",
+		"label = disable",
+	] {
+		let reasons = unconfined(entry);
+		assert!(reasons.is_empty(), "{entry}: {reasons:#?}");
+	}
+}

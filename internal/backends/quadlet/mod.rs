@@ -43,16 +43,38 @@ use crate::ports::parse_ports;
 pub(crate) use unit::is_rootless_user_mode;
 use unit::{
 	build_unit, container_unit_with_mode, environment_file, network_unit, volume_unit,
-	ContainerUnitMode, PodFields, UnitContext,
+	zero_replica_build_warning, ContainerUnitMode, PodFields, UnitContext,
 };
 
 /// The end of the name of the file that carries a service's `environment:`
 /// values next to its container unit.
 pub(crate) const ENV_FILE_SUFFIX: &str = ".podup.env";
 
+/// The unit files a scheduled job of `project` writes under its name: its
+/// container, its build and its env file. The autostart install does not write
+/// them, and the timer of an exported job starts the container, so a reinstall
+/// keeps the ones the export of the file writes.
+pub(crate) fn job_unit_files(project: &str, job: &str) -> Vec<String> {
+	let stem = render::unit_stem(project, job);
+	vec![
+		format!("{stem}.container"),
+		format!("{stem}.build"),
+		format!("{stem}{ENV_FILE_SUFFIX}"),
+	]
+}
+
 /// Validate compose data before writing Quadlet units.
 pub fn validate_for_quadlet(file: &ComposeFile) -> Result<()> {
 	refuse_egress(file)?;
+	// A pod is refused here as `up` refuses it: the `.pod` unit is written from
+	// this file, and a shape the pod cannot run on would otherwise be written as a
+	// bridge pod beside containers that need pasta.
+	if file.podman_pod().map_err(ComposeError::Unsupported)? {
+		crate::engine::validate_pod_or_refuse(file).map_err(ComposeError::Unsupported)?;
+	}
+	// The services of the file itself, without the jobs that the view below adds:
+	// a namespace is shared with a service's container only.
+	let plain_services = &file.services;
 	// A job is written by the same code as a service, so it must pass the same
 	// checks: its `command`, ports and limits reach a unit file.
 	let with_jobs;
@@ -73,6 +95,15 @@ pub fn validate_for_quadlet(file: &ComposeFile) -> Result<()> {
 				if !file.services.contains_key(target) {
 					return Err(ComposeError::Unsupported(format!(
 						"service '{}': {field} references missing service '{}'",
+						crate::error::sanitize_name(name),
+						crate::error::sanitize_name(target)
+					)));
+				}
+				// The view above also holds the jobs, whose containers a unit cannot
+				// share a namespace with, so a job is refused here.
+				if !plain_services.contains_key(target) {
+					return Err(ComposeError::Unsupported(format!(
+						"service '{}': {field} references job '{}'; a namespace is shared only with a service",
 						crate::error::sanitize_name(name),
 						crate::error::sanitize_name(target)
 					)));
@@ -483,6 +514,7 @@ fn generate_with_mode(
 		secrets: &file.secrets,
 		configs: &file.configs,
 		secrets_unit: mode == ContainerUnitMode::Standard,
+		file,
 		base_dir,
 		services: &file.services,
 		linkers: &linkers,
@@ -502,6 +534,20 @@ fn generate_with_mode(
 		pod_fields: &pod_fields,
 	};
 	for (name, service) in &file.services {
+		// A service scaled to zero runs no container, so it gets no unit, no env
+		// file and no build; the warning says so rather than leaving it silent.
+		if crate::engine::declared_replicas(service) == 0 {
+			out.warnings.push(format!(
+				"{name}: scale/replicas is 0; no unit is written for this service and it is not started"
+			));
+			out.warnings.extend(zero_replica_build_warning(
+				name,
+				project,
+				service,
+				&file.services,
+			));
+			continue;
+		}
 		// Emit a `.build` unit first so the systemd generator builds the image
 		// before the container that references it via `Image=<stem>.build`.
 		if let Some(unit) = build_unit(

@@ -44,7 +44,7 @@ pub trait ReleaseSource {
 
 /// Run an update against GitHub for the version compiled into this binary.
 pub fn run(opts: UpdateOptions) -> crate::Result<()> {
-	// Best-effort cleanup of a `.old` backup a prior Windows swap could not
+	// Best-effort cleanup of a backup a prior Windows swap could not
 	// delete immediately (the old process still held it open). Cleanup takes
 	// the install lock so an overlapping run cannot lose its rollback backup.
 	#[cfg(windows)]

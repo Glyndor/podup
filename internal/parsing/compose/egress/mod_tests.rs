@@ -146,7 +146,7 @@ fn tcp_names_become_aliases_and_addresses_do_not() {
     x-podup-egress:
       - tcp: \"api.example.com:8443\"
       - tcp: \"[2001:db8::1]:9443\"
-      - tcp: \"10.0.0.5:7000\"
+      - tcp: \"203.0.113.7:7000\"
       - tcp: \"API.example.com:8444\"
 networks:
   inside:

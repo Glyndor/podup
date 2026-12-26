@@ -89,6 +89,26 @@ fn second_holder_blocks_until_first_releases() {
 	});
 }
 
+/// The non-waiting form answers `None` while another holder in this process has
+/// the lock, and `Some` once that holder is dropped.
+#[test]
+fn try_acquire_is_none_while_held_and_some_after_release() {
+	let project = format!("podup-locktry-{}", std::process::id());
+	with_pinned_runtime_dir("try", || {
+		let held = try_acquire_project_lock(&project)
+			.expect("the lock file opens")
+			.expect("the first try takes the free lock");
+		let second = try_acquire_project_lock(&project).expect("a busy lock is not an error");
+		assert!(
+			second.is_none(),
+			"a second holder got the lock while the first holds it"
+		);
+		drop(held);
+		let third = try_acquire_project_lock(&project).expect("the lock file opens again");
+		assert!(third.is_some(), "the drop did not release the lock");
+	});
+}
+
 #[cfg(unix)]
 mod open_hostile {
 	use super::super::open_lock_file;
@@ -154,4 +174,23 @@ mod open_hostile {
 		assert!(open_lock_file(&path).is_err());
 		std::fs::remove_dir_all(&d).unwrap();
 	}
+}
+
+/// The non-waiting form refuses an unsafe project name as the waiting form does,
+/// and creates no lock file for it outside the staging base.
+#[test]
+fn try_acquire_refuses_an_unsafe_name_and_creates_no_lock_file() {
+	with_pinned_runtime_dir("try-unsafe", || {
+		let base = staging::staging_base().expect("the staging base");
+		for name in ["../evil", "../escape"] {
+			let err = try_acquire_project_lock(name)
+				.err()
+				.expect("an unsafe project name is refused");
+			assert!(matches!(err, ComposeError::Unsupported(_)), "{err:?}");
+			assert!(
+				!base.join(format!("{name}.lock")).exists(),
+				"a lock file for {name} was created outside the staging base"
+			);
+		}
+	});
 }

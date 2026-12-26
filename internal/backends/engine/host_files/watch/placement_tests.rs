@@ -1,7 +1,7 @@
 use super::{
 	container_rel, is_dispatch_event, join_container_path, mark_dir_ensured, mkdir_p_argv,
-	normalise_container_path, plan_remove_placement, plan_sync_placement, read_only_target_warning,
-	rule_shape, target_is_on_a_mount, validate_sync_target, RuleShape,
+	normalise_container_path, plan_remove_placement, plan_sync_placement, reached_without_links,
+	read_only_target_warning, rule_shape, target_is_on_a_mount, validate_sync_target, RuleShape,
 };
 use crate::compose::types::{Service, WatchAction, WatchRule};
 use std::collections::HashSet;
@@ -312,4 +312,123 @@ fn normalise_container_path_full_climb_returns_root() {
 #[test]
 fn normalise_container_path_drops_dot_components() {
 	assert_eq!(normalise_container_path("/", "a/./b"), "/a/b");
+}
+
+/// A file under a plain directory of the rule is reached.
+#[cfg(unix)]
+#[test]
+fn a_path_under_plain_directories_is_reached() {
+	let dir = tempdir().unwrap();
+	let root = dir.path().canonicalize().unwrap().join("tree");
+	fs::create_dir_all(root.join("sub")).unwrap();
+	let file = root.join("sub").join("app.conf");
+	fs::write(&file, b"CONF").unwrap();
+	assert!(reached_without_links(&root, &file));
+}
+
+/// A path whose parent directory is a link is not reached, and the link's
+/// target is never read through it.
+#[cfg(unix)]
+#[test]
+fn a_path_through_a_linked_directory_is_not_reached() {
+	let dir = tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let root = base.join("tree");
+	let outside = base.join("outside");
+	fs::create_dir(&root).unwrap();
+	fs::create_dir(&outside).unwrap();
+	fs::write(outside.join("secret"), b"SECRET").unwrap();
+	std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+	assert!(!reached_without_links(
+		&root,
+		&root.join("link").join("secret")
+	));
+}
+
+/// A link that is the path itself is reached: it is copied as a link.
+#[cfg(unix)]
+#[test]
+fn a_link_that_is_the_path_itself_is_reached() {
+	let dir = tempdir().unwrap();
+	let root = dir.path().canonicalize().unwrap().join("tree");
+	fs::create_dir(&root).unwrap();
+	std::os::unix::fs::symlink("elsewhere", root.join("app.conf")).unwrap();
+	assert!(reached_without_links(&root, &root.join("app.conf")));
+}
+
+/// A path that is not under the rule's root is not reached.
+#[test]
+fn a_path_outside_the_root_is_not_reached() {
+	assert!(!reached_without_links(
+		Path::new("/p/tree"),
+		Path::new("/p/other/file")
+	));
+}
+
+/// An event reached through a link inside a rule's root uploads nothing, and the
+/// skip is recorded once for the rule.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_event_reached_through_a_link_in_the_rule_dispatches_nothing() {
+	use super::super::filtering::uploads::Uploads;
+	use super::super::{Engine, RuleEntry, WatchState};
+	use crate::engine::fake_podman;
+	use std::sync::Arc;
+
+	let dir = tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let src = base.join("src");
+	let outside = base.join("outside");
+	fs::create_dir(&src).unwrap();
+	fs::create_dir(&outside).unwrap();
+	fs::write(outside.join("secret.txt"), b"secret").unwrap();
+	std::os::unix::fs::symlink(&outside, src.join("link")).unwrap();
+	let fake = fake_podman::start(|_, _| (200, String::new()));
+	let engine = Engine::with_base_dir(fake.client(), "proj".into(), base.clone());
+	let file = crate::parse_str("services:\n  web:\n    image: alpine:latest\n").unwrap();
+	let rules = vec![RuleEntry {
+		running: true,
+		service_name: "web".into(),
+		container_name: "proj-web-1".into(),
+		rule: WatchRule {
+			path: "./src".into(),
+			action: WatchAction::Sync,
+			target: Some("/app".into()),
+			initial_sync: true,
+			..Default::default()
+		},
+		abs_path: src.clone(),
+		build_context_abs: None,
+		build_context_patterns: Vec::new(),
+		mounts: Arc::new(Vec::new()),
+		shape: RuleShape::Directory,
+		uploads: Arc::new(std::sync::Mutex::new(Uploads::default())),
+	}];
+	let mut state = WatchState {
+		ensured: HashSet::new(),
+		legacy_ignored_warned: HashSet::new(),
+		legacy_included_warned: HashSet::new(),
+		link_skip_warned: HashSet::new(),
+		lock_per_action: false,
+	};
+	let mut done = HashSet::new();
+	let through_link = src.join("link").join("secret.txt");
+	engine
+		.dispatch_batch(
+			&file,
+			std::slice::from_ref(&through_link),
+			&rules,
+			&mut state,
+			&mut done,
+		)
+		.await;
+	let uploads = fake
+		.requests
+		.lock()
+		.unwrap()
+		.iter()
+		.filter(|request| request.starts_with("PUT "))
+		.count();
+	assert_eq!(uploads, 0, "a file reached through a link was uploaded");
+	assert_eq!(state.link_skip_warned.len(), 1);
 }

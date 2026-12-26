@@ -1,4 +1,4 @@
-use super::{effective_mounts, writes_back, EffectiveMount};
+use super::{effective_mounts, effective_mounts_for, writes_back, EffectiveMount};
 use crate::compose::types::Service;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +7,7 @@ fn mount(target: &str, source: &str, read_only: bool) -> EffectiveMount {
 		target: target.into(),
 		bind_source: Some(PathBuf::from(source)),
 		read_only,
+		unresolved: None,
 	}
 }
 
@@ -15,6 +16,7 @@ fn non_bind(target: &str) -> EffectiveMount {
 		target: target.into(),
 		bind_source: None,
 		read_only: false,
+		unresolved: None,
 	}
 }
 
@@ -208,6 +210,7 @@ fn a_bind_at_the_container_root_covers_every_path() {
 		target: "/".to_string(),
 		bind_source: Some(PathBuf::from("/p")),
 		read_only: false,
+		unresolved: None,
 	}];
 	assert_eq!(
 		writes_back(&mounts, "/src/f", Path::new("/p/src")),
@@ -235,12 +238,216 @@ fn writes_back_resolves_dotdot_against_the_container_path() {
 	assert_some_host(&mounts, "/app/x/../f", "/p/src", "/p/src/f");
 }
 
+/// A path that climbs out of the mount is not under it, so it does not write
+/// back.
+#[test]
+fn writes_back_ignores_a_path_that_climbs_out_of_the_mount() {
+	let mounts = vec![mount("/app", "/p/src", false)];
+	assert_none(&mounts, "/app/../etc/f", "/p/src");
+}
+
 #[test]
 fn writes_back_treats_trailing_slash_mount_target_as_no_slash() {
 	let mounts = vec![EffectiveMount {
 		target: "/app/".to_string(),
 		bind_source: Some(PathBuf::from("/p/src")),
 		read_only: false,
+		unresolved: None,
 	}];
 	assert_some_host(&mounts, "/app/f", "/p/src", "/p/src/f");
+}
+
+/// A bind that a service takes from another through `volumes_from` is one of
+/// its mounts, followed through every reference.
+#[test]
+fn volumes_from_is_followed_through_every_reference() {
+	let file = crate::parse_str(
+		"services:\n  base:\n    image: alpine:latest\n    volumes:\n      - ./uploads:/app/uploads\n  data:\n    image: alpine:latest\n    volumes_from:\n      - base\n  web:\n    image: alpine:latest\n    volumes_from:\n      - data\n",
+	)
+	.unwrap();
+	let mounts = effective_mounts_for(&file, "web", Path::new("/base"));
+	let inherited = mounts
+		.iter()
+		.find(|m| m.target == "/app/uploads")
+		.expect("the bind of base is not among the mounts of web");
+	assert!(inherited
+		.bind_source
+		.as_ref()
+		.is_some_and(|p| p.ends_with("uploads")));
+	assert!(!inherited.read_only);
+	assert!(!mounts.iter().any(|m| m.unresolved.is_some()));
+}
+
+/// The `:ro` of a `volumes_from` reference makes the mounts it brings read-only.
+#[test]
+fn a_read_only_volumes_from_reference_makes_the_inherited_bind_read_only() {
+	let file = crate::parse_str(
+		"services:\n  data:\n    image: alpine:latest\n    volumes:\n      - ./uploads:/app/uploads\n  web:\n    image: alpine:latest\n    volumes_from:\n      - data:ro\n",
+	)
+	.unwrap();
+	let mounts = effective_mounts_for(&file, "web", Path::new("/base"));
+	let inherited = mounts
+		.iter()
+		.find(|m| m.target == "/app/uploads")
+		.expect("the bind of data is not among the mounts of web");
+	assert!(inherited.read_only);
+}
+
+/// A `volumes_from` reference to a container outside the file adds a
+/// placeholder, so the watch knows it cannot see those mounts.
+#[test]
+fn a_volumes_from_container_outside_the_file_adds_an_unresolved_placeholder() {
+	let file = crate::parse_str(
+		"services:\n  web:\n    image: alpine:latest\n    volumes_from:\n      - container:other\n",
+	)
+	.unwrap();
+	let mounts = effective_mounts_for(&file, "web", Path::new("/base"));
+	assert!(mounts.iter().any(|m| m.unresolved.is_some()));
+	let plain = crate::parse_str("services:\n  web:\n    image: alpine:latest\n").unwrap();
+	assert!(!effective_mounts_for(&plain, "web", Path::new("/base"))
+		.iter()
+		.any(|m| m.unresolved.is_some()));
+}
+
+/// Two services that take volumes from each other resolve without looping, and
+/// the bind of the one that is asked counts once.
+#[test]
+fn a_volumes_from_cycle_terminates_and_counts_each_mount_once() {
+	let file = crate::parse_str(
+		"services:\n  a:\n    image: alpine:latest\n    volumes:\n      - ./uploads:/app/uploads\n    volumes_from:\n      - b\n  b:\n    image: alpine:latest\n    volumes_from:\n      - a\n",
+	)
+	.unwrap();
+	let mounts = effective_mounts_for(&file, "a", Path::new("/base"));
+	assert_eq!(
+		mounts.iter().filter(|m| m.target == "/app/uploads").count(),
+		1
+	);
+	assert!(!mounts.iter().any(|m| m.unresolved.is_some()));
+}
+
+/// The `:ro` of a reference reaches a bind that arrives through a chain of
+/// references, not only one that is named directly.
+#[test]
+fn a_read_only_reference_reaches_a_bind_through_a_chain() {
+	let file = crate::parse_str(
+		"services:\n  base:\n    image: alpine:latest\n    volumes:\n      - ./uploads:/app/uploads\n  data:\n    image: alpine:latest\n    volumes_from:\n      - base\n  web:\n    image: alpine:latest\n    volumes_from:\n      - data:ro\n",
+	)
+	.unwrap();
+	let mounts = effective_mounts_for(&file, "web", Path::new("/base"));
+	let inherited = mounts
+		.iter()
+		.find(|m| m.target == "/app/uploads")
+		.expect("the bind of base is not among the mounts of web");
+	assert!(inherited.read_only);
+}
+
+/// The deepest mount of a path decides: a read-only bind under a writable one
+/// does not write back, though the wider bind would.
+#[test]
+fn a_read_only_bind_under_a_writable_one_does_not_write_back() {
+	let mounts = [
+		mount("/app", "/p", false),
+		mount("/app/cfg", "/p/cfg", true),
+	];
+	assert_none(&mounts, "/app/cfg/x.txt", "/p");
+}
+
+/// A bind that a read-only `volumes_from` route reaches stays read-only when
+/// another route reaches it too, whichever of the two is listed first.
+#[test]
+fn a_bind_also_reached_read_only_does_not_write_back_whatever_the_order() {
+	for (first, second) in [("b", "c:ro"), ("c:ro", "b")] {
+		let file = crate::parse_str(&format!(
+			"services:\n  base:\n    image: alpine:latest\n    volumes:\n      - ./uploads:/app/uploads\n  b:\n    image: alpine:latest\n    volumes_from:\n      - base\n  c:\n    image: alpine:latest\n    volumes_from:\n      - base\n  a:\n    image: alpine:latest\n    volumes_from:\n      - {first}\n      - {second}\n"
+		))
+		.unwrap();
+		let mounts = effective_mounts_for(&file, "a", Path::new("/base"));
+		assert_none(&mounts, "/app/uploads/x.txt", "/base/uploads");
+	}
+}
+
+/// A service's own bind of a container path decides the write-back over the bind
+/// of the same path that it inherits through `volumes_from`.
+#[test]
+fn a_services_own_bind_wins_the_path_over_an_inherited_one() {
+	let dir = tempfile::tempdir().unwrap();
+	let root = dir.path().canonicalize().unwrap();
+	std::fs::create_dir(root.join("own")).unwrap();
+	std::fs::create_dir(root.join("base")).unwrap();
+	let file = crate::parse_str(
+		"services:\n  base:\n    image: alpine:latest\n    volumes:\n      - ./base:/app\n  web:\n    image: alpine:latest\n    volumes:\n      - ./own:/app\n    volumes_from:\n      - base\n",
+	)
+	.unwrap();
+	let mounts = effective_mounts_for(&file, "web", &root);
+	let got = writes_back(&mounts, "/app/x.txt", &root.join("own"))
+		.as_deref()
+		.map(PathBuf::from);
+	assert_eq!(got, Some(root.join("own").join("x.txt")), "{mounts:?}");
+}
+
+/// A synced file is remembered for a later overflow while it is on the
+/// container, and forgotten once its removal has reached the container.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_synced_file_is_remembered_until_its_removal_reaches_the_container() {
+	let dir = tempfile::tempdir().unwrap();
+	let src = dir.path().canonicalize().unwrap().join("src");
+	std::fs::create_dir(&src).unwrap();
+	let path = src.join("a.txt");
+	std::fs::write(&path, b"text").unwrap();
+	let fake = crate::engine::fake_podman::start(|method, target| {
+		if method == "PUT" {
+			(200, String::new())
+		} else if method == "POST" && target.ends_with("/exec") {
+			(200, r#"{"Id":"exec-1"}"#.to_string())
+		} else if method == "POST" && target.ends_with("/start") {
+			(200, String::new())
+		} else if method == "GET" && target.contains("/exec/") {
+			(200, r#"{"ExitCode":0}"#.to_string())
+		} else {
+			(404, r#"{"message":"not found"}"#.to_string())
+		}
+	});
+	let engine = crate::engine::Engine::with_base_dir(
+		fake.client(),
+		"proj".into(),
+		dir.path().to_path_buf(),
+	);
+	let entry = crate::backends::engine::host_files::watch::RuleEntry {
+		service_name: "web".to_string(),
+		container_name: "proj-web-1".to_string(),
+		running: true,
+		rule: crate::compose::types::WatchRule {
+			path: "./src".to_string(),
+			action: crate::compose::types::WatchAction::Sync,
+			target: Some("/app".to_string()),
+			..Default::default()
+		},
+		abs_path: src.clone(),
+		build_context_abs: None,
+		build_context_patterns: Vec::new(),
+		mounts: std::sync::Arc::new(Vec::new()),
+		shape: crate::backends::engine::host_files::watch::RuleShape::Directory,
+		uploads: Default::default(),
+	};
+	let mut ensured = std::collections::HashSet::new();
+
+	engine
+		.maybe_sync(&entry, &path, &mut ensured)
+		.await
+		.expect("the upload goes through");
+	assert!(
+		entry.uploads.lock().unwrap().contains(&path),
+		"the upload is not remembered"
+	);
+
+	std::fs::remove_file(&path).unwrap();
+	engine
+		.maybe_sync(&entry, &path, &mut ensured)
+		.await
+		.expect("the removal goes through");
+	assert!(
+		!entry.uploads.lock().unwrap().contains(&path),
+		"the removal is still remembered"
+	);
 }

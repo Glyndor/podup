@@ -97,10 +97,9 @@ fn config_images_names_the_tag_a_build_only_service_gets() {
 	};
 	let lines = run("demo");
 	assert!(lines.contains(&"demo-web:latest".to_string()), "{lines:?}");
-	assert!(
-		lines.contains(&"registry.example/api:7".to_string()),
-		"{lines:?}"
-	);
+	// The names in `build.tags` are extra tags; the image a build-only service
+	// runs is the one named after its project and service.
+	assert!(lines.contains(&"demo-api:latest".to_string()), "{lines:?}");
 	assert!(lines.contains(&"postgres:17".to_string()), "{lines:?}");
 	assert!(run("other").contains(&"other-web:latest".to_string()));
 }

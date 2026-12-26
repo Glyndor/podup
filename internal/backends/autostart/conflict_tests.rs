@@ -393,3 +393,32 @@ fn a_start_unit_with_an_explicit_socket_is_still_start_mode() {
 	);
 	assert_eq!(classify_exec_start(line), DetectedSingleUnitMode::Start);
 }
+
+/// A unit whose owner marker names another project is that project's, even when
+/// its file name starts with this project's name: `app` is not installed, and
+/// its service install is not refused.
+#[test]
+fn a_sibling_projects_quadlet_unit_is_not_this_projects() {
+	with_env(|root| {
+		let dir = root.join("containers/systemd");
+		std::fs::create_dir_all(&dir).unwrap();
+		let sibling = "# podup-owner: app-test\n[Container]\nImage=x\n";
+		std::fs::write(dir.join("app-test-web.container"), sibling).unwrap();
+		assert_eq!(installed_mode("app").unwrap(), InstalledMode::None);
+		let sc = FakeCtl::new();
+		install(&sc, &opts(root, "app", false, false))
+			.expect("the service install of app must not be refused");
+	});
+}
+
+/// A unit with no owner marker is a legacy install of this project, so it still
+/// counts as this project's quadlet install.
+#[test]
+fn a_legacy_quadlet_unit_without_a_marker_still_counts() {
+	with_env(|root| {
+		let dir = root.join("containers/systemd");
+		std::fs::create_dir_all(&dir).unwrap();
+		std::fs::write(dir.join("app-web.container"), "[Container]\nImage=x\n").unwrap();
+		assert_eq!(installed_mode("app").unwrap(), InstalledMode::Quadlet);
+	});
+}

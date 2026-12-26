@@ -134,3 +134,13 @@ fn the_names_are_the_ones_the_route_takes() {
 	assert_eq!(Relayed::Int.name(), "SIGINT");
 	assert_eq!(Relayed::Hup.name(), "SIGHUP");
 }
+
+/// An interrupt is relayed as `SIGINT` and a terminate as `SIGTERM`, and no other
+/// way round: a swapped mapping would send the wrong signal to the command.
+#[test]
+fn a_stop_is_relayed_as_the_signal_of_the_same_name() {
+	assert!(matches!(Relayed::from(Stop::Interrupt), Relayed::Int));
+	assert!(matches!(Relayed::from(Stop::Terminate), Relayed::Term));
+	assert_eq!(Relayed::from(Stop::Interrupt).name(), "SIGINT");
+	assert_eq!(Relayed::from(Stop::Terminate).name(), "SIGTERM");
+}

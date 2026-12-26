@@ -21,8 +21,7 @@ use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 use crate::engine::Engine;
 
 /// The project's containers: one replica of `web`.
-const LIVE: &str =
-	r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}}]"#;
+const LIVE: &str = r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#;
 
 /// A fake whose `wait?condition=stopped` is never answered: the daemon takes
 /// the request and stays silent, which is the shape that used to hang the

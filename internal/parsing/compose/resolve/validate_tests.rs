@@ -35,6 +35,90 @@ fn valid_minimal_file_passes() {
 }
 
 #[test]
+fn uninterpolated_placeholders_in_ports_networks_and_volumes_are_not_checked() {
+	// `--no-interpolate` keeps `${VAR}` literal, so a value that holds one can
+	// be neither range- nor reference-checked yet. The resolved check still
+	// refuses the same file.
+	let yaml = "services:\n  web:\n    image: nginx\n    ports: ['${PORT}:80']\n    networks: ['${NET}']\n    volumes: ['${VOL}:/data']\n";
+	assert!(validate_config(&file(yaml)).is_err());
+	validate_config_uninterpolated(&file(yaml)).unwrap();
+}
+
+#[test]
+fn uninterpolated_values_without_a_placeholder_are_still_checked() {
+	// A `$$` pair is an escaped dollar, not a placeholder, and a value with
+	// no `$` keeps every check it has.
+	for yaml in [
+		"services:\n  web:\n    image: nginx\n    ports: ['0:80']\n",
+		"services:\n  web:\n    image: nginx\n    ports: ['$$5:80']\n",
+		"services:\n  web:\n    image: nginx\n    networks: [nope]\n",
+		"services:\n  web:\n    image: nginx\n    volumes: ['data:/data']\n",
+	] {
+		assert!(
+			validate_config_uninterpolated(&file(yaml)).is_err(),
+			"{yaml}"
+		);
+	}
+}
+
+/// A number written out with a space around it is still a number: the literal
+/// `0` is refused as it is without the space.
+#[test]
+fn a_padded_literal_port_number_is_checked_like_the_bare_one() {
+	for yaml in [
+		"services:\n  web:\n    image: nginx\n    ports: ['${APP_PORT}: 0']\n",
+		"services:\n  web:\n    image: nginx\n    ports: [' 0 :${APP_PORT}']\n",
+	] {
+		assert!(
+			validate_config_uninterpolated(&file(yaml)).is_err(),
+			"{yaml}"
+		);
+	}
+}
+
+#[test]
+fn uninterpolated_port_entry_with_a_placeholder_still_checks_its_literal_numbers() {
+	// The host port `0` is written out, so it is refused whatever the
+	// placeholder resolves to. The same holds for a container port of `0`, a
+	// number above 65535, and a long-form target of `0`.
+	for yaml in [
+		"services:\n  web:\n    image: nginx\n    ports: ['0:${APP_PORT}']\n",
+		"services:\n  web:\n    image: nginx\n    ports: ['${APP_PORT}:0']\n",
+		"services:\n  web:\n    image: nginx\n    ports: ['70000:${APP_PORT}']\n",
+		"services:\n  web:\n    image: nginx\n    ports: ['${APP_PORT}:8000-0']\n",
+		"services:\n  web:\n    image: nginx\n    ports: [{target: 0, published: '${APP_PORT}'}]\n",
+	] {
+		assert!(
+			validate_config_uninterpolated(&file(yaml)).is_err(),
+			"{yaml}"
+		);
+	}
+	// A placeholder in the host address and written-out ports in range pass.
+	validate_config_uninterpolated(&file(
+		"services:\n  web:\n    image: nginx\n    ports: ['127.0.0.1:${APP_PORT}:8080']\n",
+	))
+	.unwrap();
+}
+
+#[test]
+fn uninterpolated_pull_policy_with_a_placeholder_is_accepted() {
+	// The variable of a placeholder resolves only when the file is interpolated,
+	// so `--no-interpolate` leaves the pull policy unjudged, as it leaves the
+	// other values. The interpolated check still refuses the same value.
+	for value in ["${PULL}", "every_${INTERVAL}", "${PULL:-always}"] {
+		let yaml = format!("services:\n  web:\n    image: nginx\n    pull_policy: '{value}'\n");
+		validate_config_uninterpolated(&file(&yaml)).unwrap();
+		assert!(validate_config(&file(&yaml)).is_err(), "{yaml}");
+	}
+}
+
+#[test]
+fn uninterpolated_pull_policy_without_a_placeholder_is_still_checked() {
+	let yaml = "services:\n  web:\n    image: nginx\n    pull_policy: alaways\n";
+	assert!(validate_config_uninterpolated(&file(yaml)).is_err());
+}
+
+#[test]
 fn out_of_range_port_is_rejected() {
 	let err = validate_config(&file(
 		"services:\n  web:\n    image: nginx\n    ports: ['99999:80']\n",
@@ -328,4 +412,197 @@ fn undefined_network_next_to_default_is_still_rejected() {
 	assert!(validate_str(yaml).is_err());
 }
 
+#[test]
+fn a_host_range_on_one_container_port_is_refused_in_a_pod() {
+	// A pod publishes every port of such a range, so the entry is named in the refusal.
+	let yaml = "x-podman-pod: true\nservices:\n  web:\n    image: x\n    ports:\n      - \"8000-9000:80\"\n";
+	let err = validate_str(yaml).expect_err("a range in a pod");
+	let text = err.to_string();
+	assert!(text.contains("service 'web'"), "{text}");
+	assert!(text.contains("8000-9000:80"), "{text}");
+}
+
+#[test]
+fn a_host_range_on_one_container_port_is_accepted_outside_a_pod() {
+	let yaml = "services:\n  web:\n    image: x\n    ports:\n      - \"8000-9000:80\"\n";
+	assert!(validate_str(yaml).is_ok());
+}
+
 // x-podup-egress: the outbound destinations a service may reach.
+
+// A secret or config a service mounts must be declared at the top level, as a
+// volume must be. Without the declaration the object was left out and the
+// container started without it.
+
+#[test]
+fn undeclared_secret_is_refused_by_the_validation_and_names_the_service() {
+	let yaml = "services:\n  a:\n    image: x\n    secrets: [nope]\n";
+	let err = validate_str(yaml).expect_err("the validation must refuse the undeclared secret");
+	let msg = err.to_string();
+	assert!(
+		msg.contains("'a'") && msg.contains("undefined secret 'nope'"),
+		"{msg}"
+	);
+	let err = validate_config(&file(yaml)).expect_err("config must refuse it too");
+	assert!(format!("{err}").contains("undefined secret 'nope'"));
+}
+
+#[test]
+fn undeclared_config_is_refused_by_the_validation_and_names_the_service() {
+	let yaml = "services:\n  a:\n    image: x\n    configs: [nope]\n";
+	let err = validate_str(yaml).expect_err("the validation must refuse the undeclared config");
+	let msg = err.to_string();
+	assert!(
+		msg.contains("'a'") && msg.contains("undefined config 'nope'"),
+		"{msg}"
+	);
+	let err = validate_config(&file(yaml)).expect_err("config must refuse it too");
+	assert!(format!("{err}").contains("undefined config 'nope'"));
+}
+
+#[test]
+fn undeclared_secret_of_an_init_step_is_refused_and_names_the_step() {
+	let err = validate_config(&file(
+		"services:\n  web:\n    image: nginx\n    pre_start:\n      - command: migrate\n        secrets: [nope]\n",
+	))
+	.expect_err("an init step's undeclared secret must be refused");
+	assert!(format!("{err}").contains("undefined secret 'nope'"));
+	assert!(format!("{err}").contains("web/pre_start[1]"));
+}
+
+#[test]
+fn declared_secret_and_config_pass_validation() {
+	let yaml = "services:\n  a:\n    image: x\n    secrets: [tok]\n    configs: [cfg]\nsecrets:\n  tok:\n    content: v\nconfigs:\n  cfg:\n    content: c\n";
+	parse_str(yaml).unwrap();
+	validate_config(&file(yaml)).unwrap();
+}
+
+#[test]
+fn a_long_form_host_range_is_refused_in_a_pod() {
+	let yaml = "x-podman-pod: true\nservices:\n  web:\n    image: x\n    ports:\n      - target: 80\n        published: \"8000-8001\"\n";
+	let err = validate_str(yaml).expect_err("a long-form range in a pod");
+	assert!(err.to_string().contains("the long form"), "{err}");
+}
+
+/// A range paired with a range publishes no chosen host port, so a pod can honour it.
+#[test]
+fn a_range_paired_with_a_range_is_accepted_in_a_pod() {
+	let yaml = "x-podman-pod: true\nservices:\n  web:\n    image: x\n    ports:\n      - \"8080-8082:80-82\"\n";
+	assert!(validate_str(yaml).is_ok());
+}
+
+/// A placeholder in a secret or config name is not a reference yet, so the
+/// uninterpolated check accepts it, and the resolved check refuses it as undefined.
+#[test]
+fn a_placeholder_secret_is_checked_only_once_resolved() {
+	let yaml = "services:\n  web:\n    image: nginx\n    secrets: ['${SECRET}']\n    configs: ['${CFG}']\n";
+	let err = validate_config(&file(yaml)).expect_err("the resolved check refuses it");
+	assert!(
+		err.to_string().contains("undefined secret '${SECRET}'"),
+		"{err}"
+	);
+	validate_config_uninterpolated(&file(yaml)).unwrap();
+}
+
+#[test]
+fn a_host_range_of_a_job_is_refused_in_a_pod() {
+	// A job runs in the project pod, so its range is refused as a service's is.
+	let yaml = "x-podman-pod: true\nservices:\n  web:\n    image: x\njobs:\n  migrate:\n    image: x\n    ports:\n      - \"8000-8010:80\"\n    triggers:\n      manual: true\n";
+	let err = validate_str(yaml).expect_err("a job range in a pod");
+	assert!(err.to_string().contains("migrate"), "{err}");
+}
+
+#[test]
+fn a_host_range_of_an_init_step_is_refused_in_a_pod() {
+	// An init step runs in the project pod, so its range is refused as a service's is.
+	let yaml = "x-podman-pod: true\nservices:\n  web:\n    image: x\n    pre_start:\n      - command: init\n        ports:\n          - \"8000-8010:80\"\n";
+	let err = validate_str(yaml).expect_err("a step range in a pod");
+	assert!(err.to_string().contains("web/pre_start[1]"), "{err}");
+}
+
+/// A secret or a config a service names without declaring it is refused even
+/// when the file is read with `--no-interpolate`.
+#[test]
+fn an_undeclared_secret_or_config_is_refused_uninterpolated() {
+	for (yaml, expected) in [
+		(
+			"services:\n  a:\n    image: x\n    secrets: [nope]\n",
+			"undefined secret 'nope'",
+		),
+		(
+			"services:\n  a:\n    image: x\n    configs: [nope]\n",
+			"undefined config 'nope'",
+		),
+	] {
+		let err = validate_config_uninterpolated(&file(yaml))
+			.expect_err("an undeclared object is refused");
+		assert!(err.to_string().contains(expected), "{err}");
+	}
+}
+
+/// An escaped dollar is not a placeholder: a network written `$${NET}` is still
+/// reference-checked, and it is named as written.
+#[test]
+fn an_escaped_dollar_network_is_still_reference_checked() {
+	let err = validate_config_uninterpolated(&file(
+		"services:\n  a:\n    image: x\n    networks: ['$${NET}']\n",
+	))
+	.expect_err("an escaped dollar is not a placeholder");
+	assert!(
+		err.to_string().contains("undefined network '$${NET}'"),
+		"{err}"
+	);
+}
+
+/// A volume source that holds a placeholder is not reference-checked when the
+/// file is read uninterpolated: it may name a volume the value will resolve to.
+#[test]
+fn a_volume_source_with_a_placeholder_is_not_reference_checked() {
+	validate_config_uninterpolated(&file(
+		"services:\n  a:\n    image: x\n    volumes:\n      - type: volume\n        source: \"${VOL}\"\n        target: /x\n",
+	))
+	.expect("a placeholder source is not checked against the top-level volumes");
+}
+
+/// A pod is refused only for a host range: one host port, and a range with the
+/// pod flag off, both pass.
+#[test]
+fn a_pod_is_refused_only_for_a_host_range() {
+	for (yaml, what) in [
+		(
+			"x-podman-pod: true\nservices:\n  web:\n    image: x\n    ports: [\"8000:80\"]\n",
+			"one host port in a pod",
+		),
+		(
+			"x-podman-pod: false\nservices:\n  web:\n    image: x\n    ports: [\"8000-9000:80\"]\n",
+			"a host range with the pod flag off",
+		),
+	] {
+		validate_str(yaml).unwrap_or_else(|e| panic!("{what} must pass: {e}"));
+	}
+}
+
+/// A job in a pod publishes a host range, as a service does, and is refused.
+#[test]
+fn a_job_with_a_host_range_is_refused_in_a_pod() {
+	let err = validate_str(
+		"x-podman-pod: true\nservices:\n  web:\n    image: nginx\njobs:\n  migrate:\n    image: migrate\n    ports: [\"8000-8010:80\"]\n    triggers:\n      manual: true\n",
+	)
+	.expect_err("a job's host range is refused in a pod");
+	let text = err.to_string();
+	assert!(
+		text.contains("publishes the host range") && text.contains("migrate"),
+		"{text}"
+	);
+}
+
+/// A long-form bind with an empty source is refused: an empty bind source is not
+/// an anonymous volume.
+#[test]
+fn a_bind_with_an_empty_source_is_refused() {
+	let err = validate_str(
+		"services:\n  web:\n    image: x\n    volumes:\n      - type: bind\n        source: \"\"\n        target: /app\n",
+	)
+	.expect_err("an empty bind source is refused");
+	assert!(err.to_string().contains("empty source"), "{err}");
+}

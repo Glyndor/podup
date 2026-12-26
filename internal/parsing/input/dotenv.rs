@@ -50,10 +50,11 @@ pub fn parse_strict_marked(content: &str) -> crate::error::Result<Vec<(String, S
 /// per line with the value exactly as written, quotes, `$` signs, spaces and a
 /// trailing `# comment` included, and no interpolation (the Compose
 /// Specification: "without any attempt from Compose to parse the value").
-/// Blank lines and lines that start with `#` are skipped; a line without `=` is a
-/// bare key that passes through from the host if it is set there, as in dotenv.
-/// A key that contains whitespace (an `export KEY=value` line, say) is an error,
-/// which is what Docker Compose does.
+/// Blank lines and lines that start with `#` are skipped. The name ends at the
+/// first `=` or `:`, so a `:` before any `=` makes a `KEY: value` line, read as
+/// `KEY=value`; any other line without `=` or `:` is a bare key that passes
+/// through from the host if it is set there, as in dotenv. A key that contains whitespace (an `export KEY=value`
+/// line, say) is an error, which is what Docker Compose does.
 pub fn parse_raw(content: &str) -> crate::error::Result<Vec<(String, String)>> {
 	let content = content.strip_prefix('\u{feff}').unwrap_or(content);
 	let mut out = Vec::new();
@@ -61,8 +62,11 @@ pub fn parse_raw(content: &str) -> crate::error::Result<Vec<(String, String)>> {
 		if line.trim().is_empty() || line.trim_start().starts_with('#') {
 			continue;
 		}
-		let Some((key, value)) = line.split_once('=') else {
+		// The name ends at the first `=` or `:`, whichever comes first, as in the
+		// strict reader: `KEY: a=b` is `KEY` = `a=b`.
+		let Some(at) = line.find(['=', ':']) else {
 			let key = line.trim();
+			reject_whitespace_name(key)?;
 			if let Ok(val) = std::env::var(key) {
 				out.push((key.to_string(), val));
 			}
@@ -70,22 +74,34 @@ pub fn parse_raw(content: &str) -> crate::error::Result<Vec<(String, String)>> {
 		};
 		// Leading blanks are dropped; a key with none left is an error, and so is
 		// one with whitespace anywhere after that (`KEY = v`), as in Docker Compose.
-		let key = key.trim_start();
+		let key = line[..at].trim_start();
 		if key.is_empty() {
 			return Err(crate::error::ComposeError::EnvFile(format!(
 				"no variable name on line '{}'",
 				crate::error::sanitize_name(line)
 			)));
 		}
-		if key.contains(char::is_whitespace) {
-			return Err(crate::error::ComposeError::EnvFile(format!(
-				"variable '{}' contains whitespace",
-				crate::error::sanitize_name(key)
-			)));
-		}
+		reject_whitespace_name(key)?;
+		let value = if line.as_bytes()[at] == b':' {
+			line[at + 1..].trim_start()
+		} else {
+			&line[at + 1..]
+		};
 		out.push((key.to_string(), value.to_string()));
 	}
 	Ok(out)
+}
+
+/// A variable name holds no whitespace. A line whose name does is an error in
+/// the strict readers, not a line that sets nothing.
+fn reject_whitespace_name(key: &str) -> crate::error::Result<()> {
+	if key.contains(char::is_whitespace) {
+		return Err(crate::error::ComposeError::EnvFile(format!(
+			"variable '{}' contains whitespace",
+			crate::error::sanitize_name(key)
+		)));
+	}
+	Ok(())
 }
 
 fn parse_inner(content: &str, strict: bool) -> crate::error::Result<Vec<(String, String, bool)>> {
@@ -107,24 +123,48 @@ fn parse_inner(content: &str, strict: bool) -> crate::error::Result<Vec<(String,
 			.map(str::trim_start)
 			.unwrap_or(line);
 
-		let Some(eq) = line.find('=') else {
-			// A bare key (no `=`) means "pass the value through from the host
-			// environment" (compose env_file semantics). If the host doesn't
-			// define it, the variable is omitted, not set to an empty string.
-			let key = line.trim();
-			if !key.is_empty() {
-				if let Ok(val) = std::env::var(key) {
-					out.push((key.to_string(), val, true));
+		// The name ends at the first `=`, or in strict mode at the first `:`, so
+		// `KEY: value` is `KEY=value` and a `:` inside the value stays there. The
+		// lenient reader splits at `=` only.
+		let separator = if strict {
+			line.find(['=', ':'])
+		} else {
+			line.find('=')
+		};
+		let (key, rest) = match separator {
+			Some(at) => {
+				// In strict mode the name cannot hold whitespace, whatever ends it.
+				let key = line[..at].trim();
+				if strict {
+					reject_whitespace_name(key)?;
 				}
+				(key, line[at + 1..].trim_start())
+			}
+			None => {
+				// A bare key (no `=`) means "pass the value through from the host
+				// environment" (compose env_file semantics). If the host doesn't
+				// define it, the variable is omitted, not set to an empty string.
+				let key = line.trim();
+				if strict {
+					reject_whitespace_name(key)?;
+				}
+				if !key.is_empty() {
+					if let Ok(val) = std::env::var(key) {
+						out.push((key.to_string(), val, true));
+					}
+				}
+				continue;
+			}
+		};
+		if key.is_empty() {
+			if strict {
+				return Err(crate::error::ComposeError::EnvFile(format!(
+					"no variable name on line '{}'",
+					crate::error::sanitize_name(line)
+				)));
 			}
 			continue;
-		};
-
-		let key = line[..eq].trim();
-		if key.is_empty() {
-			continue;
 		}
-		let rest = line[eq + 1..].trim_start();
 		let literal = rest.starts_with('\'');
 		let value = parse_value(rest, &mut lines, key, strict)?;
 		out.push((key.to_string(), value, literal));

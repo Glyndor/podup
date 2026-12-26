@@ -6,13 +6,20 @@
 //! must be recreated.
 
 mod ensure;
+mod foreign;
 mod hash;
 mod network_options;
 mod validate;
 
 #[cfg(test)]
+#[path = "pod_hash_attachment.rs"]
+mod pod_hash_attachment;
+#[cfg(test)]
 #[path = "shm_tests.rs"]
 mod shm_tests;
+#[cfg(test)]
+#[path = "validate_attachment_tests.rs"]
+mod validate_attachment_tests;
 #[cfg(test)]
 #[path = "validate_tests.rs"]
 mod validate_tests;
@@ -23,6 +30,7 @@ mod engine_more_tests;
 #[cfg(all(test, unix))]
 mod engine_tests;
 
+pub(crate) use ensure::PodState;
 pub(crate) use hash::pod_config_hash;
 pub(crate) use network_options::{pod_network_options, PodNetworkOptions};
 pub(crate) use validate::validate_pod_or_refuse;
@@ -80,12 +88,6 @@ where
 	crate::ports::to_libpod(&ports)
 }
 
-/// Build the `networks` map for a pod: every non-external network the file
-/// declares (by its project-prefixed name) plus the external ones by their
-/// own name, all attached with the same empty `PerNetworkOptions` map. The
-/// infra container carries the same attachment list as every joined
-/// service would, so a service that pinned `aliases:` would still see its
-/// name on the network.
 /// The `userns_mode` every service agrees on, applied to the pod. Validation
 /// refused the project before this runs when the services disagree, so the
 /// first service's value is the project's.
@@ -167,6 +169,23 @@ pub(crate) fn pod_network_mode(file: &crate::compose::types::ComposeFile) -> Opt
 	(agreed && no_networks && crate::quadlet::is_rootless_user_mode(mode)).then_some(mode)
 }
 
+/// Whether a container whose pod is `pod_name` is where the file puts it: in the
+/// project's pod when `x-podman-pod` is on, outside every pod when it is off.
+pub(crate) fn membership_matches(
+	file: &crate::compose::types::ComposeFile,
+	project: &str,
+	pod_name: &str,
+) -> crate::error::Result<bool> {
+	let in_pod = file
+		.podman_pod()
+		.map_err(crate::error::ComposeError::Unsupported)?;
+	Ok(if in_pod {
+		pod_name == project
+	} else {
+		pod_name.is_empty()
+	})
+}
+
 /// What the services ask of the pod's networks, by the names the pod attaches
 /// them under.
 pub(crate) fn pod_network_options_of(
@@ -185,6 +204,11 @@ pub(crate) fn pod_network_options_of(
 	})
 }
 
+/// The networks the pod attaches: every non-external network the file declares,
+/// under its resolved name, and the external ones under their own name. Each
+/// attachment starts empty; `network_options::apply` then puts on it the
+/// interface name, driver options, addresses, aliases and MAC address the
+/// services agree on.
 pub(in crate::backends::engine) fn pod_networks(
 	file: &crate::compose::types::ComposeFile,
 	project: &str,

@@ -7,7 +7,6 @@ use std::time::Duration;
 use super::super::super::up_orchestration::engine_with;
 use super::egress_owner::{hash_for, listing_daemon, listing_daemon_in_states, loaded_declaration};
 use crate::engine::fake_podman;
-use crate::error::ComposeError;
 
 const DECLARING: &str = "services:\n  app:\n    image: img\n    networks: [inside]\n    x-podup-egress:\n      - host: example.com\nnetworks:\n  inside:\n    internal: true\n";
 
@@ -189,14 +188,23 @@ async fn force_recreate_replaces_a_stale_declaring_container() {
 	);
 }
 
+/// A container without `podup.config-hash` is not one podup created, so `up
+/// --no-recreate` does not keep it as the replica. The replica's create goes to
+/// Podman, which refuses the name that container holds, and the error names it.
+/// Nothing of that container is stopped or removed.
 #[tokio::test]
-async fn no_recreate_refuses_a_container_without_a_config_hash_label() {
+async fn no_recreate_reports_the_name_of_a_container_without_a_config_hash_label() {
 	let file = loaded_declaration(DECLARING);
 	let fake = fake_podman::start(|method, target| {
 		if method == "GET" && target.contains("/containers/json") {
 			(
 				200,
 				r#"[{"Id":"abc","Names":["/proj-app-1"],"Image":"img","ImageID":"sha256:x","State":"running","Labels":{"podup.service":"app","podup.project":"proj"}}]"#.to_string(),
+			)
+		} else if method == "POST" && target.contains("/containers/create") {
+			(
+				409,
+				r#"{"message":"the container name \"proj-app-1\" is already in use"}"#.to_string(),
 			)
 		} else if method == "GET"
 			&& (target.contains("/secrets/")
@@ -213,9 +221,24 @@ async fn no_recreate_refuses_a_container_without_a_config_hash_label() {
 	let result = e
 		.up_with_options(&file, false, &[], &[], true, false, false, false)
 		.await;
+	let message = match &result {
+		Err(err) => err.to_string(),
+		Ok(()) => String::new(),
+	};
 	assert!(
-		matches!(&result, Err(ComposeError::Unsupported(msg)) if msg.contains("run up without --no-recreate")),
-		"{result:?}"
+		message.contains("proj-app-1"),
+		"the error does not name the container that holds the replica's name: {result:?}"
+	);
+	let seen = fake.requests.lock().unwrap();
+	assert!(
+		seen.iter().any(|r| r.contains("containers/create")),
+		"the replica was not sent to Podman: {seen:?}"
+	);
+	assert!(
+		!seen
+			.iter()
+			.any(|r| r.contains("proj-app-1") && (r.starts_with("DELETE ") || r.contains("/stop"))),
+		"the container without a config hash was stopped or removed: {seen:?}"
 	);
 }
 

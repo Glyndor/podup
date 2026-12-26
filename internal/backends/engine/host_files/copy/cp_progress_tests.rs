@@ -17,7 +17,9 @@ use crate::ui::progress::Kind;
 /// header per entry, which is enough to drive the path that reports
 /// progress.
 fn engine() -> (fake_podman::FakePodman, Engine) {
-	let containers = r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}}]"#.to_string();
+	let containers =
+		r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#
+			.to_string();
 	let fake = fake_podman::start(move |method, target| match method {
 		"GET" if target.contains("/containers/json") => (200, containers.clone()),
 		"GET" if target.contains("/archive") => {

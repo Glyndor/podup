@@ -6,8 +6,10 @@
 
 use futures_util::StreamExt;
 
+use super::export::split_image_ref;
 use crate::compose::types::ComposeFile;
 use crate::error::{ComposeError, Result};
+use crate::libpod::normalize::normalize_docker_reference;
 use crate::libpod::types::image::ImageInspect;
 use crate::libpod::{image_urlencoded, Client, PodmanError, API_PREFIX};
 
@@ -42,6 +44,56 @@ enum ResolveOutcome {
 	/// first failing service in the file wins regardless of which future
 	/// happened to resolve first.
 	Failed(String, PodmanError),
+}
+
+/// The repository a service `image:` names, without its tag or digest.
+fn repository_part(image: &str) -> &str {
+	let name = image.split_once('@').map_or(image, |(name, _)| name);
+	split_image_ref(name).map_or(name, |(repository, _)| repository)
+}
+
+/// The repository in the form `RepoDigests` lists it. Podman spells a Docker
+/// Hub repository in full, so `docker.io/x` and `index.docker.io/x` become
+/// `docker.io/library/x` when `x` has no further `/`, and a short name gets the
+/// same prefix.
+fn canonical_repository(repository: &str) -> String {
+	let hub = repository
+		.strip_prefix("index.docker.io/")
+		.map(|rest| format!("docker.io/{rest}"));
+	let repository = hub.as_deref().unwrap_or(repository);
+	match repository.strip_prefix("docker.io/") {
+		Some(name) if !name.contains('/') => format!("docker.io/library/{name}"),
+		_ => normalize_docker_reference(repository),
+	}
+}
+
+/// The repository a `RepoDigests` entry (`repository@sha256:...`) names.
+fn digest_repository(digest: &str) -> Option<&str> {
+	digest.split_once('@').map(|(repository, _)| repository)
+}
+
+/// The `RepoDigests` entry that pins `image`. It must name the repository the
+/// file asked for. A short name resolves through a registry the file does not
+/// write, so for it the repository of any `RepoTags` entry of the local image
+/// is accepted as well.
+fn pinned_digest(info: &ImageInspect, image: &str) -> Option<String> {
+	let asked = repository_part(image);
+	let short = normalize_docker_reference(asked) != asked;
+	let digest_of = |repository: &str| {
+		info.repo_digests
+			.iter()
+			.find(|digest| digest_repository(digest) == Some(repository))
+			.cloned()
+	};
+	let canonical = canonical_repository(asked);
+	digest_of(canonical.as_str()).or_else(|| {
+		if !short {
+			return None;
+		}
+		info.repo_tags
+			.iter()
+			.find_map(|tag| digest_of(repository_part(tag)))
+	})
 }
 
 /// Return a copy of `file` with every service `image:` rewritten to its registry
@@ -83,7 +135,7 @@ pub async fn resolve_image_digests(client: &Client, file: &ComposeFile) -> Resul
 			|(i, (name, image))| async move {
 				let path = format!("{API_PREFIX}/images/{}/json", image_urlencoded(&image));
 				match client.get_json::<ImageInspect>(&path).await {
-					Ok(info) => match info.repo_digests.into_iter().next() {
+					Ok(info) => match pinned_digest(&info, &image) {
 						Some(digest) => (i, name, ResolveOutcome::Pinned(digest)),
 						None => {
 							tracing::warn!(

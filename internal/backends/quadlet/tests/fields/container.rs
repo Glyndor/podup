@@ -136,7 +136,8 @@ services:
 		"HealthCmd=[\"CMD\",\"curl\",\"-f\",\"http://localhost\"]",
 		"HealthInterval=5s",
 		"HealthRetries=3",
-		"StartLimitBurst=5",
+		"StartLimitBurst=6",
+		"StartLimitIntervalSec=infinity",
 	] {
 		assert!(c.contains(needle), "missing `{needle}` in:\n{c}");
 	}

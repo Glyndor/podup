@@ -7,8 +7,7 @@ use std::sync::{Arc, Mutex};
 
 const COMPOSE: &str =
 	"services:\n  web:\n    image: alpine:latest\n    pre_stop:\n      - command: sleep 600\n";
-const LIVE: &str =
-	r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}}]"#;
+const LIVE: &str = r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#;
 
 fn daemon() -> FakePodman {
 	fake_podman::hook_never_returns(Arc::new(Mutex::new(LIVE.to_string())))

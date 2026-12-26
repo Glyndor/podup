@@ -165,7 +165,7 @@ fn materialised(
 	yaml: &str,
 ) -> indexmap::IndexMap<String, Option<serde_yaml::Value>> {
 	let mut file = crate::compose::parse_str_raw(yaml).unwrap();
-	materialize_env_files(&mut file, dir).unwrap();
+	materialize_env_files(&mut file, dir, &[]).unwrap();
 	let service = &file.services["web"];
 	assert!(
 		matches!(service.env_file, crate::compose::types::EnvFile::Empty),
@@ -255,7 +255,7 @@ fn a_service_without_env_file_is_left_alone() {
 	)
 	.unwrap();
 	let before = format!("{:?}", file.services["web"].environment);
-	materialize_env_files(&mut file, dir.path()).unwrap();
+	materialize_env_files(&mut file, dir.path(), &[]).unwrap();
 	assert_eq!(
 		before,
 		format!("{:?}", file.services["web"].environment),

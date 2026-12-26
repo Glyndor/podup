@@ -13,8 +13,8 @@ use crate::engine::Engine;
 /// The project's containers: one replica of `web`, and the one-off container
 /// a previous `podup run web` left behind.
 const LIVE: &str = r#"[
-	{"Names":["/proj-web-1"],"State":"exited","Labels":{"podup.service":"web"}},
-	{"Names":["/proj-web-run-4242"],"State":"exited","Labels":{"podup.service":"web","podup.oneoff":"true"}}
+	{"Names":["/proj-web-1"],"State":"exited","Labels":{"podup.service":"web","podup.config-hash":"h"}},
+	{"Names":["/proj-web-run-4242"],"State":"exited","Labels":{"podup.service":"web","podup.config-hash":"h","podup.oneoff":"true"}}
 ]"#;
 
 /// A fake that answers the project listing and accepts every state change.

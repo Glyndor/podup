@@ -41,40 +41,71 @@ fn late() -> Failed {
 	refused("upstream.timeout", 504)
 }
 
+/// The most time one address of a name may take to answer before the next one is tried: a share of `connect-secs`, and
+/// never more than this.
+const ADDRESS_SHARE_MAX: Duration = Duration::from_secs(5);
+
+/// The time each address but the last of a name gets to accept a connection: `connect-secs` split evenly between the
+/// addresses, at most `ADDRESS_SHARE_MAX`. The last address has no share of its own and uses what is left of the whole
+/// limit. With `connect-secs` off there is no whole limit, so every address but the last still gets `ADDRESS_SHARE_MAX`.
+fn address_share(connect: Option<Duration>, addresses: usize) -> Option<Duration> {
+	let count = u32::try_from(addresses.max(1)).unwrap_or(u32::MAX);
+	match connect {
+		Some(total) => Some((total / count).min(ADDRESS_SHARE_MAX)),
+		None => Some(ADDRESS_SHARE_MAX),
+	}
+}
+
 /// Opens the connection to the upstream and sends the head. The name lookup, the connect and the head write share one
-/// deadline, the `connect-secs` limit; the lookup itself keeps running in the resolver when the deadline passes. A
-/// refused connection and a late one are different outcomes with different rule ids. A connect that fails to an address
-/// the resolver gave drops that answer, so the next request resolves the name again.
+/// deadline, the `connect-secs` limit; the lookup itself keeps running in the resolver when the deadline passes. The
+/// addresses of a name are tried in the order the resolver gave them, and the first one that accepts is used. Every
+/// address but the last gets only its share of the limit, so one that never answers does not use up the others' time.
+/// With `connect-secs` off the whole limit has no deadline, and the last address has no deadline of its own either;
+/// every address but the last still gets `ADDRESS_SHARE_MAX`.
+/// A refused connection and a late one are different outcomes with different rule ids. When no address accepts, the
+/// answer those addresses came from is dropped, so the next request resolves the name again.
 pub(crate) async fn connect(
 	policy: &Policy,
 	resolver: &Resolver,
 	head: &[u8],
 ) -> Result<TcpStream, Failed> {
 	let (host, port) = &policy.upstream;
-	let mut resolved: Option<IpAddr> = None;
+	let mut resolved: Vec<IpAddr> = Vec::new();
 	let mut connected = false;
 	let opening = async {
-		let address = match host {
-			Host::Address(address) => SocketAddr::new(*address, *port),
+		let addresses = match host {
+			Host::Address(address) => vec![*address],
 			Host::Name(name) => {
-				let address = resolver
+				resolved = resolver
 					.resolve(name, *port)
 					.await
 					.map_err(|_| refused("upstream.unreachable", 503))?;
-				resolved = Some(address);
-				SocketAddr::new(address, *port)
+				resolved.clone()
 			}
 		};
-		let mut upstream = TcpStream::connect(address)
-			.await
-			.map_err(|_| refused("upstream.unreachable", 503))?;
+		let count = addresses.len();
+		let share = address_share(policy.limits.connect, count);
+		let mut accepted = None;
+		for (index, address) in addresses.into_iter().enumerate() {
+			let attempt = TcpStream::connect(SocketAddr::new(address, *port));
+			let attempt = if index + 1 < count {
+				within(share, attempt).await
+			} else {
+				Some(attempt.await)
+			};
+			if let Some(Ok(stream)) = attempt {
+				accepted = Some(stream);
+				break;
+			}
+		}
+		let mut upstream = accepted.ok_or_else(|| refused("upstream.unreachable", 503))?;
 		connected = true;
 		upstream.write_all(head).await.map_err(|_| invalid())?;
 		Ok(upstream)
 	};
 	let outcome = within(policy.limits.connect, opening).await;
 	if !connected {
-		if let Some(address) = resolved {
+		for address in resolved {
 			resolver.forget(address);
 		}
 	}
@@ -332,3 +363,11 @@ pub(crate) async fn switch(
 #[cfg(test)]
 #[path = "forward_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "forward_relay_tests.rs"]
+mod relay_tests;
+
+#[cfg(test)]
+#[path = "forward_share_tests.rs"]
+mod share_tests;

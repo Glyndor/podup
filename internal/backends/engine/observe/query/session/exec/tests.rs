@@ -158,7 +158,7 @@ async fn exec_sends_the_callers_stdin_to_the_session() {
 		if method == "GET" && target.contains("/containers/json") {
 			FakeReply::Body(
 				200,
-				r#"[{"Names":["/proj-box-1"],"Labels":{"podup.service":"box"},"State":"running"}]"#
+				r#"[{"Names":["/proj-box-1"],"Labels":{"podup.service":"box","podup.config-hash":"h"},"State":"running"}]"#
 					.to_string(),
 			)
 		} else if method == "POST" && target.contains("/exec/exec-1/start") {

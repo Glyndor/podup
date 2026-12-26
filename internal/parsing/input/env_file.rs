@@ -41,19 +41,23 @@ pub fn load_env_file_entries(
 	entries: &[EnvFileEntry],
 	base_dir: &Path,
 ) -> Result<HashMap<String, String>> {
-	load_env_file_entries_for(entries, base_dir, &HashMap::new())
+	load_env_file_entries_for(entries, base_dir, &HashMap::new(), &[])
 }
 
 /// As [`load_env_file_entries`], for the files of a service whose own
 /// `environment:` is `service_env`. A value can refer to the project
 /// environment first, then to what the service's `environment:` sets, then to
 /// the keys the files set, which is the order Docker Compose looks them up in.
+/// The project environment is the one the compose document is interpolated
+/// against: the process environment and the project `.env`, or the `env_files`
+/// (the `--env-file` list) that replace it when they are given.
 pub fn load_env_file_entries_for(
 	entries: &[EnvFileEntry],
 	base_dir: &Path,
 	service_env: &HashMap<String, Option<String>>,
+	env_files: &[String],
 ) -> Result<HashMap<String, String>> {
-	let project_vars = crate::substitute::build_vars_with_env_files_strict(base_dir, &[])?;
+	let project_vars = crate::substitute::build_vars_with_env_files_strict(base_dir, env_files)?;
 	load_env_file_entries_with(entries, base_dir, service_env, &project_vars)
 }
 
@@ -194,14 +198,16 @@ pub fn resolve_bare_environment(
 /// output is stable across runs rather than following a hash map's order.
 ///
 /// A bare `KEY` (inherit from the host) stays valueless, rendering as `KEY: null`
-/// the way the parser accepts it back.
+/// the way the parser accepts it back. `env_files` is the `--env-file` list the
+/// compose document was interpolated with, empty when there is none.
 pub fn materialize_env_files(
 	file: &mut crate::compose::types::ComposeFile,
 	base_dir: &Path,
+	env_files: &[String],
 ) -> Result<()> {
 	// One interpolation budget for the env files of every service.
 	let _budget = crate::substitute::project_budget::Scope::open();
-	let project_vars = crate::substitute::build_vars_with_env_files_strict(base_dir, &[])?;
+	let project_vars = crate::substitute::build_vars_with_env_files_strict(base_dir, env_files)?;
 	for service in file.services_and_jobs_mut() {
 		materialize_with_vars(service, base_dir, &project_vars)?;
 	}
@@ -211,15 +217,17 @@ pub fn materialize_env_files(
 /// Fold one effective container's env files into its explicit environment.
 /// Call after inheritance so file values do not become explicit overrides
 /// before a pre-start step is merged. Explicit keys win, including bare keys.
+/// `env_files` is the `--env-file` list, as for [`materialize_env_files`].
 #[doc(hidden)]
 pub fn materialize_service_env_files(
 	service: &mut crate::compose::types::Service,
 	base_dir: &Path,
+	env_files: &[String],
 ) -> Result<()> {
 	if service.env_file.to_entries().is_empty() {
 		return Ok(());
 	}
-	let project_vars = crate::substitute::build_vars_with_env_files_strict(base_dir, &[])?;
+	let project_vars = crate::substitute::build_vars_with_env_files_strict(base_dir, env_files)?;
 	materialize_with_vars(service, base_dir, &project_vars)
 }
 

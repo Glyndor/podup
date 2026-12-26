@@ -61,3 +61,35 @@ async fn a_cut_stream_while_the_container_runs_is_a_failure() {
 		"expected the transport error to survive, got {err:?}"
 	);
 }
+
+/// A fake whose log stream is cut while the container listing cannot be read.
+fn fake_unreadable_listing() -> fake_podman::FakePodman {
+	fake_podman::start_replying(|method, target| {
+		if target.contains("/logs") {
+			FakeReply::ChunkedTruncated(vec!["output\n".to_string()])
+		} else if target.contains("/containers/json") {
+			FakeReply::Body(500, r#"{"message":"boom"}"#.to_string())
+		} else if method == "POST" {
+			FakeReply::Body(200, r#"{"Id":"cafe"}"#.to_string())
+		} else {
+			FakeReply::Body(404, r#"{"message":"not found"}"#.to_string())
+		}
+	})
+}
+
+/// When the state of the container cannot be read after a cut stream, the run
+/// fails rather than reporting the exit code of a container it cannot see.
+#[tokio::test]
+async fn a_cut_stream_whose_container_state_cannot_be_read_is_a_failure() {
+	let fake = fake_unreadable_listing();
+	let e = Engine::with_base_dir(fake.client(), "proj".into(), std::env::temp_dir());
+
+	let err = e
+		.run(&compose(), "app", options())
+		.await
+		.expect_err("the state is unknown, so the read is a failure");
+	assert!(
+		matches!(err, crate::error::ComposeError::Podman(_)),
+		"expected the transport error to survive, got {err:?}"
+	);
+}

@@ -14,6 +14,8 @@ async fn pre_start_up_failure_preserves_the_previous_service() {
 			image_id: String::new(),
 			service: Some("web".into()),
 			oneoff: false,
+			pod_name: String::new(),
+			working_dir: None,
 		},
 	)]);
 	let error = engine
@@ -62,6 +64,8 @@ async fn pre_start_up_initializes_stopped_reused_containers_only() {
 					image_id: "same-image".into(),
 					service: Some("web".into()),
 					oneoff: false,
+					pod_name: String::new(),
+					working_dir: None,
 				},
 			)]);
 			engine

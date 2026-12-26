@@ -54,22 +54,19 @@ fn ps_does_not_repeat_the_warning() {
 }
 
 #[test]
-fn quadlet_says_pasta_is_ignored_for_a_pod_member_whose_mode_differs() {
-	// Two services agree on `pasta:-4` is the only case where a per-service
-	// `network_mode` is not "ignored": the pod carries that mode and the
-	// member is just stating it. The warning fires when services disagree,
-	// which `up` would refuse, but Quadlet still has to render each unit
-	// and surfaces the same warning `up` would.
+fn quadlet_refuses_a_pod_whose_members_declare_different_pasta_modes() {
+	// Services of one pod must agree on `network_mode`: the pod carries one mode,
+	// and a member that states another is refused when the file loads, before
+	// Quadlet renders any unit from it.
 	let compose_disagree = "x-podman-pod: true\nservices:\n  web:\n    image: nginx\n    network_mode: \"pasta:-4\"\n  db:\n    image: postgres\n    network_mode: \"pasta:-6\"\n";
-	let warned = podup(compose_disagree, &["generate", "quadlet"]);
+	let refused = podup(compose_disagree, &["generate", "quadlet"]);
 	assert!(
-		warned.contains("is ignored inside the x-podman-pod pod"),
-		"{warned}"
+		refused.contains("must declare the same network_mode"),
+		"{refused}"
 	);
-	let quiet = podup(compose_disagree, &["--no-warn", "generate", "quadlet"]);
 	assert!(
-		!quiet.contains("is ignored inside the x-podman-pod pod"),
-		"{quiet}"
+		!refused.contains("is ignored inside the x-podman-pod pod"),
+		"{refused}"
 	);
 }
 

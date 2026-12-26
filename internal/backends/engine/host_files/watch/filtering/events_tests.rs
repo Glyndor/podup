@@ -15,7 +15,7 @@ use tokio::sync::Notify;
 
 use crate::compose::types::{WatchAction, WatchRule};
 
-use super::{enqueue, should_enqueue, sync_op_for, RuleEntry, SyncOp};
+use super::{enqueue, should_enqueue, sync_op_for, touches_rules, RuleEntry, SyncOp};
 
 fn ok_event(kind: EventKind) -> notify::Result<notify::Event> {
 	Ok(notify::Event::new(kind))
@@ -225,6 +225,7 @@ fn make_entry(service: &str, path: &str, action: WatchAction, initial_sync: bool
 	);
 	let rule: WatchRule = serde_yaml::from_str(&yaml).expect("WatchRule parses");
 	RuleEntry {
+		running: true,
 		service_name: service.to_string(),
 		container_name: format!("{service}-1"),
 		rule,
@@ -233,6 +234,7 @@ fn make_entry(service: &str, path: &str, action: WatchAction, initial_sync: bool
 		build_context_patterns: Vec::new(),
 		mounts: std::sync::Arc::new(Vec::new()),
 		shape: crate::backends::engine::host_files::watch::RuleShape::Directory,
+		uploads: Default::default(),
 	}
 }
 
@@ -420,4 +422,71 @@ fn rules_not_recovered_names_a_failed_compound_rule_once() {
 		&["web:src".to_string()],
 	);
 	assert_eq!(got, vec!["web:src".to_string()]);
+}
+
+/// An event naming one path, of the kind a write produces.
+fn event_on(path: &str) -> notify::Result<notify::Event> {
+	Ok(notify::Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path.into()))
+}
+
+/// The file of a single-file rule touches the rule; a sibling entry of the
+/// same directory does not.
+#[test]
+fn a_sibling_of_a_single_file_rule_does_not_touch_it() {
+	use crate::backends::engine::host_files::watch::RuleShape;
+	let roots = vec![(std::path::PathBuf::from("/p/config.json"), RuleShape::File)];
+	assert!(touches_rules(&event_on("/p/config.json"), &roots));
+	assert!(!touches_rules(&event_on("/p/other.txt"), &roots));
+}
+
+/// Anything under a directory rule touches it, and a path outside every rule
+/// does not.
+#[test]
+fn an_event_under_a_directory_rule_touches_it() {
+	use crate::backends::engine::host_files::watch::RuleShape;
+	let roots = vec![(std::path::PathBuf::from("/p/src"), RuleShape::Directory)];
+	assert!(touches_rules(&event_on("/p/src/a/b.rs"), &roots));
+	assert!(!touches_rules(&event_on("/p/docs/readme.md"), &roots));
+}
+
+/// A directory rule is matched by whole path components: a sibling whose name
+/// starts with the rule's name is not under the rule.
+#[test]
+fn a_sibling_sharing_the_rule_name_as_a_prefix_is_not_touched() {
+	use crate::backends::engine::host_files::watch::RuleShape;
+	let roots = vec![(std::path::PathBuf::from("/p/src"), RuleShape::Directory)];
+	assert!(!touches_rules(&event_on("/p/src2/a.rs"), &roots));
+	assert!(touches_rules(&event_on("/p/src/a.rs"), &roots));
+}
+
+/// The kernel's overflow signal names no path, and still wakes the loop.
+#[test]
+fn an_overflow_event_without_a_path_concerns_the_rules() {
+	use crate::backends::engine::host_files::watch::RuleShape;
+	let roots = [(std::path::PathBuf::from("/p/src"), RuleShape::Directory)];
+	let rescan = Ok(notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan));
+	assert!(touches_rules(&rescan, &roots));
+}
+
+/// A rename that moves a file into a rule's directory touches the rule: one of
+/// its two paths is under the rule, and the other is not.
+#[test]
+fn a_rename_with_one_path_under_a_rule_touches_it() {
+	use crate::backends::engine::host_files::watch::RuleShape;
+	let roots = vec![(std::path::PathBuf::from("/p/src"), RuleShape::Directory)];
+	let rename = Ok(notify::Event::new(EventKind::Modify(ModifyKind::Name(
+		notify::event::RenameMode::Both,
+	)))
+	.add_path("/p/other.txt".into())
+	.add_path("/p/src/a.rs".into()));
+	assert!(touches_rules(&rename, &roots));
+}
+
+/// A watcher error touches every rule, so the loop gets it and warns about it.
+#[test]
+fn a_watcher_error_touches_the_rules() {
+	use crate::backends::engine::host_files::watch::RuleShape;
+	let roots = vec![(std::path::PathBuf::from("/p/src"), RuleShape::Directory)];
+	let failure: notify::Result<notify::Event> = Err(notify::Error::generic("x"));
+	assert!(touches_rules(&failure, &roots));
 }

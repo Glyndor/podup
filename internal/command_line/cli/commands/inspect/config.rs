@@ -19,7 +19,9 @@ pub(crate) struct ConfigArgs {
 	/// Print only the network names, one per line.
 	#[arg(long)]
 	pub(crate) networks: bool,
-	/// Print only the service image references, one per line.
+	/// Print only the service image references, one per line. A service with
+	/// `build:` and no `image:` prints the `<project>-<service>:latest` its
+	/// build produces.
 	#[arg(long)]
 	pub(crate) images: bool,
 	/// Print only the profile names, one per line.

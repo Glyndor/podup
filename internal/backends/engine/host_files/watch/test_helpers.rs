@@ -30,6 +30,9 @@ impl crate::engine::Engine {
 			empty_mounts,
 			src,
 			None,
+			&std::sync::Arc::new(std::sync::Mutex::new(
+				super::filtering::uploads::Uploads::default(),
+			)),
 		)
 		.await
 	}

@@ -582,6 +582,7 @@ fn apply_request(shared: &Shared, method: &str, target: &str, body_text: &str) -
 			}));
 		}
 	}
+	super::restart_fixtures::apply_rename(&mut listed, method, target);
 	*shared.listing.lock().unwrap() = serde_json::Value::Array(listed).to_string();
 	id
 }

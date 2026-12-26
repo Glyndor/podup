@@ -38,3 +38,64 @@ fn sync_tar_symlink_to_directory_outside_rule_packs_the_link_only() {
 		"the link must not be unpacked into its target, got {names:?}"
 	);
 }
+
+/// A changed file reached through a link in a parent directory is refused, and the
+/// message names the path that was changed, not only the reason.
+#[cfg(unix)]
+#[test]
+fn a_changed_file_reached_through_a_link_names_its_path() {
+	let dir = tempdir().unwrap();
+	let outside = dir.path().join("outside");
+	fs::create_dir(&outside).unwrap();
+	fs::write(outside.join("file.txt"), b"x").unwrap();
+
+	let rule = dir.path().join("rule");
+	fs::create_dir(&rule).unwrap();
+	std::os::unix::fs::symlink("../outside", rule.join("linkdir")).unwrap();
+
+	// The path is handed over as it is: the helper that resolves the parent would
+	// remove the link this test needs.
+	let changed = rule.join("linkdir").join("file.txt");
+	let mut tar = tar::Builder::new(Vec::new());
+	let mut sent = Vec::new();
+	let err = build_sync_tar(
+		&changed,
+		Path::new("file.txt"),
+		&mut tar,
+		&mut sent,
+		&|_| false,
+	)
+	.expect_err("a link parent is refused");
+	assert!(
+		err.to_string().contains(&changed.display().to_string()),
+		"the message does not name {}: {err}",
+		changed.display()
+	);
+}
+
+/// A link whose target is not UTF-8 is refused, and no entry is recorded for it.
+#[cfg(unix)]
+#[test]
+fn a_symlink_whose_target_is_not_utf8_is_refused_and_recorded_nowhere() {
+	use std::ffi::OsStr;
+	use std::os::unix::ffi::OsStrExt;
+	let dir = tempdir().unwrap();
+	let link = dir.path().join("l");
+	std::os::unix::fs::symlink(OsStr::from_bytes(b"\xff"), &link).unwrap();
+	let mut tar = tar::Builder::new(Vec::new());
+	let mut sent = Vec::new();
+	let err = build_sync_tar(&link, Path::new("l"), &mut tar, &mut sent, &|_| false)
+		.expect_err("a link with a non-UTF-8 target must be refused");
+	assert!(
+		err.to_string().contains("symlink link name is not UTF-8"),
+		"{err}"
+	);
+	assert!(sent.is_empty(), "an entry was recorded: {}", sent.len());
+	// `into_inner` always writes the end-of-archive blocks, so the check counts entries.
+	let written = tar.into_inner().unwrap();
+	let entries = tar::Archive::new(written.as_slice())
+		.entries()
+		.unwrap()
+		.count();
+	assert_eq!(entries, 0, "the archive holds {entries} entries");
+}

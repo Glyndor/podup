@@ -113,3 +113,72 @@ fn a_service_with_no_environment_removes_nothing() {
 	let base = temp_base();
 	assert!(unresolved("services:\n  a:\n    image: x\n", base.path()).is_empty());
 }
+
+/// A value of an `env_file:` entry reads the `--env-file` list that replaces the
+/// project `.env`, as the compose document reads it, and not the `.env` itself.
+#[test]
+fn an_env_file_value_reads_the_env_files_that_replace_dotenv() {
+	let base = temp_base();
+	std::fs::write(base.path().join(".env"), "PODUP_EFE_RT_HOST=dotenv-host\n").unwrap();
+	std::fs::write(
+		base.path().join("prod.env"),
+		"PODUP_EFE_RT_HOST=prod-host\n",
+	)
+	.unwrap();
+	std::fs::write(
+		base.path().join("app.env"),
+		"URL=postgres://${PODUP_EFE_RT_HOST}/app\n",
+	)
+	.unwrap();
+	let file = parse_str("services:\n  a:\n    image: x\n    env_file: [app.env]\n").unwrap();
+	let files = [base.path().join("prod.env").to_string_lossy().into_owned()];
+	let env = super::super::effective_env(&file.services["a"], base.path(), &files).unwrap();
+	assert_eq!(
+		env.get("URL").map(String::as_str),
+		Some("postgres://prod-host/app")
+	);
+}
+
+/// Without an `--env-file` the project `.env` is what an `env_file:` value reads.
+#[test]
+fn an_env_file_value_reads_the_dotenv_without_the_env_file_option() {
+	let base = temp_base();
+	std::fs::write(base.path().join(".env"), "PODUP_EFE_RT_ONLY=dotenv-host\n").unwrap();
+	std::fs::write(
+		base.path().join("app.env"),
+		"URL=postgres://${PODUP_EFE_RT_ONLY}/app\n",
+	)
+	.unwrap();
+	let file = parse_str("services:\n  a:\n    image: x\n    env_file: [app.env]\n").unwrap();
+	let env = super::super::effective_env(&file.services["a"], base.path(), &[]).unwrap();
+	assert_eq!(
+		env.get("URL").map(String::as_str),
+		Some("postgres://dotenv-host/app")
+	);
+}
+
+/// A key only the project `.env` defines is not read by an `env_file:` value
+/// once an `--env-file` replaces `.env`, so the value never carries the `.env`
+/// number.
+#[test]
+fn an_env_file_value_does_not_read_a_dotenv_only_key_once_env_file_replaces_it() {
+	let base = temp_base();
+	std::fs::write(base.path().join(".env"), "PODUP_ONLY_DOTENV=dotenv-host\n").unwrap();
+	std::fs::write(base.path().join("prod.env"), "PODUP_OTHER=1\n").unwrap();
+	std::fs::write(
+		base.path().join("app.env"),
+		"URL=postgres://${PODUP_ONLY_DOTENV}/app\n",
+	)
+	.unwrap();
+	let file = parse_str("services:\n  a:\n    image: x\n    env_file: [app.env]\n").unwrap();
+	let files = [base.path().join("prod.env").to_string_lossy().into_owned()];
+	let env = super::super::effective_env(&file.services["a"], base.path(), &files)
+		.expect("the env file loads: prod.env is small and the value only names an unset variable");
+	// The variable is unset once `prod.env` replaces `.env`, and an unset variable
+	// interpolates to the empty string.
+	assert_eq!(
+		env.get("URL").map(String::as_str),
+		Some("postgres:///app"),
+		"{env:?}"
+	);
+}

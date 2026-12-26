@@ -98,3 +98,20 @@ pub(crate) fn validate_pull_fields(
 	}
 	Ok(())
 }
+
+/// [`validate_pull_fields`] for a file read without interpolation. A
+/// `pull_policy` that still holds a placeholder is not judged, because its
+/// variable is resolved only when the file is interpolated. `pull_refresh_after`
+/// is judged as it is everywhere else.
+pub(crate) fn validate_pull_fields_uninterpolated(
+	file: &crate::compose::types::ComposeFile,
+) -> crate::error::Result<()> {
+	for (name, service) in &file.services {
+		let policy = service
+			.pull_policy
+			.as_deref()
+			.filter(|policy| !policy.contains('$'));
+		pull_policy_checked(policy, name, service.pull_refresh_after.as_deref())?;
+	}
+	Ok(())
+}

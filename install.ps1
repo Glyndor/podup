@@ -554,14 +554,15 @@ sys.exit(1)
 	}
 	# A running .exe cannot be overwritten, but it can be renamed. Unify
 	# with the Rust updater (internal/update/install/backup.rs:17-122): rename
-	# the in-use target aside to *.old, move the staged binary in, then
+	# the in-use target aside to *.podup-update-old, move the staged binary in, then
 	# best-effort remove the leftover. If the staged → target rename
-	# fails, the old binary is restored from *.old so the user is never
-	# left without a working podup. The *.old path follows the target's
-	# basename rather than a PID-suffix, so a kill between the two
+	# fails, the old binary is restored from that backup so the user is never
+	# left without a working podup. The backup name is the target's whole file
+	# name plus the suffix, so a copy the user keeps beside the binary under
+	# another name is never replaced or removed, and a kill between the two
 	# renames leaves a single recoverable sibling rather than a
 	# stale partial.
-	$backup = [System.IO.Path]::ChangeExtension($target, '.old')
+	$backup = $target + '.podup-update-old'
 	$staged = Join-Path $InstallDir '.podup.install.exe'
 	if (Test-Path -LiteralPath $staged) {
 		Remove-Item -LiteralPath $staged -Force
@@ -602,7 +603,7 @@ sys.exit(1)
 		}
 		Fail "Failed to install the new binary, restored the previous one from ${backup}: $($_.Exception.Message)"
 	}
-	# Best-effort remove the *.old: it may still be locked by the running
+	# Best-effort remove the backup: it may still be locked by the running
 	# process, in which case the next updater run reaps it on entry.
 	Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
 

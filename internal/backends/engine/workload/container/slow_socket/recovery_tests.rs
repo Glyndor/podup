@@ -6,12 +6,10 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use super::slow_socket_create_tests::{
+use super::create_tests::{
 	adoption_case, create_spec, creates, image_json, image_lookups, is_image_inspect, IMAGE,
 };
-use super::slow_socket_tests::{
-	engine, freeze_once, listing, listings, CONTAINER, HASH, IMAGE_ID, REQUEST,
-};
+use super::tests::{engine, freeze_once, listing, listings, CONTAINER, HASH, IMAGE_ID, REQUEST};
 use crate::engine::fake_podman::{self, FakeReply};
 
 #[tokio::test]

@@ -24,9 +24,24 @@ fn sync_to_gz_with_sent(
 	entry_name: &Path,
 	skip: &dyn Fn(&Path) -> bool,
 ) -> std::io::Result<(Vec<u8>, Vec<crate::engine::copy::verify::SentEntry>)> {
-	// On macOS the temporary directory sits under a link, and the sync refuses a
-	// link in any component of the path it is given.
-	let src = &src.canonicalize().unwrap_or_else(|_| src.to_path_buf());
+	// On macOS the temporary directory sits under a link, so the path is
+	// canonicalised first: the sync refuses a link in any parent component.
+	// A source that is itself a link stays one: only its parent is resolved, so
+	// the link is what the sync sees.
+	let resolved = if src
+		.symlink_metadata()
+		.is_ok_and(|m| m.file_type().is_symlink())
+	{
+		match (src.parent(), src.file_name()) {
+			(Some(parent), Some(name)) => parent
+				.canonicalize()
+				.map_or_else(|_| src.to_path_buf(), |p| p.join(name)),
+			_ => src.to_path_buf(),
+		}
+	} else {
+		src.canonicalize().unwrap_or_else(|_| src.to_path_buf())
+	};
+	let src = &resolved;
 	let buf = Vec::new();
 	let encoder = GzEncoder::new(buf, Compression::default());
 	let mut tar = tar::Builder::new(encoder);
@@ -70,6 +85,8 @@ fn tar_entries(gz: &[u8]) -> Vec<(String, &'static str)> {
 }
 
 mod filter;
+#[cfg(unix)]
+mod linked_parent;
 mod permitted;
 #[cfg(unix)]
 mod pipe;

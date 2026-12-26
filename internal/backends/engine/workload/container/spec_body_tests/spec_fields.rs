@@ -14,9 +14,9 @@ async fn create_sends_every_compose_field_in_the_spec_generator() {
 	// Annotations ride alongside labels on the spec but on a different JSON
 	// key. `userns_mode`, `pid`, `ipc`, `cgroup`, `uts` all flow into
 	// dedicated namespace slots; `cgroup_parent` is its own field.
-	// `devices:` with `:rwm` puts a LinuxDevice on `devices` and the access
-	// string onto `device_cgroup_rule` (the OCI `LinuxDevice` has no access
-	// field). `device_cgroup_rules:` adds an extra structured rule. `cpus:
+	// `devices:` with `:rwm` puts a LinuxDevice on `devices` whose path is the
+	// whole entry, the permission included. `device_cgroup_rules:` adds a
+	// structured rule. `cpus:
 	// "0.5"` is the high-level cap; `cpu_shares` / `cpuset` /
 	// `cpu_rt_runtime` / `cpu_rt_period` cover the low-level knobs that
 	// compose still honours. `mem_limit` becomes `resource_limits.memory.limit`.
@@ -352,14 +352,13 @@ async fn create_sends_every_compose_field_in_the_spec_generator() {
 		body["log_configuration"]["options"]
 	);
 
-	// -- devices: the parsed device entry (host path becomes the container
-	// path when no `:container` segment is given). The `:rwm` access
-	// rides alongside as a cgroup rule. --
+	// -- devices: the whole entry is the path, the `:rwm` permission
+	// included, as the Podman CLI sends it. --
 	let devices = body["devices"]
 		.as_array()
 		.expect("devices must be an array");
 	assert_eq!(devices.len(), 1);
-	assert_eq!(devices[0]["path"], "/dev/null");
+	assert_eq!(devices[0]["path"], "/dev/null:/dev/null:rwm");
 	// device_type is the device-type character (`c`/`b`/`p`/`u`) from the
 	// host stat; it is the single field that depends on the host. Just
 	// assert it's present and non-empty.
@@ -368,12 +367,12 @@ async fn create_sends_every_compose_field_in_the_spec_generator() {
 		"device type must be set"
 	);
 
-	// -- device_cgroup_rule: two entries: the access string carried over
-	// from `devices:`, plus the explicit `device_cgroup_rules:` entry. --
+	// -- device_cgroup_rule: only the explicit `device_cgroup_rules:` entry;
+	// the permission of `devices:` is in its path, not a derived rule. --
 	let dcr = body["device_cgroup_rule"]
 		.as_array()
 		.expect("device_cgroup_rule must be an array");
-	assert_eq!(dcr.len(), 2, "got device_cgroup_rule: {dcr:?}");
+	assert_eq!(dcr.len(), 1, "got device_cgroup_rule: {dcr:?}");
 
 	// -- group_add → groups --
 	assert_eq!(body["groups"], serde_json::json!(["1001"]));
