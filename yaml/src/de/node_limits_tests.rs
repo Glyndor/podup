@@ -8,6 +8,7 @@ use super::tree::BUILT;
 use super::value_from_str;
 use crate::error::{
 	Kind, ALIAS_DOCUMENT_BYTES_EXCEEDED, EXPANSION_LIMIT_EXCEEDED, REPETITION_LIMIT_EXCEEDED,
+	UNKNOWN_ANCHOR,
 };
 use crate::limits::Limits;
 use crate::value::Value;
@@ -257,4 +258,86 @@ fn ignored_any_is_refused_on_the_node_path_and_accepted_by_ignored_from_str() {
 		"{error}"
 	);
 	crate::de::ignored_from_str(&bomb, Limits::compose()).expect("ignored_from_str accepts it");
+}
+
+/// A document whose ignored field `junk` holds an alias that contains itself,
+/// followed by the field `keep` read into the struct.
+fn junk_then(keep: &str) -> String {
+	format!("junk: &x [*x]\nkeep: {keep}\n")
+}
+
+/// The aliases of `keep` after its anchored value, `count` times.
+fn replays(count: usize) -> String {
+	vec!["*a"; count].join(", ")
+}
+
+#[allow(dead_code)]
+#[derive(Debug, serde::Deserialize)]
+struct KeepNumbers {
+	keep: Vec<Vec<i64>>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, serde::Deserialize)]
+struct KeepStrings {
+	keep: Vec<String>,
+}
+
+/// The ignored `junk` does not charge the node expansion of `keep`: forty
+/// replays of an eleven-node sequence are refused under three hundred nodes.
+#[test]
+fn ignored_recursive_alias_does_not_hide_the_node_expansion_of_a_read_field() {
+	let keep = format!("[&a [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], {}]", replays(40));
+	let limits = Limits {
+		expanded_nodes: Some(300),
+		..Limits::default()
+	};
+	let error =
+		crate::de::node_from_str::<KeepNumbers>(&junk_then(&keep), limits).expect_err("refused");
+	assert_eq!(error.kind(), Kind::Limit);
+	assert!(
+		error.to_string().starts_with(EXPANSION_LIMIT_EXCEEDED),
+		"{error}"
+	);
+}
+
+/// The ignored `junk` does not hide the byte expansion of `keep`: forty replays
+/// of a ten-byte scalar are refused under one hundred bytes.
+#[test]
+fn ignored_recursive_alias_does_not_hide_the_byte_expansion_of_a_read_field() {
+	let keep = format!("[&s bbbbbbbbbb, {}]", replays(40).replace("*a", "*s"));
+	let limits = Limits {
+		expanded_bytes: Some(100),
+		..Limits::default()
+	};
+	let error =
+		crate::de::node_from_str::<KeepStrings>(&junk_then(&keep), limits).expect_err("refused");
+	assert_eq!(error.kind(), Kind::Limit);
+	assert!(
+		error.to_string().starts_with(EXPANSION_LIMIT_EXCEEDED),
+		"{error}"
+	);
+}
+
+/// A recursive alias in an ignored field stays acceptable, and a small read
+/// field under the same ceiling is still read.
+#[test]
+fn ignored_recursive_alias_is_still_read_when_the_read_field_is_small() {
+	let limits = Limits {
+		expanded_nodes: Some(300),
+		..Limits::default()
+	};
+	let keep = junk_then("[&a [1, 2], *a]");
+	let value = crate::de::node_from_str::<KeepNumbers>(&keep, limits).expect("read");
+	assert_eq!(value.keep, vec![vec![1, 2], vec![1, 2]]);
+}
+
+/// An unknown alias in a field that is read is refused where it always was.
+#[test]
+fn unknown_alias_in_a_read_field_is_refused_at_its_place() {
+	let input = junk_then("[*nope]");
+	let error =
+		crate::de::node_from_str::<KeepNumbers>(&input, Limits::default()).expect_err("refused");
+	assert!(error.to_string().starts_with(UNKNOWN_ANCHOR), "{error}");
+	assert_eq!(error.location().map(|at| at.line()), Some(2));
 }

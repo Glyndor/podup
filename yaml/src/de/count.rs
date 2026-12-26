@@ -42,12 +42,12 @@ pub fn is_expansion_limit(error: &Error) -> bool {
 }
 
 /// A refused charge, reported at the node that asked for it.
-fn charge(result: Result<(), Error>, at: Mark) -> Result<(), Error> {
+pub(super) fn charge(result: Result<(), Error>, at: Mark) -> Result<(), Error> {
 	result.map_err(|_| Error::limit(EXPANSION_LIMIT_EXCEEDED, Some(at)))
 }
 
 /// A local tag costs two nodes and its name; a global tag costs nothing.
-fn charge_tag(tag: Option<&Tag>, budget: &mut Budget, at: Mark) -> Result<(), Error> {
+pub(super) fn charge_tag(tag: Option<&Tag>, budget: &mut Budget, at: Mark) -> Result<(), Error> {
 	if let Some(len) = tag.and_then(Tag::local_name_len) {
 		charge(budget.node(), at)?;
 		charge(budget.bytes(len), at)?;

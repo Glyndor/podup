@@ -1,6 +1,8 @@
 use super::*;
 use crate::document::Loader;
-use crate::error::{RECURSION_LIMIT_EXCEEDED, REPETITION_LIMIT_EXCEEDED};
+use crate::error::{
+	Kind, EXPANSION_LIMIT_EXCEEDED, RECURSION_LIMIT_EXCEEDED, REPETITION_LIMIT_EXCEEDED,
+};
 
 /// The document of `input`, read with the default limits.
 fn document(input: &str) -> Document {
@@ -278,4 +280,95 @@ fn r13_the_allowance_of_replays_is_spent_by_an_unknown_one_too() {
 	}
 	let error = events.replay(0, |_| Ok(())).expect_err("refused");
 	assert_eq!(error.to_string(), REPETITION_LIMIT_EXCEEDED);
+}
+
+/// Visit every value under the cursor, following each alias with `replay`.
+fn walk(events: &mut Events<'_>) -> Result<(), Error> {
+	let (node, mark) = events.read()?;
+	match node {
+		Node::Alias(id) => {
+			let id = *id;
+			events.replay(id, walk)
+		}
+		Node::SequenceStart { .. } | Node::MappingStart { .. } => {
+			events.enter(mark)?;
+			while !matches!(events.peek()?.0, Node::SequenceEnd | Node::MappingEnd) {
+				walk(events)?;
+			}
+			events.leave();
+			events.read()?;
+			Ok(())
+		}
+		_ => Ok(()),
+	}
+}
+
+fn budget_of(nodes: usize) -> Limits {
+	Limits {
+		expanded_nodes: Some(nodes),
+		..Limits::default()
+	}
+}
+
+#[test]
+fn b1_nested_aliases_are_refused_by_the_node_budget_before_the_last_value_ends() {
+	let mut input = String::from("base: &b [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n");
+	input.push_str(&format!("l1: &l1 [{}]\n", vec!["*b"; 10].join(", ")));
+	input.push_str(&format!("l2: [{}]\n", vec!["*l1"; 10].join(", ")));
+	let document = document(&input);
+	let limits = budget_of(1000);
+	let mut events = Events::new(&document, &limits).with_budget(Budget::new(&limits));
+	let error = walk(&mut events).expect_err("refused");
+	assert_eq!(error.kind(), Kind::Limit);
+	assert!(
+		error.to_string().starts_with(EXPANSION_LIMIT_EXCEEDED),
+		"{error}"
+	);
+}
+
+#[test]
+fn b2_a_refused_read_does_not_move_the_cursor() {
+	let document = document("a: 1\n");
+	let limits = budget_of(1);
+	let mut events = Events::new(&document, &limits).with_budget(Budget::new(&limits));
+	let (node, _) = events.read().expect("the mapping start");
+	assert!(matches!(node, Node::MappingStart { .. }));
+	let error = events.read().expect_err("the key is refused");
+	assert!(
+		error.to_string().starts_with(EXPANSION_LIMIT_EXCEEDED),
+		"{error}"
+	);
+	assert_eq!(error.location().map(|at| at.line()), Some(1));
+	let (node, _) = events.peek().expect("the key is still next");
+	assert!(matches!(node, Node::Scalar { value, .. } if &**value == "a"));
+}
+
+#[test]
+fn b3_ignore_any_is_not_charged_and_the_mapping_end_is_read_after_it() {
+	let document = document("a: [1, 2, 3]\n");
+	let limits = budget_of(2);
+	let mut events = Events::new(&document, &limits).with_budget(Budget::new(&limits));
+	events.read().expect("the mapping start");
+	events.read().expect("the key");
+	events
+		.ignore_any()
+		.expect("the sequence is skipped without a charge");
+	let (node, _) = events.read().expect("the end of the mapping");
+	assert!(matches!(node, Node::MappingEnd));
+}
+
+#[test]
+fn b4_an_empty_document_is_refused_at_its_void_node_under_no_budget() {
+	let document = Loader::new("", Limits::default())
+		.next_document()
+		.expect("the void document");
+	let limits = budget_of(0);
+	let mut events = Events::new(&document, &limits).with_budget(Budget::new(&limits));
+	let error = events.read().expect_err("the void node is refused");
+	assert!(
+		error.to_string().starts_with(EXPANSION_LIMIT_EXCEEDED),
+		"{error}"
+	);
+	let (node, _) = events.peek().expect("the void node is still next");
+	assert!(matches!(node, Node::Void));
 }
