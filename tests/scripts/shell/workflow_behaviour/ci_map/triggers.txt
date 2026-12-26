@@ -74,6 +74,7 @@
 .github/workflows/dependabot-security-watch.yml	dependabot-security-watch,lint-shell
 .github/workflows/egress-image.yml	egress-image
 .github/workflows/fuzz.yml	fuzz
+.github/workflows/installer-smoke.yml	installer-smoke
 .github/workflows/ingress-image.yml	ingress-image
 .github/workflows/line-limit.yml	lint-shell
 .github/workflows/lint-powershell.yml	lint-powershell
@@ -138,7 +139,7 @@ egress/*	egress-image,fuzz
 wire/*	egress-image,fuzz,ingress-image
 ingress/*	fuzz,ingress-image
 fuzz/*	fuzz
-install.ps1	asset-contract,debian-build,lint-powershell
+install.ps1	asset-contract,debian-build,installer-smoke,lint-powershell
 install.sh	asset-contract,debian-build,lint-shell
 internal/backends/autostart/*	binary-budget,debian-build
 internal/backends/engine/builder.rs	binary-budget,debian-build

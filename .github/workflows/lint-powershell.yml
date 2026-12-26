@@ -64,6 +64,63 @@ jobs:
       # Same exclusion the previous inline job carried.
       exclude-rules: "PSAvoidUsingWriteHost"
 
+  # Every tracked .ps1 must parse in both shells the repository runs them in:
+  # Windows PowerShell 5.1 (install.ps1 declares #Requires -Version 5.1) and
+  # PowerShell 7. The analyzer above reads install.ps1 only, so this is the
+  # gate that covers the other scripts, and the parse error that once kept
+  # install.ps1 from running at all is reported here with its file and line.
+  parse-powershell:
+    name: parse .ps1 files
+    runs-on: windows-latest
+    # Bound: parsing the tracked scripts takes seconds; ten minutes is the bound the other Windows jobs here carry.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Parse every .ps1 with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(git ls-files -- '*.ps1')
+          if ($files.Count -eq 0) { throw 'No .ps1 file is tracked; nothing to parse.' }
+          $failures = 0
+          foreach ($file in $files) {
+            $path = (Resolve-Path -LiteralPath $file).ProviderPath
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+            foreach ($err in $errors) {
+              $failures++
+              $line = $err.Extent.StartLineNumber
+              Write-Host "::error file=$($file),line=${line}::$($err.Message)"
+              Write-Host "$($file):$($line): $($err.Message)"
+            }
+          }
+          Write-Host "Parsed $($files.Count) file(s) with $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion): $failures error(s)."
+          if ($failures -gt 0) { exit 1 }
+      - name: Parse every .ps1 with PowerShell 7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(git ls-files -- '*.ps1')
+          if ($files.Count -eq 0) { throw 'No .ps1 file is tracked; nothing to parse.' }
+          $failures = 0
+          foreach ($file in $files) {
+            $path = (Resolve-Path -LiteralPath $file).ProviderPath
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+            foreach ($err in $errors) {
+              $failures++
+              $line = $err.Extent.StartLineNumber
+              Write-Host "::error file=$($file),line=${line}::$($err.Message)"
+              Write-Host "$($file):$($line): $($err.Message)"
+            }
+          }
+          Write-Host "Parsed $($files.Count) file(s) with $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion): $failures error(s)."
+          if ($failures -gt 0) { exit 1 }
+
   # Drive the PE hardening check over a hand-built good PE and four
   # controls (one per property). The script is what the Windows legs
   # of the release workflow call, and a regression in the offsets it

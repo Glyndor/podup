@@ -278,13 +278,19 @@ try {
 		$refusalNote = ' - if Windows refused to launch it, podup.exe carries no Authenticode signature and Smart App Control blocks unsigned binaries; see the Windows notes under "Optional: macOS, Windows and other Linux distributions" in the README (https://github.com/Glyndor/podup#install) for the route that works today'
 		# Run the staged binary's --version. A non-zero exit (or a missing
 		# file) fails closed.
+		# Continue around the call: stderr captured with 2>&1 would end the script under Stop.
+		$savedPreference = $ErrorActionPreference
+		$ErrorActionPreference = 'Continue'
+		$global:LASTEXITCODE = -1
 		try {
 			$reported = & $StagedPath --version 2>&1
+			$exitCode = $LASTEXITCODE
 		} catch {
-			Remove-Item -Path $StagedPath -Force -ErrorAction SilentlyContinue
-			Fail "Could not run $StagedPath --version to self-test the staged binary$refusalNote"
+			$exitCode = -1
+		} finally {
+			$ErrorActionPreference = $savedPreference
 		}
-		if ($LASTEXITCODE -ne 0) {
+		if ($exitCode -ne 0) {
 			Remove-Item -Path $StagedPath -Force -ErrorAction SilentlyContinue
 			Fail "Could not run $StagedPath --version to self-test the staged binary$refusalNote"
 		}
@@ -327,8 +333,20 @@ try {
 			Fail "Invalid resolved release tag: $ResolvedTag"
 		}
 		# Unreadable or broken binaries must remain replaceable.
-		try { $reported = & $TargetPath --version 2>$null } catch { return }
-		if ($LASTEXITCODE -ne 0) { return }
+		if (-not (Test-Path -LiteralPath $TargetPath)) { return }
+		# Continue around the call, so a broken binary is skipped rather than ending the script.
+		$savedPreference = $ErrorActionPreference
+		$ErrorActionPreference = 'Continue'
+		$global:LASTEXITCODE = -1
+		try {
+			$reported = & $TargetPath --version 2>$null
+			$exitCode = $LASTEXITCODE
+		} catch {
+			return
+		} finally {
+			$ErrorActionPreference = $savedPreference
+		}
+		if ($exitCode -ne 0) { return }
 		$reportedStr = ($reported | Out-String).Trim()
 		if ($reportedStr -cnotmatch '\Apodup\s+(?:version\s+)?(v?[0-9]+\.[0-9]+\.[0-9]+)\z') { return }
 		$installed = $Matches[1]
@@ -384,24 +402,50 @@ try {
 	# system installed can be imported. The verification script itself is
 	# read from $TmpDir, not from the current directory, so it never had
 	# that exposure.
+	#
+	# Every refused candidate is added to $Refusals with its reason, so the
+	# caller can say what was tried. The probe runs with the error preference
+	# at Continue: Windows PowerShell 5.1 turns the stderr of a native command
+	# into an error that Stop would end the script on, and the Microsoft Store
+	# alias python3.exe writes to stderr and exits 9009.
 	function Find-Python {
+		param([System.Collections.Generic.List[string]]$Refusals)
 		$candidates = @(
 			@{ Exe = 'python3'; Pre = @() },
 			@{ Exe = 'python';  Pre = @() },
 			@{ Exe = 'py';      Pre = @('-3') }
 		)
 		foreach ($c in $candidates) {
-			if (-not (Get-Command $c.Exe -ErrorAction SilentlyContinue)) { continue }
+			$label = (@($c.Exe) + $c.Pre) -join ' '
+			if (-not (Get-Command $c.Exe -ErrorAction SilentlyContinue)) {
+				if ($null -ne $Refusals) { $Refusals.Add("$label is not on PATH") }
+				continue
+			}
 			$probeArgs = $c.Pre + @('-I', '-c', 'from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey')
-			& $c.Exe @probeArgs 2>$null
-			if ($LASTEXITCODE -eq 0) { return $c }
+			$savedPreference = $ErrorActionPreference
+			$ErrorActionPreference = 'Continue'
+			$global:LASTEXITCODE = -1
+			$code = -1
+			$thrown = $null
+			try {
+				& $c.Exe @probeArgs *> $null
+				$code = $LASTEXITCODE
+			} catch {
+				$thrown = $_.Exception.Message
+			} finally {
+				$ErrorActionPreference = $savedPreference
+			}
+			if ($null -eq $thrown -and $code -eq 0) { return $c }
+			$why = if ($null -ne $thrown) { "could not be started: $thrown" } else { "exited with code $code" }
+			if ($null -ne $Refusals) { $Refusals.Add("$label $why") }
 		}
 		return $null
 	}
 
 	Write-LogInfo 'Verifying SHA256SUMS signature ...'
 	if ($PubKeys.Count -gt 0) {
-		$python = Find-Python
+		$refusals = New-Object 'System.Collections.Generic.List[string]'
+		$python = Find-Python -Refusals $refusals
 		if ($python) {
 			$pyScript = Join-Path $TmpDir 'verify_ed25519.py'
 			# Python source - indentation is significant, keep as-is.
@@ -448,7 +492,8 @@ sys.exit(1)
 			# A release public key IS configured: the pinned key is the trust anchor
 			# and must not be silently bypassed in favour of the (repo-scoped)
 			# attestation. Fail closed.
-			Fail "python3 with the 'cryptography' package is required to verify the release signature against the pinned key. Install it and re-run."
+			$tried = if ($refusals.Count -gt 0) { ' Tried: ' + ($refusals -join '; ') + '.' } else { '' }
+			Fail "python3 with the 'cryptography' package is required to verify the release signature against the pinned key.$tried A Microsoft Store alias named python3 or python is not Python. Install Python 3 with 'cryptography' and re-run."
 		}
 	} else {
 		Write-LogInfo 'no release public key configured - skipping Ed25519 signature check'
@@ -461,8 +506,18 @@ sys.exit(1)
 	# in the repo.
 	$ghAttestation = $false
 	if (Get-Command gh -ErrorAction SilentlyContinue) {
-		& gh attestation --help *> $null
-		if ($LASTEXITCODE -eq 0) { $ghAttestation = $true }
+		# Continue around the call: see Find-Python for why Stop cannot be used here.
+		$savedPreference = $ErrorActionPreference
+		$ErrorActionPreference = 'Continue'
+		$global:LASTEXITCODE = -1
+		try {
+			& gh attestation --help *> $null
+			$ghAttestation = ($LASTEXITCODE -eq 0)
+		} catch {
+			$ghAttestation = $false
+		} finally {
+			$ErrorActionPreference = $savedPreference
+		}
 	}
 	if ($ghAttestation) {
 		Write-LogInfo 'Verifying artifact attestation ...'
@@ -545,7 +600,7 @@ sys.exit(1)
 				Fail "Failed to install the new binary AND to restore the previous one from $backup - re-run the installer: $($_.Exception.Message)"
 			}
 		}
-		Fail "Failed to install the new binary, restored the previous one from $backup: $($_.Exception.Message)"
+		Fail "Failed to install the new binary, restored the previous one from ${backup}: $($_.Exception.Message)"
 	}
 	# Best-effort remove the *.old: it may still be locked by the running
 	# process, in which case the next updater run reaps it on entry.
