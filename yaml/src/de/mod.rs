@@ -99,20 +99,24 @@ fn read_one<P: Policy, T>(
 		.next_document()
 		.ok_or_else(|| Error::value(END_OF_STREAM, None))?;
 	// The expansion is counted before anything is built, so a bomb is refused
-	// without its nodes ever existing. Other count errors leave the build to
-	// stop at the same place, with the same message. The count runs when the
-	// document holds an alias node, so a `*` inside a scalar is not charged.
-	// A visitor that builds nothing expands nothing, so it is not charged.
+	// without its nodes ever existing. The count runs when the document holds
+	// an alias node, so a `*` inside a scalar is not charged. A visitor that
+	// builds nothing expands nothing, so it is not charged.
+	// A count that ends on another error did not cover the document: the
+	// count stops where an ignored part is recursive, and the visitor may
+	// still expand an alias the count never reached. So the visitor is charged
+	// node by node instead, and the parts it skips are not.
 	let expands = builds && (limits.expanded_nodes.is_some() || limits.expanded_bytes.is_some());
+	let mut events = Events::new(&document, &limits);
 	if expands && document.aliased {
 		let mut budget = Budget::new(&limits);
-		if let Err(error) = count::count(&mut Events::new(&document, &limits), &mut budget) {
-			if count::is_expansion_limit(&error) {
-				return Err(error);
-			}
+		match count::count(&mut Events::new(&document, &limits), &mut budget) {
+			Ok(()) => {}
+			Err(error) if count::is_expansion_limit(&error) => return Err(error),
+			Err(_) => events = events.with_budget(Budget::new(&limits)),
 		}
 	}
-	let value = visit(&mut Events::new(&document, &limits))?;
+	let value = visit(&mut events)?;
 	if let Some(error) = document.error() {
 		return Err(error.clone());
 	}
