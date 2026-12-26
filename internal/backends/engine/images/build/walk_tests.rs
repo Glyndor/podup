@@ -38,8 +38,7 @@ fn build_context_walk_does_not_enumerate_ignored_subtrees() {
 	// walk should land at the root (1) + Dockerfile/.dockerignore/src
 	// listings (3) + src/ (1) + 5 files = ~10, far less than 213.
 	reset_walk_counter();
-	let _ = build_context_tar(dir.path(), "FROM scratch\nCOPY . /\n", &[])
-		.expect("build context must succeed");
+	let _ = build_context_tar(dir.path(), "Dockerfile", &[]).expect("build context must succeed");
 	let walked_after_fix = walk_count();
 	eprintln!("DEBUG: walked_after_fix={walked_after_fix}");
 
@@ -56,8 +55,7 @@ fn build_context_walk_does_not_enumerate_ignored_subtrees() {
 	);
 	// And the resulting tar is well-formed: it ships the Dockerfile
 	// and the src/ files, not anything under target/.
-	let tar = build_context_tar(dir.path(), "FROM scratch\nCOPY . /\n", &[])
-		.expect("build context must succeed");
+	let tar = build_context_tar(dir.path(), "Dockerfile", &[]).expect("build context must succeed");
 	let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(std::io::Cursor::new(tar)));
 	let mut paths: Vec<String> = Vec::new();
 	for entry in archive.entries().expect("tar entries") {
@@ -76,4 +74,36 @@ fn build_context_walk_does_not_enumerate_ignored_subtrees() {
 	// Positive control: the Dockerfile and src/ files are present.
 	assert!(paths.iter().any(|p| p == "Dockerfile"));
 	assert!(paths.iter().any(|p| p == "src/file0"));
+}
+
+// A Dockerfile in a subfolder takes its own ignore file, `<dockerfile>.dockerignore`,
+// next to it. On Windows the context root is verbatim (`\\?\`), where a `/` inside a
+// joined name is invalid, so this path is composed under the verbatim root.
+#[test]
+fn a_dockerfile_in_a_subfolder_takes_its_own_ignore_file() {
+	let dir = tempfile::tempdir().unwrap();
+	let docker = dir.path().join("docker");
+	std::fs::create_dir(&docker).unwrap();
+	std::fs::write(docker.join("Dockerfile"), "FROM scratch\nCOPY . /\n").unwrap();
+	std::fs::write(docker.join("Dockerfile.dockerignore"), "docker/secret\n").unwrap();
+	std::fs::write(docker.join("secret"), b"s").unwrap();
+	std::fs::write(docker.join("app"), b"a").unwrap();
+
+	let tar = build_context_tar(dir.path(), "docker/Dockerfile", &[])
+		.expect("build context must succeed");
+	let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(std::io::Cursor::new(tar)));
+	let mut paths: Vec<String> = Vec::new();
+	for entry in archive.entries().expect("tar entries") {
+		let e = entry.expect("entry");
+		paths.push(e.path().unwrap().to_string_lossy().replace('\\', "/"));
+	}
+	assert!(
+		paths.iter().any(|p| p == "docker/Dockerfile"),
+		"paths: {paths:?}"
+	);
+	assert!(paths.iter().any(|p| p == "docker/app"), "paths: {paths:?}");
+	assert!(
+		!paths.iter().any(|p| p == "docker/secret"),
+		"docker/secret must be dropped by docker/Dockerfile.dockerignore: {paths:?}"
+	);
 }

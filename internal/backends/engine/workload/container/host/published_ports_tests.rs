@@ -488,8 +488,26 @@ async fn a_udp_range_skips_a_busy_udp_port() {
 	assert_eq!(chosen[0].protocol, "udp");
 }
 
-/// A range with no host address is probed on the wildcard address, which Linux
-/// refuses while a loopback port of the same number is bound.
+/// The addresses an entry without host address is probed on: the wildcard and
+/// the loopback address; an entry with an address is probed on that one alone.
+#[test]
+fn an_entry_without_host_address_is_probed_on_the_wildcard_and_the_loopback() {
+	assert_eq!(
+		probe_addresses("").unwrap(),
+		vec![
+			IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+			IpAddr::V4(Ipv4Addr::LOCALHOST)
+		]
+	);
+	assert_eq!(
+		probe_addresses("192.0.2.1").unwrap(),
+		vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))]
+	);
+}
+
+/// A range with no host address skips a port that the loopback address holds.
+/// Linux refuses the wildcard in that case too, so this runs on every platform
+/// and does not by itself show the wildcard-only probe was wrong.
 #[tokio::test]
 async fn a_range_without_host_address_is_probed_on_the_wildcard() {
 	let (_held, first) = held_port().await;

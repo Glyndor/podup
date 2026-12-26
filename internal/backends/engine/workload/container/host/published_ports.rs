@@ -7,7 +7,9 @@
 //! otherwise the lowest free port. The pick is announced on the operator's
 //! output.
 //!
-//! A port is free when nothing binds it on the entry's address. The ports of a
+//! A port is free when nothing binds it on the entry's address; an entry that
+//! names no address needs it free on the wildcard and on the loopback address.
+//! The ports of a
 //! running container that is replaced count as free, because that container is
 //! removed before the new one starts. A stopped container holds no port, so its
 //! ports are probed like any other.
@@ -191,7 +193,7 @@ async fn pick(
 	explicit: &HashSet<(String, u16)>,
 	named: &HashSet<(String, u16)>,
 ) -> Result<u16> {
-	let address = host_address(&port.host_ip)?;
+	let addresses = probe_addresses(&port.host_ip)?;
 	let kept = previous.iter().find(|b| {
 		b.container_port == port.container_port
 			&& b.protocol == port.protocol
@@ -213,7 +215,7 @@ async fn pick(
 		if own {
 			return Ok(candidate);
 		}
-		match probe_port(address, candidate, &port.protocol).await? {
+		match probe_all(&addresses, candidate, &port.protocol).await? {
 			Probe::Free => return Ok(candidate),
 			Probe::Busy => {}
 			Probe::Refused => refused.push(candidate),
@@ -281,6 +283,32 @@ fn host_address(host_ip: &str) -> Result<IpAddr> {
 	host_ip.parse().map_err(|_| {
 		ComposeError::InvalidPort(format!("host address '{host_ip}' is not an IP address"))
 	})
+}
+
+/// The addresses a candidate port is probed on for an entry. An entry that names
+/// no host address is probed on the IPv4 wildcard and on the IPv4 loopback
+/// address: Windows and macOS let the wildcard bind while a loopback socket holds
+/// the same port, so a port taken on either one is taken.
+fn probe_addresses(host_ip: &str) -> Result<Vec<IpAddr>> {
+	let address = host_address(host_ip)?;
+	if host_ip.is_empty() {
+		return Ok(vec![address, IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+	}
+	Ok(vec![address])
+}
+
+/// Probe `port` on each of `addresses`. Busy on any of them makes the port busy;
+/// otherwise refused on any of them makes it refused.
+async fn probe_all(addresses: &[IpAddr], port: u16, protocol: &str) -> Result<Probe> {
+	let mut verdict = Probe::Free;
+	for address in addresses {
+		match probe_port(*address, port, protocol).await? {
+			Probe::Busy => return Ok(Probe::Busy),
+			Probe::Refused => verdict = Probe::Refused,
+			Probe::Free => {}
+		}
+	}
+	Ok(verdict)
 }
 
 /// Whether two host addresses, as the daemon or a `ports:` entry spells them,

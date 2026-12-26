@@ -34,10 +34,15 @@ pub(crate) fn has_relative_bind(service: &Service) -> bool {
 			} => source.clone(),
 			VolumeMount::Long { .. } => None,
 		};
-		source.is_some_and(|src| {
-			!src.is_empty() && !(Path::new(&src).is_absolute() || src.starts_with('~'))
-		})
+		source.is_some_and(|src| !src.is_empty() && !(is_rooted(&src) || src.starts_with('~')))
 	})
+}
+
+/// Whether a bind source is a rooted path. A source that starts with `/` or
+/// `\` is rooted on every platform, even where `Path::is_absolute` says it is
+/// not (Windows, for `/srv/data`).
+fn is_rooted(src: &str) -> bool {
+	src.starts_with('/') || src.starts_with('\\') || Path::new(src).is_absolute()
 }
 
 /// What `ensure_bind_source` decided at the host-source path.

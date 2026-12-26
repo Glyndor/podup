@@ -21,6 +21,8 @@ fn only_a_bind_from_a_path_relative_to_the_project_is_relative() {
 		|spec: &str| has_relative_bind(&svc_with_volumes(vec![VolumeMount::Short(spec.into())]));
 	assert!(relative("./data:/app"));
 	assert!(!relative("/srv/data:/app"));
+	assert!(!relative("\\\\srv\\data:/app"));
+	assert!(!relative("\\data:/app"));
 	assert!(!relative("~/data:/app"));
 	assert!(!relative("data:/app"));
 	assert!(!relative("/data"));
