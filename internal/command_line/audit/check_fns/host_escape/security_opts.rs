@@ -24,7 +24,10 @@ pub fn check_unconfined_security_opt(
 		let Some(i) = opt.find([':', '=']) else {
 			continue;
 		};
-		let (key, value) = (opt[..i].trim(), opt[i + 1..].trim());
+		// Neither side is trimmed: the engine matches the key exactly and takes
+		// the value whole, so `seccomp = unconfined` has the key `seccomp ` and
+		// is ignored there. The same rule as `split_option` in confinement.rs.
+		let (key, value) = (&opt[..i], &opt[i + 1..]);
 		let layer = match (key, value) {
 			("seccomp", "unconfined") => "the seccomp syscall filter",
 			("apparmor", "unconfined") => "the AppArmor profile",

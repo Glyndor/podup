@@ -501,3 +501,7 @@ mod reads_tests;
 #[cfg(all(test, unix))]
 #[path = "tail_tests.rs"]
 mod tail_tests;
+
+#[cfg(all(test, unix))]
+#[path = "window_tests.rs"]
+mod window_tests;

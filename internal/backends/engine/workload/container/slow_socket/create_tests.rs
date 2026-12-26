@@ -1,12 +1,12 @@
 //! Tests for a create that the Podman socket did not answer in time: what is taken as
 //! the created container, and what is not. Each case runs against the fake daemon and
 //! counts the requests it sends, so an adoption of the wrong container fails the case.
-//! The start cases live in `slow_socket_tests.rs`.
+//! The start cases live in `tests.rs`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use super::slow_socket_tests::{
+use super::tests::{
 	engine, freeze_once, listing, listing_with, listing_with_image, listings, sent, CONTAINER,
 	HASH, IMAGE_ID, REQUEST,
 };

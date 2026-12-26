@@ -36,9 +36,10 @@ services:
 	let with_command_ports =
 		vec![crate::ports::parse_ports(&file_with_command.services["web"].ports).unwrap()];
 
-	let base = crate::engine::pod::pod_config_hash(&base_ports, &file_base);
-	let with_port = crate::engine::pod::pod_config_hash(&with_port_ports, &file_with_port);
-	let with_command = crate::engine::pod::pod_config_hash(&with_command_ports, &file_with_command);
+	let base = crate::engine::pod::pod_config_hash(&base_ports, &file_base, "proj");
+	let with_port = crate::engine::pod::pod_config_hash(&with_port_ports, &file_with_port, "proj");
+	let with_command =
+		crate::engine::pod::pod_config_hash(&with_command_ports, &file_with_command, "proj");
 
 	assert_ne!(base, with_port, "adding a port must change the pod hash");
 	assert_eq!(
@@ -93,6 +94,7 @@ services:
 	let expected = crate::engine::pod::pod_config_hash(
 		&[crate::ports::parse_ports(&file.services["web"].ports).unwrap()],
 		&file,
+		"proj",
 	);
 	let fake = pod_up_fake_with_existing(Some(&expected));
 	let engine = engine_for(&fake, "proj");
@@ -151,7 +153,7 @@ fn a_project_without_network_options_keeps_the_hash_an_older_pod_carries() {
 	let file = parse_str(PROJECT_WITHOUT_OPTIONS).unwrap();
 	let ports = vec![Vec::new(), Vec::new()];
 	assert_eq!(
-		crate::engine::pod::pod_config_hash(&ports, &file),
+		crate::engine::pod::pod_config_hash(&ports, &file, "proj"),
 		HASH_FROM_BEFORE_NETWORK_OPTIONS
 	);
 }
@@ -178,5 +180,59 @@ async fn a_pod_made_before_the_network_options_is_not_recreated() {
 			.count(),
 		0,
 		"the pod was created again: {requests:?}"
+	);
+}
+
+/// The MAC address of a service's attachment to a network is fixed when the pod
+/// is created, so a change to it changes the pod's hash.
+#[test]
+fn a_mac_address_on_a_network_changes_the_pod_hash() {
+	let plain = parse_str(
+		"x-podman-pod: true\nservices:\n  web:\n    image: nginx\n    networks: [front]\nnetworks:\n  front:\n",
+	)
+	.unwrap();
+	let with_mac = parse_str(
+		"x-podman-pod: true\nservices:\n  web:\n    image: nginx\n    networks:\n      front:\n        mac_address: \"02:42:ac:11:00:02\"\nnetworks:\n  front:\n",
+	)
+	.unwrap();
+	assert_ne!(
+		crate::engine::pod::pod_config_hash(&[], &plain, "proj"),
+		crate::engine::pod::pod_config_hash(&[], &with_mac, "proj")
+	);
+}
+
+/// An external network attached under another name is a different attachment,
+/// so the pod's hash changes with the name.
+#[test]
+fn an_external_network_under_another_name_changes_the_pod_hash() {
+	let named_front = parse_str(
+		"x-podman-pod: true\nservices:\n  web:\n    image: nginx\n    networks: [front]\nnetworks:\n  front:\n    external: true\n    name: front\n",
+	)
+	.unwrap();
+	let named_other = parse_str(
+		"x-podman-pod: true\nservices:\n  web:\n    image: nginx\n    networks: [front]\nnetworks:\n  front:\n    external: true\n    name: other\n",
+	)
+	.unwrap();
+	assert_ne!(
+		crate::engine::pod::pod_config_hash(&[], &named_front, "proj"),
+		crate::engine::pod::pod_config_hash(&[], &named_other, "proj")
+	);
+}
+
+/// Aliases are one set: a name given twice is the same alias, so the pod's hash
+/// does not change and the pod is not recreated for it.
+#[test]
+fn a_repeated_alias_does_not_change_the_pod_hash() {
+	let once = parse_str(
+		"x-podman-pod: true\nservices:\n  web:\n    image: nginx\n    networks:\n      front:\n        aliases: [api]\nnetworks:\n  front:\n",
+	)
+	.unwrap();
+	let twice = parse_str(
+		"x-podman-pod: true\nservices:\n  web:\n    image: nginx\n    networks:\n      front:\n        aliases: [api, api]\nnetworks:\n  front:\n",
+	)
+	.unwrap();
+	assert_eq!(
+		crate::engine::pod::pod_config_hash(&[], &once, "proj"),
+		crate::engine::pod::pod_config_hash(&[], &twice, "proj")
 	);
 }

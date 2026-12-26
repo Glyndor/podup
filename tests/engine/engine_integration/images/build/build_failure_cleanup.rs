@@ -21,15 +21,12 @@
 //! names the `RUN exit 1` step (so a future change that turns a
 //! build failure into a silent success cannot green out this test
 //! by accident), and then asserts no external (buildah working)
-//! container references any image this build produced. Identification
-//! is by `podup.project=<project>` and `podup.service=app`, the two
-//! keys `internal/backends/engine/images/build/service/mod.rs` stamps on every layer of
-//! the build via the build query's `layerLabel=` parameter. Other
-//! tests building on the same socket may also be running, so the
-//! harness scopes the assertion to images this build actually
-//! produced.
+//! container references any image this build produced. The images are the
+//! ids the socket gained during the build: podup writes no label on them,
+//! and other tests building on the same socket may also be running, so the
+//! assertion is scoped to the difference of two snapshots taken around it.
 use super::*;
-use crate::build_labels::TestImages;
+use crate::build_labels::{snapshot_image_ids, ReapImages};
 use std::process::Command;
 
 /// Locate the Podman socket the engine talks to, the same way
@@ -47,38 +44,6 @@ fn podman_socket_url() -> Option<String> {
 		}
 	}
 	None
-}
-
-fn labeled_image_ids(socket: &str, project: &str) -> std::collections::HashSet<String> {
-	let out = std::process::Command::new("podman")
-		.args([
-			"--url",
-			socket,
-			"images",
-			"-a",
-			"-q",
-			"--no-trunc",
-			"--filter",
-			&format!("label=podup.project={project}"),
-		])
-		.output()
-		.expect("podman images --filter label");
-	if !out.status.success() {
-		panic!(
-			"`podman --url {socket} images -a -q --no-trunc --filter label=podup.project={project}` \
-			 exited {}: {}",
-			out.status,
-			String::from_utf8_lossy(&out.stderr),
-		);
-	}
-	String::from_utf8_lossy(&out.stdout)
-		.lines()
-		.map(str::trim)
-		.filter(|s| !s.is_empty())
-		// `podman images -q --no-trunc` prints `sha256:<hex>` while `ps --format {{.ImageID}}`
-		// prints the bare hex, so the prefix is dropped or the two sets never meet.
-		.map(|id| id.strip_prefix("sha256:").unwrap_or(id).to_string())
-		.collect()
 }
 
 /// Every external (buildah working) container visible to the socket,
@@ -143,11 +108,9 @@ fn remove_external_containers(socket: &str, ids: &[String]) {
 }
 
 /// A failing `podup build` must not leave a
-/// buildah working container behind. The build's intermediate images
-/// are tagged with `podup.project=<project>` via the `layerLabel=`
-/// parameter (`internal/backends/engine/images/build/service/mod.rs`), so identification
-/// does not depend on global image counts: parallel tests can be
-/// building on the same socket without making this one false-pass.
+/// buildah working container behind. The build's images are identified as
+/// the ids the socket gained while the build ran, so the check does not
+/// depend on the global image count.
 ///
 /// The test runs the built `podup` binary, not `Engine::build_all`,
 /// because the in-process path did not reproduce the leak when
@@ -199,6 +162,7 @@ async fn a_failing_build_leaves_no_buildah_working_container() {
 	);
 	fs::write(dir.path().join("compose.yml"), compose).unwrap();
 
+	let before = snapshot_image_ids(&socket);
 	let build_output = Command::new(env!("CARGO_BIN_EXE_podup"))
 		.arg("build")
 		.current_dir(dir.path())
@@ -221,11 +185,12 @@ async fn a_failing_build_leaves_no_buildah_working_container() {
 		 stderr was:\n{stderr}"
 	);
 
-	// Every image this build produced carries `podup.project=<project>`
-	// (the build's `layerLabel`), the intermediate stages included, and the
-	// project name is unique to this run, so the label alone scopes the
-	// check to this build even while other tests build on the same socket.
-	let ours = labeled_image_ids(&socket, &project);
+	// The images this build produced are the ids the socket gained while it ran.
+	// The intermediate stages carry no label, so no label can scope the check.
+	let ours: std::collections::HashSet<String> = snapshot_image_ids(&socket)
+		.difference(&before)
+		.cloned()
+		.collect();
 
 	// Every external (buildah working) container that references one
 	// of this build's images is a leak. Reading `.ImageID` matches what
@@ -245,9 +210,8 @@ async fn a_failing_build_leaves_no_buildah_working_container() {
 	let leaked_ids: Vec<String> = leaked.iter().map(|(id, _)| id.clone()).collect();
 	remove_external_containers(&socket, &leaked_ids);
 
-	// Clean up the build's images the same way the sibling label
-	// tests do, so a failing test does not pin images on disk.
-	let _images = TestImages::new(&project, service, &socket);
+	// Clean up the build's images, so a failing test does not pin them on disk.
+	let _images = ReapImages::new(&socket, ours.iter().cloned());
 
 	assert!(
 		leaked.is_empty(),

@@ -24,10 +24,10 @@ fn read_to_string_capped_with(path: &Path, max: u64) -> io::Result<String> {
 	// the file (or swaps in a symlink) after a size check cannot make podup
 	// read past the cap, because the limit is enforced on the read itself.
 	//
-	// The handle comes from `open_regular`, so the type is confirmed on the
+	// The handle comes from `open_regular_refusing_links`, so the type is confirmed on the
 	// descriptor that was opened and the open cannot block on a pipe: a FIFO
 	// planted between the check above and the open is refused, not waited on.
-	let file = open_regular(path)?;
+	let file = open_regular_refusing_links(path)?;
 	read_capped_from(file, max, &path.display().to_string())
 }
 
@@ -40,7 +40,7 @@ fn read_to_string_capped_with(path: &Path, max: u64) -> io::Result<String> {
 pub(crate) fn read_head_capped(path: impl AsRef<Path>, max: usize) -> io::Result<Vec<u8>> {
 	let path = path.as_ref();
 	reject_non_regular(path)?;
-	let file = open_regular(path)?;
+	let file = open_regular_refusing_links(path)?;
 	let mut buf = Vec::new();
 	file.take(max as u64).read_to_end(&mut buf)?;
 	Ok(buf)
@@ -98,7 +98,7 @@ pub(crate) fn read_capped_with_mode(
 ) -> io::Result<(Vec<u8>, u32)> {
 	let path = path.as_ref();
 	reject_non_regular(path)?;
-	let file = open_regular(path)?;
+	let file = open_regular_refusing_links(path)?;
 	let mode = mode_bits(&file.metadata()?);
 	let mut buf = Vec::new();
 	let read = file.take(max + 1).read_to_end(&mut buf)?;
@@ -126,22 +126,56 @@ pub(crate) fn mode_bits(metadata: &std::fs::Metadata) -> u32 {
 	}
 }
 
-/// Open `path` and confirm, from the handle, that it is a regular file. On Unix
-/// the open cannot block on a pipe that was put under the name after the check
-/// of its type, and does not follow a link, since the type was checked without
-/// following one. The check of the type before the open gives the better message;
-/// this is the one that holds.
-fn open_regular(path: &Path) -> io::Result<std::fs::File> {
+/// Open `path` for reading and confirm, from the handle, that it is a regular
+/// file. A link at `path` is refused: the open does not follow it, so a link
+/// the operator did not write into the project cannot redirect the read.
+/// The open does not wait on a pipe, and a FIFO, a device or a directory is
+/// refused on the descriptor that was opened.
+pub(crate) fn open_regular_refusing_links(path: &Path) -> io::Result<std::fs::File> {
+	open_nonblocking(path, libc_nofollow())
+}
+
+/// Open `path` for reading and confirm, from the handle, that it is a regular
+/// file. A link at `path` is followed, as it is for a file the operator named in
+/// a compose document. The open does not wait on a pipe: a FIFO, a device or a
+/// directory behind the link is refused on the descriptor that was opened, and a
+/// link that leads nowhere reports that the file does not exist.
+pub(crate) fn open_regular_following_link(path: &Path) -> io::Result<std::fs::File> {
+	open_nonblocking(path, 0)
+}
+
+/// Open `path` read-only without waiting on a pipe, with `extra_flags` added to
+/// `O_NONBLOCK`, and confirm the handle is a regular file.
+fn open_nonblocking(path: &Path, extra_flags: i32) -> io::Result<std::fs::File> {
 	#[cfg(unix)]
 	let file = {
 		use std::os::unix::fs::OpenOptionsExt;
 		std::fs::OpenOptions::new()
 			.read(true)
-			.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+			.custom_flags(libc::O_NONBLOCK | extra_flags)
 			.open(path)?
 	};
 	#[cfg(not(unix))]
-	let file = std::fs::File::open(path)?;
+	let file = {
+		let _ = extra_flags;
+		std::fs::File::open(path)?
+	};
+	confirm_regular(file, path)
+}
+
+/// `O_NOFOLLOW` on Unix, and no flag where the platform has none to pass.
+#[cfg(unix)]
+fn libc_nofollow() -> i32 {
+	libc::O_NOFOLLOW
+}
+
+#[cfg(not(unix))]
+fn libc_nofollow() -> i32 {
+	0
+}
+
+/// Refuse a handle that is not a regular file, with the path it was opened by.
+fn confirm_regular(file: std::fs::File, path: &Path) -> io::Result<std::fs::File> {
 	if !file.metadata()?.is_file() {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidInput,
@@ -156,7 +190,7 @@ fn read_capped_with(path: &Path, max: u64) -> io::Result<Vec<u8>> {
 	// Same single-handle, cap-on-the-read strategy as the string variant: the
 	// limit is enforced on the read itself, so a file that grows (or a symlink
 	// swapped in) after any size check cannot push podup past the cap.
-	let file = open_regular(path)?;
+	let file = open_regular_refusing_links(path)?;
 	let mut buf = Vec::new();
 	let read = file.take(max + 1).read_to_end(&mut buf)?;
 	if read as u64 > max {

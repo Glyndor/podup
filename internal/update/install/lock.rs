@@ -1,15 +1,24 @@
 //! Per-backup exclusion across updater processes.
 
 use std::fs::{File, OpenOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use super::backup::backup_path;
 use crate::ComposeError;
+
+/// The sidecar that serialises the transactions on `target`. It is named after
+/// the backup, so every transaction that could touch that backup contends on
+/// the same inode.
+pub(super) fn lock_path(target: &Path) -> PathBuf {
+	let mut name = backup_path(target).into_os_string();
+	name.push(".lock");
+	PathBuf::from(name)
+}
 
 /// Keep the returned handle alive until backup cleanup or rollback finishes.
 /// Never unlink the sidecar: contenders must keep opening the same inode.
 pub(super) fn acquire(target: &Path) -> crate::Result<File> {
-	// Match the backup's naming scheme so targets sharing `.old` also share a lock.
-	let path = target.with_extension("old.lock");
+	let path = lock_path(target);
 	let mut options = OpenOptions::new();
 	options.read(true).write(true).create(true).truncate(false);
 	#[cfg(unix)]
@@ -26,6 +35,10 @@ pub(super) fn acquire(target: &Path) -> crate::Result<File> {
 	let file = options.open(&path).map_err(|e| {
 		ComposeError::Update(format!("cannot open update lock {}: {e}", path.display()))
 	})?;
+	// A root run creates the sidecar as root; hand it to the owner of the target
+	// so that owner can take the lock on the next run.
+	#[cfg(unix)]
+	super::swap::hand_to_owner(&file, target);
 	#[cfg(unix)]
 	try_lock(&file).map_err(|e| {
 		ComposeError::Update(format!(

@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::resolve::{path_separator, resolve_base_dir};
+use super::resolve::{anchor_env_files, path_separator, resolve_base_dir};
 use crate::cli::Cli;
 
 /// A non-empty value of a process environment variable.
@@ -36,7 +36,11 @@ fn layer(cli: &Cli, file: Option<&Path>) -> std::collections::HashMap<String, St
 pub(crate) fn apply(cli: &mut Cli) {
 	if cli.env_file.is_empty() {
 		if let Some(list) = process_value("COMPOSE_ENV_FILES") {
-			cli.env_file = split(&list, ",").map(str::to_string).collect();
+			// Anchored as the flag is, at the directory the command runs in, before
+			// any of the files is read.
+			let cwd = std::env::current_dir().unwrap_or_default();
+			let files: Vec<String> = split(&list, ",").map(str::to_string).collect();
+			cli.env_file = anchor_env_files(&files, &cwd);
 		}
 	}
 

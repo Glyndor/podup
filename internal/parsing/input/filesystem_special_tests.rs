@@ -6,7 +6,7 @@ use std::os::unix::net::UnixListener;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::{open_regular, read_capped, read_to_string_capped};
+use super::{open_regular_refusing_links, read_capped, read_to_string_capped};
 
 /// Run `f` on a thread and fail when it has not returned in 10 seconds: the
 /// failure under test is a read that never ends.
@@ -92,11 +92,11 @@ fn opening_a_pipe_that_has_no_writer_is_refused_and_does_not_wait() {
 		.expect("mkfifo")
 		.success());
 	let a = pipe.clone();
-	assert!(within_budget(move || super::open_regular(&a)).is_err());
+	assert!(within_budget(move || super::open_regular_refusing_links(&a)).is_err());
 	// An ordinary file is still opened.
 	let file = dir.path().join("file");
 	std::fs::write(&file, b"x").expect("write");
-	assert!(within_budget(move || super::open_regular(&file)).is_ok());
+	assert!(within_budget(move || super::open_regular_refusing_links(&file)).is_ok());
 }
 
 /// The refusal before the open (`reject_non_regular`) catches a pipe that is
@@ -112,7 +112,8 @@ fn the_open_itself_does_not_wait_on_a_pipe_put_under_the_name_after_the_check() 
 		.status()
 		.expect("mkfifo")
 		.success());
-	let err = within_budget(move || open_regular(&pipe)).expect_err("a pipe is not a regular file");
+	let err = within_budget(move || open_regular_refusing_links(&pipe))
+		.expect_err("a pipe is not a regular file");
 	assert!(err.to_string().contains("not a regular file"), "{err}");
 }
 
@@ -134,4 +135,58 @@ fn the_head_of_a_file_longer_than_the_limit_is_read_and_a_pipe_is_not_waited_on(
 		.expect("mkfifo")
 		.success());
 	assert!(within_budget(move || read_head_capped(&pipe, 64)).is_err());
+}
+
+/// The open that refuses links does not follow a link to a regular file, so the
+/// target is never opened.
+#[cfg(unix)]
+#[test]
+fn the_refusing_open_does_not_follow_a_link_to_a_regular_file() {
+	let dir = tempfile::tempdir().expect("tempdir");
+	std::fs::write(dir.path().join("real"), "A=1\n").expect("write");
+	let link = dir.path().join("link");
+	std::os::unix::fs::symlink(dir.path().join("real"), &link).expect("link");
+	assert!(open_regular_refusing_links(&link).is_err());
+}
+
+/// The following open reads a link to a regular file, refuses a link to a FIFO
+/// without waiting for a writer, and reports a dangling link as not found.
+#[cfg(unix)]
+#[test]
+fn the_following_open_reads_a_regular_file_and_refuses_a_fifo_and_a_dangling_link() {
+	use super::open_regular_following_link;
+	let dir = tempfile::tempdir().expect("tempdir");
+	std::fs::write(dir.path().join("real"), "A=1\n").expect("write");
+	std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("to-file")).expect("link");
+	let pipe = dir.path().join("pipe");
+	assert!(std::process::Command::new("mkfifo")
+		.arg(&pipe)
+		.status()
+		.expect("mkfifo")
+		.success());
+	std::os::unix::fs::symlink(&pipe, dir.path().join("to-pipe")).expect("link");
+	std::os::unix::fs::symlink(dir.path().join("absent"), dir.path().join("dangling"))
+		.expect("link");
+
+	let file = dir.path().join("to-file");
+	let read = within_budget(move || {
+		let mut text = String::new();
+		std::io::Read::read_to_string(
+			&mut open_regular_following_link(&file).expect("a link to a file opens"),
+			&mut text,
+		)
+		.expect("the file reads");
+		text
+	});
+	assert_eq!(read, "A=1\n");
+
+	let fifo = dir.path().join("to-pipe");
+	let err = within_budget(move || open_regular_following_link(&fifo).err())
+		.expect("a link to a FIFO is refused");
+	assert!(err.to_string().contains("is not a regular file"), "{err}");
+
+	let dangling = dir.path().join("dangling");
+	let err = within_budget(move || open_regular_following_link(&dangling).err())
+		.expect("a dangling link is refused");
+	assert_eq!(err.kind(), std::io::ErrorKind::NotFound, "{err}");
 }

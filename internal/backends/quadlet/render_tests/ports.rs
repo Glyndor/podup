@@ -9,6 +9,7 @@ fn render_publish_port_full_and_partial_forms() {
 		protocol: proto.to_string(),
 		host_ip: host_ip.to_string(),
 		host_port,
+		host_range: None,
 	};
 	// ip + host port + container port, default tcp omits the protocol suffix.
 	assert_eq!(
@@ -28,6 +29,7 @@ fn render_publish_port_brackets_an_ipv6_host_address() {
 		protocol: "tcp".to_string(),
 		host_ip: host_ip.to_string(),
 		host_port: Some(8080),
+		host_range: None,
 	};
 	// An IPv6 address carries colons, so Podman needs the brackets to tell
 	// the address from the port.

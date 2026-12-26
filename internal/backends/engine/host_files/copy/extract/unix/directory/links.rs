@@ -26,7 +26,7 @@ impl super::Directory {
 		root: &Self,
 		target: &Path,
 		mode: Option<u32>,
-		state: &ExtractionState,
+		state: &mut ExtractionState,
 	) -> io::Result<Option<File>> {
 		let (source, leaf) = root.parent(target, false)?;
 		let stat = fs::statat(&source.0, &leaf, AtFlags::SYMLINK_NOFOLLOW)?;
@@ -45,7 +45,21 @@ impl super::Directory {
 		}
 		// No SYMLINK_FOLLOW: a leaf changed after stat can only link the
 		// symlink itself, never its target.
-		fs::linkat(&source.0, &leaf, &self.0, name, AtFlags::empty())?;
+		match fs::linkat(&source.0, &leaf, &self.0, name, AtFlags::empty()) {
+			Ok(()) => {}
+			Err(Errno::EXIST) => {
+				// A name left by an earlier extraction is replaced, as a file is.
+				// A name that already is this file is kept, so that a link to its
+				// own source does not remove the source.
+				let present = fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?;
+				if file_identity(&present) != identity {
+					state.forget_unlinked(&present);
+					fs::unlinkat(&self.0, name, AtFlags::empty())?;
+					fs::linkat(&source.0, &leaf, &self.0, name, AtFlags::empty())?;
+				}
+			}
+			Err(e) => return Err(e.into()),
+		}
 		let linked = fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?;
 		if fs::FileType::from_raw_mode(linked.st_mode) != fs::FileType::RegularFile
 			|| file_identity(&linked) != identity

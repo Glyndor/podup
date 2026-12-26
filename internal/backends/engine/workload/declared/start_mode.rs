@@ -16,10 +16,10 @@ impl Engine {
 	/// The `podup.config-hash` label Podman holds for `container`, or `None`
 	/// when no container by that name exists.
 	///
-	/// `Some(None)` cannot happen: podup writes the label on every container it
-	/// creates (`engine::container`), so a container that exists without one was
-	/// created by something else, and that is reported as a missing hash rather
-	/// than as a match.
+	/// `Some(None)` is a container that exists without the label: one created by
+	/// something else, or by a Quadlet unit generated before podup wrote the
+	/// label on those units. It is reported as a missing hash rather than as a
+	/// match.
 	pub async fn container_config_hash(&self, container: &str) -> Result<Option<String>> {
 		let path = format!(
 			"{}/containers/json?all=true&filters={}",

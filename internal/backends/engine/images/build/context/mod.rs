@@ -4,9 +4,12 @@
 //! with `!` re-includes, `*`/`?`/`**` globs), and packs the result into a
 //! gzipped tar suitable for the libpod build endpoint.
 //!
-//! Podman reads `.containerignore` or `.dockerignore` and prefers its own when
-//! both exist; exactly one applies, never the union. The matcher itself lives
-//! in [`crate::engine::context::ignore_patterns`] so the watch engine can share it.
+//! The ignore file is the first that exists of `<dockerfile>.containerignore`,
+//! `<dockerfile>.dockerignore`, `.containerignore` and `.dockerignore`; exactly
+//! one applies, never the union. Its patterns are anchored at the root of the
+//! context. The matcher itself lives in
+//! [`crate::engine::context::ignore_patterns`]; the watch engine keeps its own
+//! file-name rule there.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -14,10 +17,14 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 
 use crate::engine::context::ignore_patterns::{
-	is_ignored, negation_could_reach, to_ignore_path, try_read_patterns,
+	is_ignored_anchored, negation_could_reach, parse_patterns, to_ignore_path,
 };
 use crate::engine::context::walk;
 use crate::error::{ComposeError, Result};
+
+use self::ignore_file::{ignore_file_names, read_ignore};
+
+mod ignore_file;
 
 /// Every directory that contains `path`, outermost first: `a/b/c.txt` yields
 /// `a` and `a/b`. The file itself is not one of them.
@@ -39,6 +46,7 @@ fn ancestor_dirs(path: &str) -> Vec<String> {
 ///
 /// `skip_names` are context-relative paths to omit even when not ignored (used to
 /// drop the user's `.dockerignore` so it can be rewritten with extra rules).
+/// `ignore_patterns` are anchored at the root of `context`.
 fn append_context<W: std::io::Write>(
 	tar: &mut tar::Builder<W>,
 	context: &Path,
@@ -64,7 +72,7 @@ fn append_context<W: std::io::Write>(
 	// walk does not enumerate every entry under an excluded subtree just
 	// to filter each one out (#1746 entry 6). The closure runs once per
 	// directory the walk would otherwise recurse into; the existing
-	// per-entry `is_ignored` check below remains as the source of truth
+	// per-entry `is_ignored_anchored` check below remains as the source of truth
 	// for the per-file decision, and the directory-level check must agree
 	// with it for every child the walk would have produced. A
 	// contradiction here would let the walk call return paths the
@@ -106,7 +114,7 @@ fn append_context<W: std::io::Write>(
 		// pattern could name something beneath this directory. The
 		// optimisation still applies to the ordinary case, an ignored
 		// subtree with nothing re-included, which is what it was for.
-		if !is_ignored(&rel_str, ignore_patterns) {
+		if !is_ignored_anchored(&rel_str, ignore_patterns) {
 			return false;
 		}
 		!negation_could_reach(&rel_str, ignore_patterns)
@@ -117,7 +125,8 @@ fn append_context<W: std::io::Write>(
 		};
 		let name = to_ignore_path(rel);
 		!skip_names.contains(&name.as_str())
-			&& (force_include.contains(&name.as_str()) || !is_ignored(&name, ignore_patterns))
+			&& (force_include.contains(&name.as_str())
+				|| !is_ignored_anchored(&name, ignore_patterns))
 	};
 	walk::visit_dir_skipping(context, skip_dir, include_entry, |abs, entry| {
 		let rel = abs
@@ -206,6 +215,28 @@ fn fold_dot_segments(path: &Path) -> PathBuf {
 	out
 }
 
+/// The Dockerfile name as the build sends it and as the tar holds it: the path
+/// relative to `context`, with the `.` and `..` segments folded as
+/// [`dockerfile_leaves_context`] folds them, and `/` between the segments. An
+/// absolute path is returned as written, since the daemon resolves it itself,
+/// and so is a path that leaves the context.
+pub(super) fn normalize_dockerfile_name(context: &Path, dockerfile: &str) -> String {
+	let candidate = Path::new(dockerfile);
+	if candidate.is_absolute() {
+		return dockerfile.to_string();
+	}
+	let root = fold_dot_segments(context);
+	let folded = fold_dot_segments(&root.join(candidate));
+	match folded.strip_prefix(&root) {
+		Ok(relative) => relative
+			.components()
+			.map(|part| part.as_os_str().to_string_lossy().into_owned())
+			.collect::<Vec<String>>()
+			.join("/"),
+		Err(_) => dockerfile.to_string(),
+	}
+}
+
 /// Assemble the gzipped build-context tar and write it straight to `writer`.
 ///
 /// This is the shared core of context assembly. `build_context_tar` wraps it
@@ -218,7 +249,11 @@ pub(super) fn stream_build_context<W: std::io::Write>(
 	dockerfile: &str,
 	extra_files: &[(String, Vec<u8>)],
 ) -> Result<()> {
-	let (ignore_name, ignore_patterns) = try_read_patterns(context).map_err(ignore_file_error)?;
+	let dockerfile = normalize_dockerfile_name(context, dockerfile);
+	let names = ignore_file_names(Some(dockerfile.as_str()));
+	let (ignore_name, ignore_content, linked) =
+		read_ignore(context, &names).map_err(ignore_file_error)?;
+	let ignore_patterns = parse_patterns(&ignore_content);
 	let encoder = GzEncoder::new(writer, Compression::default());
 	let mut tar = crate::engine::context::tar_stream::builder(encoder);
 
@@ -232,42 +267,50 @@ pub(super) fn stream_build_context<W: std::io::Write>(
 	// cannot drop it from the context the builder receives (Docker parity).
 	// A Dockerfile that ships inside the tar under a reserved name is not
 	// force-included: the synthesized entry is the one that must survive.
-	let force: Vec<&str> = if extra_files.iter().any(|(n, _)| n.as_str() == dockerfile) {
+	let force: Vec<&str> = if extra_files
+		.iter()
+		.any(|(n, _)| n.as_str() == dockerfile.as_str())
+	{
 		Vec::new()
 	} else {
-		vec![dockerfile]
+		vec![dockerfile.as_str()]
 	};
 
-	if extra_files.is_empty() {
+	if extra_files.is_empty() && !linked {
 		append_context(&mut tar, context, &ignore_patterns, &skip, &force)?;
 	} else {
-		// Skip the user's ignore file; it is rewritten with an exclusion per
-		// synthesized entry so a `COPY .` in the build cannot bake secret bytes
-		// into image layers. It must be skipped and re-emitted under the same
-		// name the server will read, or the exclusions never apply.
-		skip.push(ignore_name);
+		// Skip the ignore file the build reads and write it back as a regular
+		// file under the same name. A link is written out this way too: its
+		// target is not in the tar, so the engine could not read it. With build
+		// secrets, the file carries an exclusion per synthesized entry, so a
+		// `COPY .` in the build cannot bake secret bytes into image layers. The
+		// other ignore files of the context are packed like any other file.
+		skip.push(ignore_name.as_str());
 		append_context(&mut tar, context, &ignore_patterns, &skip, &force)?;
 		let synthesized: Vec<&str> = extra_files.iter().map(|(n, _)| n.as_str()).collect();
 		append_ignore_file(
 			&mut tar,
-			ignore_name,
-			&synthesized_ignore_file(context, ignore_name, &synthesized)?,
+			&ignore_name,
+			&synthesized_ignore_file(&ignore_content, &synthesized),
 		)?;
 	}
 	append_extra_files(&mut tar, extra_files)?;
 	finish_tar(tar)
 }
 
-/// Pack a directory into a gzipped tar, with no ignore rules.
+/// Pack a directory into a gzipped tar, under the ignore file it holds.
 ///
 /// The additional build contexts are separate trees the build names as
 /// `name`; each one travels in its own part of the request body, and the
-/// daemon extracts it on its own. The ignore file of the main context does
-/// not apply to them.
+/// daemon extracts it on its own. Each one applies its own ignore file, as
+/// BuildKit does for a named context; the ignore file of the main context
+/// does not apply to it.
 pub(super) fn stream_directory_tar<W: std::io::Write>(writer: W, dir: &Path) -> Result<()> {
+	let (_, ignore_content, _) =
+		read_ignore(dir, &ignore_file_names(None)).map_err(ignore_file_error)?;
 	let encoder = GzEncoder::new(writer, Compression::default());
 	let mut tar = crate::engine::context::tar_stream::builder(encoder);
-	append_context(&mut tar, dir, &[], &[], &[])?;
+	append_context(&mut tar, dir, &parse_patterns(&ignore_content), &[], &[])?;
 	finish_tar(tar)
 }
 
@@ -279,7 +322,10 @@ pub(super) fn stream_build_context_with_inline<W: std::io::Write>(
 	inline: &str,
 	extra_files: &[(String, Vec<u8>)],
 ) -> Result<()> {
-	let (ignore_name, ignore_patterns) = try_read_patterns(context).map_err(ignore_file_error)?;
+	let names = ignore_file_names(Some(INLINE_DOCKERFILE_NAME));
+	let (ignore_name, ignore_content, _) =
+		read_ignore(context, &names).map_err(ignore_file_error)?;
+	let ignore_patterns = parse_patterns(&ignore_content);
 	let encoder = GzEncoder::new(writer, Compression::default());
 	let mut tar = crate::engine::context::tar_stream::builder(encoder);
 
@@ -290,25 +336,26 @@ pub(super) fn stream_build_context_with_inline<W: std::io::Write>(
 	tar.append_data(&mut header, INLINE_DOCKERFILE_NAME, inline.as_bytes())
 		.map_err(|e| ComposeError::Build(e.to_string()))?;
 
-	// Skip the user's ignore file here; it is rewritten below with extra rules
-	// excluding every synthesized entry (inline Dockerfile, build secrets), under
-	// the same name the server will read.
+	// Skip the ignore file the build reads here; it is rewritten below with extra
+	// rules excluding every synthesized entry (inline Dockerfile, build secrets),
+	// under the name the server will read.
 	//
 	// The inline Dockerfile's own name is reserved: a file in the context
 	// carrying it would land in the tar after the synthesized entry, and the
 	// daemon extracts the entries in order, so that file would replace the
 	// Dockerfile the build was asked to use. The synthesized extra files are
 	// reserved for the same reason.
-	let mut skip: Vec<&str> = vec![ignore_name, INLINE_DOCKERFILE_NAME];
+	let mut skip: Vec<&str> = vec![INLINE_DOCKERFILE_NAME];
 	skip.extend(extra_files.iter().map(|(n, _)| n.as_str()));
+	skip.push(ignore_name.as_str());
 	append_context(&mut tar, context, &ignore_patterns, &skip, &[])?;
 
 	let mut synthesized: Vec<&str> = vec![INLINE_DOCKERFILE_NAME];
 	synthesized.extend(extra_files.iter().map(|(n, _)| n.as_str()));
 	append_ignore_file(
 		&mut tar,
-		ignore_name,
-		&synthesized_ignore_file(context, ignore_name, &synthesized)?,
+		&ignore_name,
+		&synthesized_ignore_file(&ignore_content, &synthesized),
 	)?;
 
 	append_extra_files(&mut tar, extra_files)?;
@@ -379,18 +426,10 @@ fn append_ignore_file<W: std::io::Write>(
 /// which the ignore file does not filter, so excluded secret entries remain
 /// mountable.
 ///
-/// `name` is the ignore file the server will read (see
-/// [`crate::engine::context::ignore_patterns::read_patterns`]); the
-/// user rules are carried over from that same file, never from the other one.
-fn synthesized_ignore_file(context: &Path, name: &str, names: &[&str]) -> Result<String> {
-	// A file that was there a moment ago and cannot be read now is an error, not
-	// an empty list: the rewritten file replaces the user's rules, so an empty
-	// read would ship what they excluded.
-	let existing = match crate::filesystem::read_to_string_capped(context.join(name)) {
-		Ok(content) => content,
-		Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-		Err(e) => return Err(ignore_file_error(e)),
-	};
+/// `existing` is the text of the ignore file the server will read, as
+/// [`read_ignore`] returned it; the user rules are carried over from that same
+/// text, never from another file.
+fn synthesized_ignore_file(existing: &str, names: &[&str]) -> String {
 	let mut out = existing.trim_end_matches(['\n', '\r']).to_string();
 	for name in names {
 		if !out.is_empty() {
@@ -399,7 +438,7 @@ fn synthesized_ignore_file(context: &Path, name: &str, names: &[&str]) -> Result
 		out.push_str(name);
 	}
 	out.push('\n');
-	Ok(out)
+	out
 }
 
 /// The error for an ignore file that exists and cannot be used. It names the

@@ -75,9 +75,9 @@ fn config_hash_tracks_inline_secret_content() {
 }
 
 #[test]
-fn config_hash_ignores_external_secret_identity() {
-	// An `external:` secret is by-reference (no payload), so it does not add
-	// to the hash beyond the service's own secret list.
+fn config_hash_tracks_external_secret_identity() {
+	// An `external:` secret is by-reference (no payload), but the name it resolves
+	// to is what the container mounts, so that name is part of the hash.
 	let base = temp_base();
 	let a = parse_str(
 		"services:\n  web:\n    image: x\n    secrets: [tok]\nsecrets:\n  tok:\n    external: true\n",
@@ -88,8 +88,8 @@ fn config_hash_ignores_external_secret_identity() {
 	)
 	.unwrap();
 	// The service definition is identical; only the top-level external name
-	// differs, which is resolved at attach time, not baked into the hash.
-	assert_eq!(
+	// differs, and the container mounts the secret under that name.
+	assert_ne!(
 		config_hash(
 			&a.services["web"],
 			&a,
@@ -296,4 +296,48 @@ fn config_hash_tracks_passthrough_environment_value() {
 		with_blue, with_red,
 		"a changed passthrough value must change the hash",
 	);
+}
+
+/// The hash of service `app` of a loaded file, with the fixtures above.
+fn hash_of_app(file: &crate::compose::types::ComposeFile) -> String {
+	let base = temp_base();
+	config_hash(
+		&file.services["app"],
+		file,
+		PROJECT,
+		base.path(),
+		&empty_digests(),
+		&empty_env(),
+	)
+	.unwrap()
+}
+
+/// An external config whose `name:` repeats its key mounts under the key either
+/// way, so it hashes as the same file without the name.
+#[test]
+fn an_external_config_named_as_its_key_hashes_as_one_without_a_name() {
+	let named = parse_str(
+		"services:\n  app:\n    image: x\n    configs: [conf]\nconfigs:\n  conf:\n    external: true\n    name: conf\n",
+	)
+	.unwrap();
+	let bare = parse_str(
+		"services:\n  app:\n    image: x\n    configs: [conf]\nconfigs:\n  conf:\n    external: true\n",
+	)
+	.unwrap();
+	assert_eq!(hash_of_app(&named), hash_of_app(&bare));
+}
+
+/// A config that is not external contributes its content, not its `name:`: the
+/// same content under another name hashes as it did.
+#[test]
+fn a_config_name_that_is_not_external_stays_out_of_the_hash() {
+	let named = parse_str(
+		"services:\n  app:\n    image: x\n    configs: [conf]\nconfigs:\n  conf:\n    content: a\n    name: other\n",
+	)
+	.unwrap();
+	let bare = parse_str(
+		"services:\n  app:\n    image: x\n    configs: [conf]\nconfigs:\n  conf:\n    content: a\n",
+	)
+	.unwrap();
+	assert_eq!(hash_of_app(&named), hash_of_app(&bare));
 }

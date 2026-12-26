@@ -182,7 +182,10 @@ impl Engine {
 						// The owning service already acquired its image before init work.
 						let declared = &service.pre_start[index];
 						if declared.image.is_some() || declared.build.is_some() {
-							self.acquire_service_image(&step_name, step, file).await?;
+							// `up`'s build pass covers only the services, so an init step
+							// keeps the presence check and is not rebuilt for its policy.
+							self.acquire_service_image(&step_name, step, file, false)
+								.await?;
 						}
 						*guard.lock().unwrap() = Some(
 							self.client

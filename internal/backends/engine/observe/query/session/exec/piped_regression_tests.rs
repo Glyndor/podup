@@ -197,30 +197,44 @@ async fn the_last_stdout_and_stderr_writes_are_flushed_before_success() {
 	assert_eq!(stderr.delivered, b"last stderr");
 }
 
+/// A deferred failure of stdout is an error of the session: the output was not
+/// delivered. A deferred failure of stderr is not, as a stderr that cannot be
+/// written never ends the session, and the stdout that was delivered stays.
 #[tokio::test]
-async fn a_deferred_failure_of_either_output_stream_is_an_error() {
-	for fail_stdout in [true, false] {
-		let (fake, _) = fake_session(vec![frame(1, b"last stdout"), frame(2, b"last stderr")]);
-		let mut stdout = DeferredWriter {
-			fail: fail_stdout,
-			..Default::default()
-		};
-		let mut stderr = DeferredWriter {
-			fail: !fail_stdout,
-			..Default::default()
-		};
-		let err = pump_piped(
-			hijack(&fake).await.stream,
-			tokio::io::empty(),
-			&mut stdout,
-			&mut stderr,
-		)
-		.await
-		.expect_err("a deferred output failure must surface");
-		assert!(
-			matches!(err, crate::error::ComposeError::Io(ref e) if e.kind() == std::io::ErrorKind::Other)
-		);
-	}
+async fn a_deferred_failure_of_stdout_is_an_error_and_of_stderr_is_not() {
+	let (fake, _) = fake_session(vec![frame(1, b"last stdout"), frame(2, b"last stderr")]);
+	let mut stdout = DeferredWriter {
+		fail: true,
+		..Default::default()
+	};
+	let mut stderr = DeferredWriter::default();
+	let err = pump_piped(
+		hijack(&fake).await.stream,
+		tokio::io::empty(),
+		&mut stdout,
+		&mut stderr,
+	)
+	.await
+	.expect_err("a deferred stdout failure must surface");
+	assert!(
+		matches!(err, crate::error::ComposeError::Io(ref e) if e.kind() == std::io::ErrorKind::Other)
+	);
+
+	let (fake, _) = fake_session(vec![frame(1, b"last stdout"), frame(2, b"last stderr")]);
+	let mut stdout = DeferredWriter::default();
+	let mut stderr = DeferredWriter {
+		fail: true,
+		..Default::default()
+	};
+	pump_piped(
+		hijack(&fake).await.stream,
+		tokio::io::empty(),
+		&mut stdout,
+		&mut stderr,
+	)
+	.await
+	.expect("a deferred stderr failure does not end the session");
+	assert_eq!(stdout.delivered, b"last stdout");
 }
 
 #[tokio::test]

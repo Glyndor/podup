@@ -271,3 +271,39 @@ fn a_bracket_is_a_character_class_not_a_literal() {
 	assert!(!glob_match("[ab]c", "cc"));
 	assert!(glob_match("[^ab]c", "cc"));
 }
+
+/// A build context anchors a pattern without a slash at its root, so `*.txt`
+/// leaves `app/requirements.txt` in the context. The watch engine's file-name
+/// rule still reaches it.
+#[test]
+fn an_anchored_pattern_without_a_slash_matches_only_the_root() {
+	let patterns = ["*.txt".to_string()];
+	assert!(is_ignored_anchored("notes.txt", &patterns));
+	assert!(!is_ignored_anchored("app/requirements.txt", &patterns));
+	assert!(is_ignored("app/requirements.txt", &patterns));
+}
+
+/// A build anchors a pattern without a slash at the root of the context: a name
+/// matches there only, a directory name excludes what is under it, `**/` reaches
+/// any depth, and a negation re-includes at the root.
+#[test]
+fn anchored_rules_match_the_root_and_the_directories_under_it() {
+	let cases: [(&[&str], &str, bool); 8] = [
+		(&["**/*.log"], "a.log", true),
+		(&["node_modules"], "src/node_modules/x.js", false),
+		(&["node_modules"], "node_modules/x.js", true),
+		(&["secret.txt"], "secret.txt", true),
+		(&["secret.txt"], "app/secret.txt", false),
+		(&["*.txt", "!keep.txt"], "keep.txt", false),
+		(&["*.txt", "!keep.txt"], "other.txt", true),
+		(&["*.txt", "!keep.txt"], "sub/other.txt", false),
+	];
+	for (patterns, path, ignored) in cases {
+		let patterns: Vec<String> = patterns.iter().map(|p| p.to_string()).collect();
+		assert_eq!(
+			is_ignored_anchored(path, &patterns),
+			ignored,
+			"{patterns:?} on {path}"
+		);
+	}
+}

@@ -59,8 +59,8 @@ async fn failed_service_restarts_its_kept_replica() {
 	);
 	assert_eq!(
 		local.count("/containers/proj-web-2/restart"),
-		0,
-		"web-2 was never created in this run"
+		1,
+		"web-2's create was refused, so its old container is still there and is restarted"
 	);
 }
 
@@ -71,7 +71,11 @@ async fn tolerated_service_restarts_its_kept_replica() {
 	let (local, result) = web_run(WEB_TOLERATED).await;
 	result.expect("an optional web whose create is refused is a warning");
 	assert_eq!(local.count("/containers/proj-web-1/restart"), 1);
-	assert_eq!(local.count("/containers/proj-web-2/restart"), 0);
+	assert_eq!(
+		local.count("/containers/proj-web-2/restart"),
+		1,
+		"web-2's old container is still there after its refused create"
+	);
 }
 
 /// `a` scales to two; `b` requires `a` and `c` requires `b`, all with restart edges.

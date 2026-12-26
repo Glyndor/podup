@@ -130,6 +130,24 @@ fn has_healthcheck_false_when_absent() {
 	assert!(!ci.config.unwrap().has_healthcheck());
 }
 
+/// The effective timing an inspect reports is read as it is: the interval and
+/// start period in nanoseconds and the retries as a count. A field the
+/// container does not set is zero, and so is a field Podman sends as null.
+#[test]
+fn healthcheck_timing_is_read_from_the_inspect_and_is_zero_when_absent() {
+	let json = r#"{ "Config": { "Healthcheck": { "Test": ["CMD", "true"], "Interval": 30000000000, "Retries": 5, "StartPeriod": null } } }"#;
+	let ci: ContainerInspect = serde_json::from_str(json).unwrap();
+	let hc = ci.config.unwrap().healthcheck.unwrap();
+	assert_eq!(hc.interval, 30_000_000_000);
+	assert_eq!(hc.retries, 5);
+	assert_eq!(hc.start_period, 0);
+	let bare: ContainerInspect =
+		serde_json::from_str(r#"{ "Config": { "Healthcheck": { "Test": ["CMD", "true"] } } }"#)
+			.unwrap();
+	let hc = bare.config.unwrap().healthcheck.unwrap();
+	assert_eq!((hc.interval, hc.retries, hc.start_period), (0, 0, 0));
+}
+
 #[test]
 fn has_healthcheck_false_when_test_null() {
 	let json = r#"{ "Config": { "Healthcheck": { "Test": null } } }"#;

@@ -548,6 +548,9 @@ fn exec_word(text: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[path = "autostart_hash_tests.rs"]
+mod autostart_hash_tests;
+#[cfg(test)]
 #[path = "egress_refusal_tests.rs"]
 mod egress_refusal_tests;
 #[cfg(test)]

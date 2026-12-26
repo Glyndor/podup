@@ -39,6 +39,23 @@ impl FakeEngine {
 
 	/// Add response headers for archive-stat protocol controls.
 	pub fn start_with_headers(handler: Handler, headers: &'static str) -> Self {
+		Self::start_stateful_with_headers(handler, headers)
+	}
+
+	/// Like [`FakeEngine::start`], for a handler that keeps state across requests:
+	/// a listing that shows a container once its start was requested, as Podman
+	/// does, is one.
+	pub fn start_stateful<H>(handler: H) -> Self
+	where
+		H: Fn(&str, &str) -> Option<Reply> + Send + Sync + 'static,
+	{
+		Self::start_stateful_with_headers(handler, "")
+	}
+
+	fn start_stateful_with_headers<H>(handler: H, headers: &'static str) -> Self
+	where
+		H: Fn(&str, &str) -> Option<Reply> + Send + Sync + 'static,
+	{
 		let dir = tempfile::tempdir().expect("temp dir");
 		// The project lock stages in this directory and refuses one that others
 		// can enter, whatever the umask of the machine running the tests.
@@ -53,7 +70,7 @@ impl FakeEngine {
 		std::thread::spawn(move || {
 			for stream in listener.incoming() {
 				let Ok(stream) = stream else { break };
-				serve(stream, handler, &log, headers);
+				serve(stream, &handler, &log, headers);
 			}
 		});
 		Self { dir, seen }
@@ -77,7 +94,7 @@ impl FakeEngine {
 			for stream in listener.incoming() {
 				let Ok(stream) = stream else { break };
 				let log = log.clone();
-				std::thread::spawn(move || serve(stream, handler, &log, ""));
+				std::thread::spawn(move || serve(stream, &handler, &log, ""));
 			}
 		});
 		Self { dir, seen }
@@ -138,7 +155,12 @@ impl FakeEngine {
 }
 
 /// Read one request, answer it and close.
-fn serve(mut stream: UnixStream, handler: Handler, log: &Mutex<Vec<Vec<u8>>>, headers: &str) {
+fn serve(
+	mut stream: UnixStream,
+	handler: &dyn Fn(&str, &str) -> Option<Reply>,
+	log: &Mutex<Vec<Vec<u8>>>,
+	headers: &str,
+) {
 	let mut data = Vec::new();
 	let mut chunk = [0u8; 4096];
 	let (head_end, length) = loop {

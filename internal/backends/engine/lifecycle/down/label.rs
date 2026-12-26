@@ -7,6 +7,8 @@
 //! every labelled container, network, named volume and internal secret without
 //! reading a single service definition.
 
+use std::collections::HashSet;
+
 use crate::compose::types::ComposeFile;
 use crate::error::Result;
 use crate::libpod::{urlencoded, API_PREFIX};
@@ -86,7 +88,8 @@ impl Engine {
 		// Networks and named volumes are reaped by label; each sweep is
 		// best-effort internally and reports its own first removal failure back
 		// here instead of swallowing it.
-		if let Some(e) = self.remove_project_networks_by_label().await {
+		// No file is read here, so no network is declared external.
+		if let Some(e) = self.remove_project_networks_by_label(&HashSet::new()).await {
 			first_err.get_or_insert(e);
 		}
 		if remove_volumes {
@@ -108,7 +111,9 @@ impl Engine {
 	/// Remove every network carrying this project's `podup.project` label: the
 	/// implicit `<project>_default`, a network whose compose key changed, or any
 	/// project network when no file is present. Only podup-labelled networks
-	/// match, so a user's external network is never touched. Best-effort across
+	/// match, so a user's external network is never touched, and the networks
+	/// named in `keep` (the ones the file declares `external: true`) are skipped
+	/// even when they carry the label. Best-effort across
 	/// every network: a list failure leaves networks in place and is returned
 	/// rather than aborting teardown, and one network's removal failure never blocks the
 	/// rest, but the first genuine removal failure is returned to the caller
@@ -119,6 +124,7 @@ impl Engine {
 	/// Shared by [`Engine::down_with_options`] and [`Engine::down_by_label`].
 	pub(in crate::backends::engine::lifecycle) async fn remove_project_networks_by_label(
 		&self,
+		keep: &HashSet<String>,
 	) -> Option<crate::error::ComposeError> {
 		let list_path = format!(
 			"{API_PREFIX}/networks/json?filters={}",
@@ -142,6 +148,9 @@ impl Engine {
 			let Some(net_name) = net.get("name").and_then(|n| n.as_str()) else {
 				continue;
 			};
+			if keep.contains(net_name) {
+				continue;
+			}
 			let del = format!("{API_PREFIX}/networks/{}", urlencoded(net_name));
 			// A 404 here means the object disappeared between the list and the
 			// delete, so this sweep did not remove it and must not say it did.

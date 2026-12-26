@@ -54,9 +54,11 @@ fn leaked(entries: &[(String, tar::EntryType, Vec<u8>)], marker: &[u8]) -> bool 
 
 #[cfg(unix)]
 #[test]
-fn an_ignore_file_that_is_a_link_out_of_the_tree_is_not_read() {
-	// If the link were followed, the outside file's `*` would drop the whole
-	// context, and its content would steer what ships.
+fn an_ignore_file_that_is_a_link_out_of_the_tree_stops_the_build() {
+	// The link is not followed: the outside file's `*` would otherwise drop the
+	// whole context, and its content would steer what ships. The rules it names
+	// cannot be applied, so the build stops instead of packing the context
+	// without them.
 	let outside = tempdir().unwrap();
 	fs::write(outside.path().join("rules"), b"*\n").unwrap();
 	let dir = tempdir().unwrap();
@@ -67,11 +69,9 @@ fn an_ignore_file_that_is_a_link_out_of_the_tree_is_not_read() {
 		dir.path().join(".dockerignore"),
 	)
 	.unwrap();
-	let entries = tar_within_budget(dir.path(), Vec::new()).unwrap();
 	assert!(
-		names(&entries).contains(&"app.txt"),
-		"{:?}",
-		names(&entries)
+		tar_within_budget(dir.path(), Vec::new()).is_err(),
+		"a link out of the tree must stop the build"
 	);
 }
 
@@ -106,6 +106,30 @@ fn a_link_to_the_context_itself_does_not_loop() {
 	std::os::unix::fs::symlink("..", dir.path().join("parent")).unwrap();
 	let entries = tar_within_budget(dir.path(), Vec::new()).unwrap();
 	assert_eq!(entries.len(), 3, "{:?}", names(&entries));
+}
+
+/// An ignore file that is a chain of links ending in a cycle, or a link to
+/// itself, cannot be resolved: the build stops, as it does for a broken link.
+#[cfg(unix)]
+#[test]
+fn an_ignore_file_that_links_in_a_circle_stops_the_build_like_a_broken_one() {
+	let cases: [&[(&str, &str)]; 3] = [
+		&[(".dockerignore", "nowhere")],
+		&[(".dockerignore", "one"), ("one", "two"), ("two", "one")],
+		&[(".dockerignore", ".dockerignore")],
+	];
+	for links in cases {
+		let dir = tempdir().unwrap();
+		fs::write(dir.path().join("Dockerfile"), b"FROM alpine\n").unwrap();
+		for (link, target) in links {
+			std::os::unix::fs::symlink(target, dir.path().join(link)).unwrap();
+		}
+		let error = tar_within_budget(dir.path(), Vec::new()).expect_err("the build went on");
+		assert!(
+			error.to_string().contains("ignore file"),
+			"{links:?}: {error}"
+		);
+	}
 }
 
 #[cfg(unix)]

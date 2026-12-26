@@ -104,8 +104,10 @@ fn read_file(
 	};
 	// The reading of `up`: the files up to this one, the service's own
 	// `environment:` and the project environment, as `up` resolves them.
+	// The generator is given no `--env-file` list, so the project `.env` is the
+	// environment the files are read against.
 	let Ok(up) =
-		crate::env_file::load_env_file_entries_for(&entries[..=index], base_dir, service_env)
+		crate::env_file::load_env_file_entries_for(&entries[..=index], base_dir, service_env, &[])
 	else {
 		return FileRead::none();
 	};

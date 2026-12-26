@@ -44,6 +44,31 @@ pub(in crate::backends::engine) fn visit_dir_pinned(
 	walk_from(root, false, skip_dir, include_entry, visit)
 }
 
+/// Open the file or link at `path` with its parent chain pinned: every
+/// component of the parent is opened relative to the one before it, and none
+/// is followed, so a link in any of them is refused. The leaf is read the same
+/// way: a link is returned as its target text, a regular file as an open
+/// descriptor. The parent is not listed.
+#[cfg(feature = "watch")]
+pub(in crate::backends::engine) fn open_leaf_pinned(path: &Path) -> io::Result<Entry> {
+	#[cfg(unix)]
+	{
+		unix::open_leaf(path)
+	}
+	#[cfg(windows)]
+	{
+		windows::open_leaf(path)
+	}
+	#[cfg(not(any(unix, windows)))]
+	{
+		let _ = path;
+		Err(io::Error::new(
+			io::ErrorKind::Unsupported,
+			"secure build context traversal is unavailable",
+		))
+	}
+}
+
 fn walk_from(
 	root: &Path,
 	follow_root: bool,

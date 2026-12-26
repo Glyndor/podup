@@ -72,7 +72,7 @@ async fn the_infra_container_is_not_an_orphan() {
 		if method == "GET" && target.contains("/containers/json") {
 			return (
 				200,
-				r#"[{"Id":"iii","Names":["/abc-infra"],"Image":"localhost/podman-pause:5","ImageID":"sha256:pause","Status":"","State":"running","Ports":[],"IsInfra":true,"Labels":{"podup.project":"proj"}},{"Id":"sss","Names":["/proj-old-1"],"Image":"nginx","ImageID":"sha256:web","Status":"","State":"running","Ports":[],"Labels":{"podup.project":"proj","podup.service":"old"}}]"#.to_string(),
+				r#"[{"Id":"iii","Names":["/abc-infra"],"Image":"localhost/podman-pause:5","ImageID":"sha256:pause","Status":"","State":"running","Ports":[],"IsInfra":true,"Labels":{"podup.project":"proj"}},{"Id":"sss","Names":["/proj-old-1"],"Image":"nginx","ImageID":"sha256:web","Status":"","State":"running","Ports":[],"Labels":{"podup.project":"proj","podup.service":"old","podup.config-hash":"h"}}]"#.to_string(),
 			);
 		}
 		route(method, target, None)
@@ -204,8 +204,8 @@ services:
 	.unwrap();
 	let ports: Vec<Vec<crate::ports::ParsedPort>> = vec![Vec::new(), Vec::new()];
 	assert_ne!(
-		crate::engine::pod::pod_config_hash(&ports, &file),
-		crate::engine::pod::pod_config_hash(&ports, &without),
+		crate::engine::pod::pod_config_hash(&ports, &file, "proj"),
+		crate::engine::pod::pod_config_hash(&ports, &without, "proj"),
 		"the user namespace is part of the pod hash"
 	);
 }
@@ -320,8 +320,8 @@ services:
 	let file_slirp = parse_str(yaml_slirp).unwrap();
 	let ports = vec![Vec::new(), Vec::new()];
 	assert_ne!(
-		crate::engine::pod::pod_config_hash(&ports, &file_pasta),
-		crate::engine::pod::pod_config_hash(&ports, &file_slirp),
+		crate::engine::pod::pod_config_hash(&ports, &file_pasta, "proj"),
+		crate::engine::pod::pod_config_hash(&ports, &file_slirp, "proj"),
 		"the agreed network mode must change the pod hash"
 	);
 }

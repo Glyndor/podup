@@ -42,10 +42,10 @@ pub fn connect(socket_path: Option<&str>) -> Result<Client> {
 /// returned, and the message written for the unsupported case never
 /// appeared (#1924).
 ///
-/// `pool_size` is the HTTP/1.1 connection-pool cap, floored at 1 by
-/// [`Client::with_pool_size`]. The pool is keyed by socket path, so the cap
-/// controls the number of concurrent connections a single [`Client`] keeps
-/// open to the socket.
+/// `pool_size` is the HTTP/1.1 connection-pool cap. Zero disables the pool
+/// (every request opens its own connection), as [`Client::with_pool_size`]
+/// documents. The pool is keyed by socket path, so the cap controls the number
+/// of concurrent connections a single [`Client`] keeps open to the socket.
 ///
 /// [`PodmanError::IncompatibleApiVersion`]: crate::libpod::PodmanError::IncompatibleApiVersion
 pub async fn connect_checked(socket_path: Option<&str>, pool_size: usize) -> Result<Client> {
@@ -57,7 +57,7 @@ pub async fn connect_checked(socket_path: Option<&str>, pool_size: usize) -> Res
 /// As [`connect`], with a caller-chosen HTTP/1.1 connection-pool size. The
 /// pool is keyed by socket path, so the cap controls the number of
 /// concurrent connections a single [`Client`] will keep open to the socket.
-/// `pool_size` is floored at 1 by [`Client::with_pool_size`].
+/// `pool_size` of zero disables the pool, as [`Client::with_pool_size`] documents.
 ///
 /// Crate-private so the command line cannot pick a pool size without the
 /// version check that [`connect_checked`] adds.

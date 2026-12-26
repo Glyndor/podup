@@ -24,7 +24,7 @@ fn orphan_listing(line: &str, _: &str) -> Option<Reply> {
 	is_list.then(|| Reply {
 		status: 200,
 		body: format!(
-			r#"[{{"Id":"{id}","Names":["demo-gone-1"],"Image":"gone-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"demo","podup.service":"gone"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}]"#,
+			r#"[{{"Id":"{id}","Names":["demo-gone-1"],"Image":"gone-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"demo","podup.service":"gone","podup.config-hash":"h"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}]"#,
 			id = "b".repeat(64),
 		),
 	})

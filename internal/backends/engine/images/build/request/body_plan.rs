@@ -13,8 +13,8 @@ use crate::compose::types::{BuildConfig, ComposeFile, Service};
 use crate::error::{ComposeError, Result};
 
 use super::super::context::{
-	additional_context_kind, dockerfile_leaves_context, AdditionalKind, INLINE_DOCKERFILE_NAME,
-	OUTSIDE_DOCKERFILE_NAME,
+	additional_context_kind, dockerfile_leaves_context, normalize_dockerfile_name, AdditionalKind,
+	INLINE_DOCKERFILE_NAME, OUTSIDE_DOCKERFILE_NAME,
 };
 use super::super::is_remote_context;
 use super::super::names::fold_dockerfile_folder;
@@ -151,6 +151,9 @@ pub(in crate::backends::engine) fn plan_build(
 					OUTSIDE_DOCKERFILE_NAME.to_string(),
 				)
 			} else {
+				// The name is taken relative to the context, as the tar holds
+				// the file, so the daemon finds the Dockerfile under that name.
+				let df = normalize_dockerfile_name(&context_path, &df);
 				(ContextSource::Dockerfile(df.clone()), df)
 			}
 		}

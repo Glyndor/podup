@@ -29,6 +29,8 @@ mod mod_tests;
 #[cfg(test)]
 mod names_tests;
 #[cfg(test)]
+mod no_proxy_tests;
+#[cfg(test)]
 mod record_tests;
 #[cfg(test)]
 mod reload_tests;
@@ -385,7 +387,7 @@ fn synthesized(file: &ComposeFile, plan: &Plan) -> Vec<(String, String)> {
 		return Vec::new();
 	}
 	let url = proxy_url(&plan.owner);
-	let no_proxy = service::no_proxy_value(&peers(file, &plan.owner));
+	let no_proxy = service::no_proxy_value(&no_proxy_names(file, &plan.owner));
 	service::PROXY_VARS
 		.iter()
 		.map(|var| (var.to_string(), url.clone()))
@@ -435,14 +437,14 @@ fn insert(file: &mut ComposeFile, plan: Plan) {
 	let owner = plan.owner.as_str();
 	// The implicit `default` network routes out. An owner with no networks of its
 	// own joins its generated inbound network only, so the proxy is its only route
-	// out. This is decided before the peers, which are the services it shares a
-	// network with once that is final.
+	// out. This is decided before the names `NO_PROXY` lists, which are read off the
+	// networks once that is final.
 	if let Some(svc) = file.services.get_mut(owner) {
 		if svc.networks.names() == ["default".to_string()] {
 			svc.networks = crate::compose::types::ServiceNetworks::Empty;
 		}
 	}
-	let peers = peers(file, owner);
+	let no_proxy = no_proxy_names(file, owner);
 	let (proxy, internal, outbound) = (proxy_name(owner), in_net(owner), out_net(owner));
 	file.networks.insert(
 		internal.clone(),
@@ -470,7 +472,7 @@ fn insert(file: &mut ComposeFile, plan: Plan) {
 				&proxy,
 				&internal,
 				&proxy_url(owner),
-				&peers,
+				&no_proxy,
 				plan.with_env,
 			);
 			// An init step with no networks of its own would join the default network,
@@ -488,7 +490,7 @@ fn insert(file: &mut ComposeFile, plan: Plan) {
 					&proxy,
 					&internal,
 					&proxy_url(owner),
-					&peers,
+					&no_proxy,
 					plan.with_env && same_list,
 				);
 			}
@@ -518,6 +520,26 @@ fn peers(file: &ComposeFile, owner: &str) -> Vec<String> {
 		})
 		.map(|(name, _)| name.clone())
 		.collect()
+}
+
+/// What `NO_PROXY` lists for `owner`: its peers, then the names of its `tcp:`
+/// entries. A `tcp:` name is reached directly rather than through the proxy, so
+/// a client that honours the proxy variables must not send it there. A name that
+/// a `host:` entry reaches is left out, since `NO_PROXY` would send that entry's
+/// names direct as well.
+fn no_proxy_names(file: &ComposeFile, owner: &str) -> Vec<String> {
+	let mut names = peers(file, owner);
+	let rules = file
+		.services
+		.get(owner)
+		.and_then(|svc| svc.egress.as_deref())
+		.unwrap_or_default();
+	for name in proxy::tcp_aliases(rules) {
+		if !names.contains(&name) && !proxy::host_entry_reaches(&name, rules) {
+			names.push(name);
+		}
+	}
+	names
 }
 
 /// Two values are the same when they serialize to the same text.

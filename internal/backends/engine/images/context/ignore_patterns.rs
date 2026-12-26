@@ -1,8 +1,15 @@
 //! Shared `.dockerignore` / `.containerignore` matcher.
 //!
-//! Both the build-context tar loop and the watch engine evaluate the same
-//! pattern list against paths; the rules live here so the two callers cannot
-//! drift. The matcher follows `.dockerignore` semantics:
+//! The build-context tar loop and the watch engine share the rule parsing and
+//! the glob matcher here. They differ on one point: a build anchors a pattern
+//! without a slash at the root of the context ([`is_ignored_anchored`]), as
+//! Docker does, while watch matches its file name at any depth ([`evaluate`]).
+//! Both read the ignore file the same way: a link is followed when it resolves
+//! to a file inside the context ([`read_linked_within`]). The build reports a
+//! link it cannot follow; watch passes over that name and reads the next one
+//! ([`read_patterns`]).
+//!
+//! The matcher follows `.dockerignore` semantics:
 //!
 //! - patterns are evaluated in order, **last match wins** (a leading `!`
 //!   re-includes a path that an earlier pattern excluded)
@@ -10,10 +17,9 @@
 //! - `*` and `?` match a single path segment; `**` matches any number of
 //!   segments, including `/`
 //!
-//! [`is_ignored`] returns the final decision for a path; [`evaluate`] is the
-//! same logic plus the "did any pattern match" signal the watch engine needs
-//! to keep a negation authoritative when the legacy project-relative fallback
-//! runs alongside.
+//! [`evaluate`] also returns the "did any pattern match" signal the watch engine
+//! needs to keep a negation authoritative when the legacy project-relative
+//! fallback runs alongside.
 
 use std::path::Path;
 
@@ -21,47 +27,113 @@ mod glob;
 
 /// Read the patterns from `context`'s active ignore file.
 ///
-/// Returns the same `(name, patterns)` pair the build tar loop has always
-/// used: `name` is `.containerignore` or `.dockerignore` (the file podman
-/// reads), `patterns` is the trimmed, comment-stripped, non-empty line list.
-/// Exactly one file applies, never the union, matching podman-build(1).
+/// Returns the `(name, patterns)` pair of the watch engine: `name` is
+/// `.containerignore` or `.dockerignore`, `patterns` is the trimmed,
+/// comment-stripped, non-empty line list. Exactly one file applies, never the
+/// union, matching podman-build(1). The build reads its ignore file in
+/// `build/context/ignore_file.rs`, which also considers the Dockerfile's own
+/// names.
 ///
-/// A file that is missing, or that is not a regular file (a link out of the
-/// tree is not followed), is skipped. Any other failure, such as a file that is
-/// unreadable, too large or not text, is an error: carrying on without the
-/// rules would ship the files the operator meant to keep out.
+/// A link is followed only when it resolves to a file inside the context, as
+/// the build follows it. A link that leaves the context, cannot be resolved or
+/// names something that is not a readable file is passed over, and the next
+/// name is read. A file that is missing, or that is not a regular file, is
+/// skipped the same way. Any other failure, such as a file that is unreadable,
+/// too large or not text, is an error: carrying on without the rules would ship
+/// the files the operator meant to keep out.
 pub(in crate::backends::engine) fn try_read_patterns(
 	context: &Path,
 ) -> std::io::Result<(&'static str, Vec<String>)> {
 	for name in [".containerignore", ".dockerignore"] {
-		let content = match crate::filesystem::read_to_string_capped(context.join(name)) {
-			Ok(content) => content,
-			Err(e)
-				if matches!(
-					e.kind(),
-					std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
-				) =>
-			{
-				continue;
-			}
+		let path = context.join(name);
+		let content = match std::fs::symlink_metadata(&path) {
+			Ok(meta) if meta.file_type().is_symlink() => match read_linked_within(context, &path) {
+				Ok(content) => content,
+				Err(e)
+					if matches!(
+						e.kind(),
+						std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+					) || is_link_loop(&e) =>
+				{
+					continue;
+				}
+				Err(e) => return Err(e),
+			},
+			Ok(_) => match crate::filesystem::read_to_string_capped(&path) {
+				Ok(content) => content,
+				Err(e)
+					if matches!(
+						e.kind(),
+						std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+					) =>
+				{
+					continue;
+				}
+				Err(e) => return Err(e),
+			},
+			Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
 			Err(e) => return Err(e),
 		};
-		let patterns = content
-			.trim_start_matches('\u{feff}')
-			.lines()
-			.filter(|l| !l.starts_with('#'))
-			.map(|l| l.trim().to_string())
-			.filter(|l| !l.is_empty())
-			.collect();
-		return Ok((name, patterns));
+		return Ok((name, parse_patterns(&content)));
 	}
 	Ok((".containerignore", Vec::new()))
 }
 
+/// Whether `error` says a link could not be resolved because it goes in a
+/// circle. The stable `ErrorKind` values have none for it, so it is read from
+/// the code of the platform.
+fn is_link_loop(error: &std::io::Error) -> bool {
+	#[cfg(unix)]
+	{
+		error.raw_os_error() == Some(libc::ELOOP)
+	}
+	#[cfg(windows)]
+	{
+		use windows_sys::Win32::Foundation::ERROR_CANT_RESOLVE_FILENAME;
+		error.raw_os_error() == i32::try_from(ERROR_CANT_RESOLVE_FILENAME).ok()
+	}
+	#[cfg(not(any(unix, windows)))]
+	{
+		let _ = error;
+		false
+	}
+}
+
+/// The text of an ignore file that is a link, read from the file it resolves
+/// to, which must lie inside `context`. A link that leaves the context is an
+/// `InvalidInput` error, as a link to something that is not a file is.
+pub(in crate::backends::engine) fn read_linked_within(
+	context: &Path,
+	link: &Path,
+) -> std::io::Result<String> {
+	let root = std::fs::canonicalize(context)?;
+	let target = std::fs::canonicalize(link)?;
+	if !target.starts_with(&root) {
+		return Err(std::io::Error::new(
+			std::io::ErrorKind::InvalidInput,
+			"the ignore file is a link out of the build context",
+		));
+	}
+	crate::filesystem::read_to_string_capped(target)
+}
+
 /// [`try_read_patterns`] for callers that can only act on a list: a failure
-/// reads as no patterns. The build does not use it.
+/// reads as no patterns. The watch engine calls it; the build does not.
 pub(in crate::backends::engine) fn read_patterns(context: &Path) -> (&'static str, Vec<String>) {
 	try_read_patterns(context).unwrap_or((".containerignore", Vec::new()))
+}
+
+/// The rules an ignore file holds: its lines without the byte order mark, the
+/// `#` lines that start in column one dropped, the blank lines dropped, and
+/// each rule trimmed.
+pub(in crate::backends::engine) fn parse_patterns(content: &str) -> Vec<String> {
+	content
+		.trim_start_matches('\u{feff}')
+		.lines()
+		.filter(|l| !l.starts_with('#'))
+		.map(|l| l.trim().to_string())
+		.filter(|l| !l.is_empty())
+		.collect()
 }
 
 /// Decide whether `path` is excluded from the build context.
@@ -118,6 +190,12 @@ pub(in crate::backends::engine) fn negation_could_reach(dir: &str, patterns: &[S
 /// pattern that matched must not be silently overridden by the older rule
 /// deciding the path should be ignored.
 pub(in crate::backends::engine) fn evaluate(path: &str, patterns: &[String]) -> Option<bool> {
+	evaluate_with(path, patterns, false)
+}
+
+/// [`evaluate`] with the anchoring chosen by the caller: when `anchored`, a
+/// pattern without a slash is matched against the whole path, not its file name.
+fn evaluate_with(path: &str, patterns: &[String], anchored: bool) -> Option<bool> {
 	let mut last: Option<bool> = None;
 	for pattern in patterns {
 		let pattern = pattern.trim();
@@ -125,20 +203,37 @@ pub(in crate::backends::engine) fn evaluate(path: &str, patterns: &[String]) -> 
 			Some(rest) => (true, rest.trim()),
 			None => (false, pattern),
 		};
-		if pattern_matches(pat, path) {
+		if pattern_matches_with(pat, path, anchored) {
 			last = Some(!negated);
 		}
 	}
 	last
 }
 
-/// Decide whether `path` is excluded from the build context.
+/// Decide whether `path` is excluded from a build context, with the rules
+/// anchored at the root of the context: a pattern without a slash names an
+/// entry at the root only, as Docker reads it. `**/` reaches any depth.
+pub(in crate::backends::engine) fn is_ignored_anchored(path: &str, patterns: &[String]) -> bool {
+	evaluate_with(path, patterns, true).unwrap_or(false)
+}
+
+/// Decide whether `path` is excluded under the file-name rule of the watch
+/// engine: a pattern without a slash matches the file name at any depth.
+#[cfg(any(test, feature = "test-helpers"))]
 pub(in crate::backends::engine) fn is_ignored(path: &str, patterns: &[String]) -> bool {
 	evaluate(path, patterns).unwrap_or(false)
 }
 
-/// Match a single (already de-negated) `.dockerignore` pattern against `path`.
+/// Match a single (already de-negated) `.dockerignore` pattern against `path`,
+/// under the file-name rule.
+#[cfg(feature = "test-helpers")]
 pub(in crate::backends::engine) fn pattern_matches(pattern: &str, path: &str) -> bool {
+	pattern_matches_with(pattern, path, false)
+}
+
+/// The single-pattern match of [`evaluate_with`], with the anchoring chosen by
+/// the caller.
+fn pattern_matches_with(pattern: &str, path: &str, anchored: bool) -> bool {
 	let pattern = normalize(pattern);
 	if pattern.is_empty() {
 		return false;
@@ -146,7 +241,7 @@ pub(in crate::backends::engine) fn pattern_matches(pattern: &str, path: &str) ->
 	let wildcard = pattern.contains(['*', '?', '[', '\\']);
 	let matches = |candidate: &str| {
 		if wildcard {
-			glob_match(&pattern, candidate)
+			glob_match_with(&pattern, candidate, anchored)
 		} else {
 			candidate == pattern
 		}
@@ -183,8 +278,15 @@ fn normalize(pattern: &str) -> String {
 /// excludes both `error.log` and `logs/error.log`. A single `*` never crosses a
 /// `/` boundary; `**` matches any number of path segments (including `/`), so
 /// `**/*.key` and `a/**/b` work like Docker.
+#[cfg(any(test, feature = "test-helpers"))]
 pub(in crate::backends::engine) fn glob_match(pattern: &str, path: &str) -> bool {
-	if !pattern.contains('/') && !pattern.contains("**") {
+	glob_match_with(pattern, path, false)
+}
+
+/// The glob match behind `pattern_matches`, with the anchoring chosen by the
+/// caller.
+fn glob_match_with(pattern: &str, path: &str, anchored: bool) -> bool {
+	if !anchored && !pattern.contains('/') && !pattern.contains("**") {
 		let filename = path.rsplit('/').next().unwrap_or(path);
 		return glob_rec(pattern.as_bytes(), filename.as_bytes());
 	}

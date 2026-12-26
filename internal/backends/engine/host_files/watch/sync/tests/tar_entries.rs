@@ -91,3 +91,19 @@ fn sync_tar_missing_directory_source_is_a_sync_error_not_a_build_error() {
 		"must not be a build error: {msg:?}"
 	);
 }
+
+/// A path that no longer exists when it is packed is reported as gone, and
+/// nothing is recorded for it.
+#[test]
+fn a_path_gone_before_it_is_packed_is_reported_and_recorded_nowhere() {
+	let dir = tempdir().unwrap();
+	let gone = dir.path().join("gone.txt");
+	let mut tar = tar::Builder::new(Vec::new());
+	let mut sent = Vec::new();
+	let err = build_sync_tar(&gone, Path::new("gone.txt"), &mut tar, &mut sent, &|_| {
+		false
+	})
+	.expect_err("a path that is gone must not be packed");
+	assert!(err.to_string().contains("is no longer present"), "{err}");
+	assert!(sent.is_empty(), "an entry was recorded: {}", sent.len());
+}

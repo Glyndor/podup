@@ -46,7 +46,8 @@ use std::path::{Path, PathBuf};
 
 use tracing::debug;
 
-use crate::compose::types::Service;
+use crate::compose::dependencies::{parse_volumes_from_entry, VolumesFromMode, VolumesFromRef};
+use crate::compose::types::{ComposeFile, Service};
 use crate::engine::container::resolve_bind_source;
 use crate::engine::volume_mounts::{bind_mounts, mount_targets};
 use crate::error::{ComposeError, Result};
@@ -72,6 +73,10 @@ pub(in crate::backends::engine::host_files::watch) struct EffectiveMount {
 	pub(in crate::backends::engine::host_files::watch) bind_source: Option<PathBuf>,
 	/// Parsed read-only flag from the bind. `false` for non-bind entries.
 	pub(in crate::backends::engine::host_files::watch) read_only: bool,
+	/// The `volumes_from` entry of a placeholder, for a reference whose mounts
+	/// are not known here. The removal of a directory is refused while one is
+	/// present, since it may hold a bind mount the watch cannot see.
+	pub(in crate::backends::engine::host_files::watch) unresolved: Option<String>,
 }
 
 /// Build one `EffectiveMount` per `mount_targets(service)` entry, filling
@@ -94,15 +99,68 @@ pub(in crate::backends::engine::host_files::watch) fn effective_mounts(
 				target,
 				bind_source: Some(canon),
 				read_only: b.read_only,
+				unresolved: None,
 			});
 		} else {
 			out.push(EffectiveMount {
 				target,
 				bind_source: None,
 				read_only: false,
+				unresolved: None,
 			});
 		}
 	}
+	out
+}
+
+/// The mounts a service has in the container: its own, then those it takes
+/// from the services it names in `volumes_from`, transitively. A reference
+/// that names no service of this file (a container outside the project, or an
+/// unknown name) adds a placeholder marked [`EffectiveMount::unresolved`].
+pub(in crate::backends::engine::host_files::watch) fn effective_mounts_for(
+	file: &ComposeFile,
+	service_name: &str,
+	base_dir: &Path,
+) -> Vec<EffectiveMount> {
+	let mut visited = HashSet::new();
+	inherited_mounts(file, service_name, base_dir, &mut visited)
+}
+
+fn inherited_mounts(
+	file: &ComposeFile,
+	service_name: &str,
+	base_dir: &Path,
+	visited: &mut HashSet<String>,
+) -> Vec<EffectiveMount> {
+	let Some(service) = file.services.get(service_name) else {
+		return Vec::new();
+	};
+	if !visited.insert(service_name.to_string()) {
+		return Vec::new();
+	}
+	let mut out = effective_mounts(service, base_dir);
+	for entry in &service.volumes_from {
+		let (reference, mode) = parse_volumes_from_entry(entry);
+		let read_only = mode == VolumesFromMode::Explicit("ro");
+		match reference {
+			VolumesFromRef::Service(name) if file.services.contains_key(name) => {
+				for mut mount in inherited_mounts(file, name, base_dir, visited) {
+					mount.read_only |= read_only;
+					out.push(mount);
+				}
+			}
+			_ => out.push(EffectiveMount {
+				target: "/".to_string(),
+				bind_source: None,
+				read_only: false,
+				unresolved: Some(entry.clone()),
+			}),
+		}
+	}
+	// `visited` holds the services on the current path only: a service reached
+	// by two routes contributes its mounts through each of them, so the route
+	// that is read-only is not lost to the one that came first.
+	visited.remove(service_name);
 	out
 }
 
@@ -115,7 +173,8 @@ pub(in crate::backends::engine::host_files::watch) fn effective_mounts(
 /// `/application`. A path inside a more specific mount (a volume or a
 /// tmpfs under the bind) does not write back, even when the wider bind
 /// does; the longest matching `target` wins. A read-only bind cannot
-/// write back, so it also returns `None`.
+/// write back, so it also returns `None`, and so does a target that a
+/// read-only `volumes_from` route reaches, whatever the order of the lists.
 pub(in crate::backends::engine::host_files::watch) fn writes_back(
 	mounts: &[EffectiveMount],
 	container_path: &str,
@@ -141,7 +200,17 @@ pub(in crate::backends::engine::host_files::watch) fn writes_back(
 	}
 	let (best_len, mount) = best?;
 	let bind_source = mount.bind_source.as_ref()?;
-	if mount.read_only {
+	// A target that a read-only route reaches too is read-only, whichever of the
+	// routes is listed first: the answer must not depend on the order of the
+	// `volumes_from` lists.
+	let best_target = normalise_container_path("/", &mount.target);
+	let best_parts = path_components(&best_target);
+	let mut read_only_route = false;
+	for m in mounts.iter().filter(|m| m.read_only) {
+		let target = normalise_container_path("/", &m.target);
+		read_only_route |= path_components(&target) == best_parts;
+	}
+	if mount.read_only || read_only_route {
 		return None;
 	}
 	let stripped: Vec<&str> = container_parts[best_len..].to_vec();
@@ -236,19 +305,34 @@ impl Engine {
 		// and chooses Upload, the second sees it gone and chooses Remove,
 		// and the `rm` then runs on a container path that maps back to a
 		// different host file.
-		self.dispatch_sync(
-			&entry.container_name,
-			&entry.abs_path,
-			path,
-			target,
-			ensured,
-			&entry.mounts,
-			&entry.abs_path,
-			entry.shape,
-			events::sync_op_for(path),
-			Some(&RuleFilter::for_rule(entry, &self.base_dir)),
-		)
-		.await
+		let op = events::sync_op_for(path);
+		let removed = matches!(op, Ok(events::SyncOp::Remove));
+		let result = self
+			.dispatch_sync(
+				&entry.container_name,
+				&entry.abs_path,
+				path,
+				target,
+				ensured,
+				&entry.mounts,
+				&entry.abs_path,
+				entry.shape,
+				op,
+				Some(&RuleFilter::for_rule(entry, &self.base_dir)),
+			)
+			.await;
+		// The record of uploads follows what reached the container: a removal
+		// forgets the path, an upload remembers it for a later overflow resync.
+		if result.is_ok() {
+			if removed {
+				if let Ok(mut uploads) = entry.uploads.lock() {
+					uploads.forget(path);
+				}
+			} else {
+				self.remember_upload(entry, path).await;
+			}
+		}
+		result
 	}
 
 	/// Pick the right sync dispatch for the changed path: copy on a change,
@@ -328,6 +412,15 @@ impl Engine {
 					return Err(ComposeError::Watch(
 						"sync: refusing to remove a directory containing a mount".into(),
 					));
+				}
+				// A volumes_from reference this file does not resolve may bring a
+				// bind mount under the directory, which the check above cannot see.
+				if matches!(shape, RuleShape::Directory) {
+					if let Some(reference) = mounts.iter().find_map(|m| m.unresolved.as_deref()) {
+						return Err(ComposeError::Watch(format!(
+							"sync: refusing to remove a directory that may contain a mount inherited through volumes_from: {reference}"
+						)));
+					}
 				}
 				self.remove_from_container(container, placement, changed)
 					.await

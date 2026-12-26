@@ -93,3 +93,30 @@ fn dotenv_layer_leaves_the_process_environment_out() {
 	assert_eq!(layer.len(), 1);
 	assert_eq!(layer["ONLY_IN_FILE"], "1");
 }
+
+/// A `.env` that is a directory cannot be read. Strict loading refuses it, and the
+/// lenient reader of the default `.env` gives no values and no error.
+#[test]
+fn a_dotenv_directory_is_refused_when_strict_and_empty_when_lenient() {
+	let dir = tempfile::tempdir().unwrap();
+	std::fs::create_dir(dir.path().join(".env")).unwrap();
+	let err = dotenv_layer(dir.path(), &[]).expect_err("a directory is not an env file");
+	assert!(err.to_string().contains("cannot read env file"), "{err}");
+	assert!(load_dotenv(dir.path()).is_empty());
+}
+
+/// A `.env` over the size limit is refused by strict loading, and the error names
+/// the file. The lenient reader of the default `.env` gives an empty layer.
+#[test]
+fn an_oversized_dotenv_is_refused_when_strict_and_empty_when_lenient() {
+	let dir = tempfile::tempdir().unwrap();
+	let oversized = format!("A={}", "x".repeat(16 * 1024 * 1024));
+	std::fs::write(dir.path().join(".env"), oversized).unwrap();
+	let err = dotenv_layer(dir.path(), &[]).expect_err("an oversized .env is not read");
+	let text = err.to_string();
+	assert!(
+		text.contains("cannot read env file") && text.contains(".env"),
+		"{text}"
+	);
+	assert!(load_dotenv(dir.path()).is_empty());
+}

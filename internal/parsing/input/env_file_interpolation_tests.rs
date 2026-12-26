@@ -163,6 +163,7 @@ fn a_value_can_refer_to_the_environment_of_the_service() {
 		&[EnvFileEntry::Path("a.env".into())],
 		dir.path(),
 		&service_env,
+		&[],
 	)
 	.unwrap();
 	assert_eq!(m["PODUP_EFS_END"], "https://api.example/v1");
@@ -186,6 +187,7 @@ fn the_project_wins_over_the_service_and_the_service_over_the_file() {
 		&[EnvFileEntry::Path("a.env".into())],
 		dir.path(),
 		&service_env,
+		&[],
 	)
 	.unwrap();
 	assert_eq!(m["PODUP_EFS_X"], "project");
@@ -210,10 +212,10 @@ fn the_services_of_a_project_share_one_budget_for_their_env_files() {
 		format!("services:\n{services}")
 	};
 	let mut one = crate::compose::parse_str_raw(&yaml(1)).unwrap();
-	materialize_env_files(&mut one, dir.path()).unwrap();
+	materialize_env_files(&mut one, dir.path(), &[]).unwrap();
 	let mut six = crate::compose::parse_str_raw(&yaml(6)).unwrap();
 	assert!(
-		materialize_env_files(&mut six, dir.path()).is_err(),
+		materialize_env_files(&mut six, dir.path(), &[]).is_err(),
 		"18 MiB of expansion across six services was accepted"
 	);
 }
@@ -229,4 +231,46 @@ fn a_control_character_in_a_name_the_file_wrote_does_not_reach_an_error() {
 	let err = load_env_file_entries(&[EnvFileEntry::Path("a.env".into())], dir.path())
 		.expect_err("the first value is required and unset");
 	assert!(!err.to_string().contains('\u{1b}'), "{:?}", err.to_string());
+}
+
+/// The `--env-file` list replaces the project `.env` for an `env_file:` value as
+/// it does for the compose document: `${DB_HOST}` reads `prod.env`, and the
+/// `.env` value does not reach it.
+#[test]
+fn an_env_file_value_reads_the_env_file_option_and_not_the_dot_env() {
+	std::env::remove_var("PODUP_EFI_DB_HOST");
+	let dir = tempfile::tempdir().unwrap();
+	std::fs::write(dir.path().join(".env"), "PODUP_EFI_DB_HOST=localhost\n").unwrap();
+	std::fs::write(
+		dir.path().join("prod.env"),
+		"PODUP_EFI_DB_HOST=db.internal\n",
+	)
+	.unwrap();
+	std::fs::write(dir.path().join("a.env"), "TARGET=${PODUP_EFI_DB_HOST}\n").unwrap();
+	let m = load_env_file_entries_for(
+		&[EnvFileEntry::Path("a.env".into())],
+		dir.path(),
+		&HashMap::new(),
+		&["prod.env".to_string()],
+	)
+	.unwrap();
+	assert_eq!(m["TARGET"], "db.internal");
+}
+
+/// Without an `--env-file` list the project `.env` is the environment an
+/// `env_file:` value reads, as before.
+#[test]
+fn an_env_file_value_reads_the_dot_env_without_the_env_file_option() {
+	std::env::remove_var("PODUP_EFI_DB_ONLY");
+	let dir = tempfile::tempdir().unwrap();
+	std::fs::write(dir.path().join(".env"), "PODUP_EFI_DB_ONLY=localhost\n").unwrap();
+	std::fs::write(dir.path().join("a.env"), "TARGET=${PODUP_EFI_DB_ONLY}\n").unwrap();
+	let m = load_env_file_entries_for(
+		&[EnvFileEntry::Path("a.env".into())],
+		dir.path(),
+		&HashMap::new(),
+		&[],
+	)
+	.unwrap();
+	assert_eq!(m["TARGET"], "localhost");
 }

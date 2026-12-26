@@ -1,23 +1,26 @@
 //! The metadata a container carries: its labels, its auto-update policy, its
 //! annotations and its sysctls.
 
+use std::collections::HashMap;
 use std::path::Path;
 
-use crate::compose::types::Service;
+use crate::compose::types::{ComposeFile, Service};
+use crate::engine::container::{config_hash, effective_env};
 use crate::engine::{
 	read_label_file_labels, resolve_container_labels, LabelFileIssue, LabelFileLabels,
 };
 
 use super::super::{sorted_label_pairs, Section};
 
-/// Emit the service's own and label-file `Label=` lines, the two ownership
-/// labels, and the `AutoUpdate=` line the `x-podman-autoupdate` extension maps
-/// to.
+/// Emit the service's own and label-file `Label=` lines, the ownership labels
+/// with the config hash, and the `AutoUpdate=` line the `x-podman-autoupdate`
+/// extension maps to.
 pub(in super::super) fn emit_labels(
 	name: &str,
 	project: &str,
 	service: &Service,
 	base_dir: &Path,
+	file: &ComposeFile,
 	container: &mut Section,
 	warnings: &mut Vec<String>,
 ) {
@@ -46,6 +49,15 @@ pub(in super::super) fn emit_labels(
 	// way a running one is.
 	container.add("Label", format!("podup.project={project}"));
 	container.add("Label", format!("podup.service={name}"));
+	// The config hash the create path writes on this service's container. podup
+	// recognises a container as its own by this label, so a unit without it would
+	// leave `up`, `down` and `scale` treating the container as foreign.
+	match unit_config_hash(service, file, project, base_dir) {
+		Ok(hash) => container.add("Label", format!("podup.config-hash={hash}")),
+		Err(e) => warnings.push(format!(
+			"{name}: cannot compute podup.config-hash ({e}); its container is not recognised as podup's own"
+		)),
+	}
 	// The `x-podman-autoupdate` extension. Quadlet's `AutoUpdate=` key sets
 	// the `io.containers.autoupdate` label itself at daemon-reload, so the
 	// `Label=` line is intentionally NOT emitted here, that would duplicate
@@ -59,6 +71,21 @@ pub(in super::super) fn emit_labels(
 		Ok(None) => {}
 		Err(e) => warnings.push(format!("{name}: {e}")),
 	}
+}
+
+/// The config hash the create path computes for a container of `service`. A
+/// unit is generated without a running engine, so no secret is uploaded: each
+/// `file:` secret is read from disk, the same bytes an `up` that uploads it
+/// reads. The environment is the one the service declares, without the global
+/// `--env-file` files.
+fn unit_config_hash(
+	service: &Service,
+	file: &ComposeFile,
+	project: &str,
+	base_dir: &Path,
+) -> crate::error::Result<String> {
+	let env = effective_env(service, base_dir, &[])?;
+	config_hash(service, file, project, base_dir, &HashMap::new(), &env)
 }
 
 /// Emit one `Annotation=` line per entry in `annotations:`.

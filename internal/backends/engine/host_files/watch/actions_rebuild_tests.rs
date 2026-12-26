@@ -101,3 +101,30 @@ async fn a_watch_rebuild_runs_the_pre_start_step_and_the_post_start_hook() {
 		"the post_start hook must run inside the container: {argvs:?}"
 	);
 }
+
+/// A rebuild whose container listing fails still recreates the replica the file
+/// declares: the failed listing leaves the names to the file.
+#[tokio::test]
+async fn a_rebuild_whose_listing_fails_still_recreates_the_declared_replica() {
+	let fake = fake_podman::start(|method, target| {
+		if method == "GET" && target.contains("/containers/json") {
+			(500, r#"{"message":"boom"}"#.to_string())
+		} else if method == "POST" && target.ends_with("/containers/create") {
+			(200, r#"{"Id":"container-1"}"#.to_string())
+		} else if (method == "POST" && target.ends_with("/start")) || method == "DELETE" {
+			(200, String::new())
+		} else {
+			(404, r#"{"message":"not found"}"#.to_string())
+		}
+	});
+	let engine = Engine::with_base_dir(fake.client(), "proj".into(), std::env::temp_dir());
+	let file = crate::parse_str("services:\n  web:\n    image: alpine:latest\n").unwrap();
+
+	engine.watch_rebuild(&file, "web").await.unwrap();
+
+	let created = created_names(&fake);
+	assert!(
+		created.iter().any(|name| name == "proj-web-1"),
+		"the declared replica was not recreated: {created:?}"
+	);
+}

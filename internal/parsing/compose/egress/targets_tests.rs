@@ -295,11 +295,11 @@ async fn the_lookup_gets_the_fully_qualified_name_and_the_declared_port() {
 }
 
 #[tokio::test]
-async fn a_refused_literal_address_is_not_looked_up_and_is_refused_by_the_proxy_at_connect() {
-	// The design: a literal is written as a forward and checked when the proxy
-	// dials it, not at `up`. The test pins the part `up` owns: no lookup.
+async fn a_literal_address_is_not_looked_up_and_is_written_as_a_forward() {
+	// A literal is written as a forward, and `up` has nothing to look up for it.
+	// A literal the proxy refuses is not loaded at all (see `rules_file_tests`).
 	let mut file = loaded(
-		"services:\n  app:\n    image: x\n    networks: [inside]\n    x-podup-egress:\n      - tcp: \"10.0.0.5:443\"\nnetworks:\n  inside:\n    internal: true\n",
+		"services:\n  app:\n    image: x\n    networks: [inside]\n    x-podup-egress:\n      - tcp: \"203.0.113.7:443\"\nnetworks:\n  inside:\n    internal: true\n",
 	);
 	let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
 	resolve_targets_with(
@@ -310,7 +310,7 @@ async fn a_refused_literal_address_is_not_looked_up_and_is_refused_by_the_proxy_
 	.await
 	.expect("a literal is not resolved at up");
 	assert!(calls.lock().unwrap().is_empty());
-	assert!(rules_text(&file).contains("forward 443 10.0.0.5 443"));
+	assert!(rules_text(&file).contains("forward 443 203.0.113.7 443"));
 }
 
 #[tokio::test]

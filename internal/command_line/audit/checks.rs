@@ -82,10 +82,16 @@ pub(super) struct HostContext<'a> {
 	pub written: &'a Service,
 	/// The project directory, absolute.
 	pub base_dir: &'a Path,
+	/// The file as written, before the active profiles removed its services.
+	pub declared: &'a ComposeFile,
 }
 
 /// A check that judges host paths: the container name and its context.
 type HostCheckFn = fn(&str, &HostContext<'_>) -> Vec<Finding>;
+
+/// A check that needs the file as written as well as the narrowed one: the
+/// container name, the container, the narrowed file and the file as written.
+type DeclaredCheckFn = fn(&str, &Service, &ComposeFile, &ComposeFile) -> Vec<Finding>;
 
 /// How a registry entry runs: on the container alone, or with the host
 /// context. Two shapes so the checks that never touch a host path keep the
@@ -95,6 +101,8 @@ pub(super) enum CheckRun {
 	Service(CheckFn),
 	/// Reads the written container, the file and the project directory.
 	Host(HostCheckFn),
+	/// Reads the prepared container, the file and the file as written.
+	Declared(DeclaredCheckFn),
 }
 
 /// How serious a finding is. Ordered from lowest to highest, so the worst
@@ -192,6 +200,7 @@ pub(super) fn run_checks(
 		let mut findings = match check.run {
 			CheckRun::Service(run) => run(service_name, service, host.file),
 			CheckRun::Host(run) => run(service_name, host),
+			CheckRun::Declared(run) => run(service_name, service, host.file, host.declared),
 		};
 		// The severity comes from the registry entry, never from the check
 		// function: one place assigns it, so the listing, the JSON and the
@@ -321,7 +330,7 @@ pub(super) const CHECK_REGISTRY: &[CheckDescriptor] = &[
 	CheckDescriptor {
 		id: "private_port_published",
 		description: "a port a service declares private in x-podup-private-ports is published on the host, on any address; a shared network namespace is reported as unresolved, never as private; an entry the port parser cannot read is reported, never skipped.",
-		run: CheckRun::Service(check_private_port_published),
+		run: CheckRun::Declared(check_private_port_published),
 		opt_in: None,
 		severity: Severity::High,
 	},

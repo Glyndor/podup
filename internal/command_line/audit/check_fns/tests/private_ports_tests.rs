@@ -499,6 +499,37 @@ fn an_uppercase_protocol_with_an_engine_assigned_port_is_published_on_an_assigne
 	assert!(!reasons[0].contains("cannot be read"), "{reasons:?}");
 }
 
+/// Run the checks on the file as the profiles narrow it, judging the
+/// declarations against the file as written, the way `podup audit` does.
+fn report_after_profiles(yaml: &str) -> Vec<Finding> {
+	let declared = parse_str(yaml).expect("compose parses");
+	let mut active = declared.clone();
+	podup::retain_active_profiles(&mut active, &[]);
+	let containers = crate::audit::audited_containers(&active);
+	let base_dir = std::path::Path::new(crate::audit::TEST_BASE_DIR);
+	crate::audit::audit_containers(&active, &declared, base_dir, &containers, &[]).findings
+}
+
+#[test]
+fn a_declaration_for_a_service_behind_an_inactive_profile_is_not_reported_as_undefined() {
+	let behind_profile = "x-podup-private-ports:\n  worker: [\"9000/tcp\"]\nservices:\n  web:\n    image: alpine\n  worker:\n    image: alpine\n    profiles: [batch]\n";
+	let findings = report_after_profiles(behind_profile);
+	let reasons = private_reasons(&findings);
+	assert!(
+		reasons.iter().all(|r| !r.contains("does not define")),
+		"a service the file defines must not be reported as undefined: {reasons:?}"
+	);
+
+	// A name that no part of the file defines is still a finding.
+	let undefined = behind_profile.replace("  worker: [", "  ghost: [");
+	let findings = report_after_profiles(&undefined);
+	let reasons = private_reasons(&findings);
+	assert!(
+		one_finding_naming(&reasons, &["ghost", "does not define"]),
+		"{reasons:?}"
+	);
+}
+
 #[test]
 fn a_long_form_target_with_an_uppercase_protocol_is_published() {
 	let yaml = "x-podup-private-ports:\n  fpm: [\"8080/tcp\"]\nservices:\n  fpm:\n    image: php-fpm\n    ports:\n      - target: 8080\n        protocol: TCP\n";

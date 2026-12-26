@@ -89,3 +89,40 @@ fn the_paths_are_read_from_the_raw_document() {
 		]
 	);
 }
+
+/// Merge a base file and one override file, written into a temporary directory.
+fn merged_pair(base: &str, over: &str) -> crate::compose::types::ComposeFile {
+	let dir = tempfile::tempdir().unwrap();
+	let base_path: PathBuf = dir.path().join("base.yaml");
+	let over_path: PathBuf = dir.path().join("over.yaml");
+	std::fs::write(&base_path, base).unwrap();
+	std::fs::write(&over_path, over).unwrap();
+	super::parse_files_with_env_files(&[base_path, over_path], &[]).unwrap()
+}
+
+#[test]
+fn a_nested_reset_keeps_the_empty_lists_the_hardened_profile_reads() {
+	let base = "services:\n  web:\n    image: nginx\n    x-podup-profile: hardened\n    networks: [front]\n    labels: {x: '1'}\n    cap_drop: []\n    security_opt: []\nnetworks:\n  front:\n";
+	let over = "services:\n  web:\n    labels: {x: !reset null}\n";
+	let file = merged_pair(base, over);
+	let web = &file.services["web"];
+	let labels = serde_yaml::to_string(&web.labels).unwrap();
+	assert!(!labels.contains("x:"), "{labels}");
+	assert!(web.cap_drop.is_empty(), "{:?}", web.cap_drop);
+	assert!(web.security_opt.is_empty(), "{:?}", web.security_opt);
+	let filled: Vec<&str> = web.profile_filled.iter().map(|(k, _)| k.as_str()).collect();
+	assert!(
+		!filled.contains(&"cap_drop") && !filled.contains(&"security_opt"),
+		"{filled:?}"
+	);
+}
+
+#[test]
+fn a_nested_reset_still_lets_the_profile_fill_an_absent_list() {
+	let base = "services:\n  web:\n    image: nginx\n    x-podup-profile: hardened\n    networks: [front]\n    labels: {x: '1'}\nnetworks:\n  front:\n";
+	let over = "services:\n  web:\n    labels: {x: !reset null}\n";
+	let file = merged_pair(base, over);
+	let web = &file.services["web"];
+	assert_eq!(web.cap_drop, ["ALL"]);
+	assert!(web.profile_filled.iter().any(|(k, _)| k == "cap_drop"));
+}

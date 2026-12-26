@@ -89,7 +89,8 @@ mod through_the_copy {
 	use super::super::super::cp_progress_tests::build_tar;
 	use crate::engine::{fake_podman, CpOptions, Engine};
 
-	const CONTAINERS: &str = r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}}]"#;
+	const CONTAINERS: &str =
+		r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#;
 
 	async fn copy_with_cap(cap: usize) -> (crate::error::Result<()>, std::path::PathBuf, usize) {
 		let archive = build_tar(&[("a.txt", b"x")]);

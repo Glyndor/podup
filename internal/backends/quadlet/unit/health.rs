@@ -26,10 +26,10 @@ pub(super) fn render_healthcheck(
 	let mut waits = false;
 	if let Some(test) = &hc.test {
 		let cmd = match test {
-			Command::Shell(s) => s.clone(),
+			Command::Shell(s) => shell_cmd_value(s.clone()),
 			Command::Exec(parts) => match parts.first().map(String::as_str) {
 				// `CMD-SHELL` carries one string that is already a shell command.
-				Some("CMD-SHELL") | Some("NONE") => parts[1..].join(" "),
+				Some("CMD-SHELL") | Some("NONE") => shell_cmd_value(parts[1..].join(" ")),
 				// `CMD` is an argument vector. Podman reads a `HealthCmd=` value that is
 				// a JSON array as the exec form (measured on Podman 6.2.0,
 				// 2026-11-22: `--health-cmd '["CMD","wget","-q","a b"]'` stores
@@ -42,7 +42,7 @@ pub(super) fn render_healthcheck(
 					serde_json::Value::from(parts.clone()).to_string()
 				}
 				Some("CMD") => String::new(),
-				_ => parts.join(" "),
+				_ => shell_cmd_value(parts.join(" ")),
 			},
 		};
 		if !cmd.is_empty() {
@@ -102,6 +102,25 @@ pub(super) fn render_healthcheck(
 		));
 	}
 	waits
+}
+
+/// The `HealthCmd=` value for a shell command. A control character (a line break
+/// from a block scalar, a tab) is stripped from a unit line, which would join the
+/// lines of a script and let a comment swallow the rest of it. Such a command is
+/// written as the JSON array `["CMD-SHELL", command]`, where the character is a
+/// JSON escape that Podman decodes back into the character. The `CMD` argument
+/// vector is not a shell command and is written as its JSON array directly, so
+/// it does not come through here.
+fn shell_cmd_value(cmd: String) -> String {
+	// A command with nothing but whitespace is no command, as an empty one is: a
+	// probe of it would always pass.
+	if cmd.trim().is_empty() {
+		String::new()
+	} else if cmd.chars().any(char::is_control) {
+		serde_json::Value::from(vec!["CMD-SHELL".to_string(), cmd]).to_string()
+	} else {
+		cmd
+	}
 }
 
 #[cfg(test)]

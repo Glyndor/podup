@@ -90,6 +90,49 @@ impl Drop for Running {
 	}
 }
 
+/// The `hostile-web-1` container of the watch tests, labelled as `up` labels it.
+fn web_listed() -> String {
+	format!(
+		r#"{{"Id":"{id}","Names":["hostile-web-1"],"Image":"web-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"hostile","podup.service":"web","podup.config-hash":"h"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}"#,
+		id = "a".repeat(64),
+	)
+}
+
+/// Lists `hostile-web-1` as running, as a container that already exists is
+/// listed. Everything else is answered by [`accepts`].
+pub fn listing_running_web(line: &str, request: &str) -> Option<Reply> {
+	if line.starts_with("GET") && line.contains("/containers/json") {
+		return Some(Reply {
+			status: 200,
+			body: format!("[{}]", web_listed()),
+		});
+	}
+	accepts(line, request)
+}
+
+/// Lists `hostile-web-1` as running once its start was requested, as Podman
+/// lists a container `up` has started; `started` records that request. Everything
+/// else is answered by [`accepts`].
+pub fn listing_after_web_start(
+	started: &std::sync::atomic::AtomicBool,
+	line: &str,
+	request: &str,
+) -> Option<Reply> {
+	use std::sync::atomic::Ordering;
+	if line.starts_with("POST") && line.contains("/containers/hostile-web-1/start") {
+		started.store(true, Ordering::SeqCst);
+	}
+	if line.starts_with("GET") && line.contains("/containers/json") {
+		let body = if started.load(Ordering::SeqCst) {
+			format!("[{}]", web_listed())
+		} else {
+			"[]".to_string()
+		};
+		return Some(Reply { status: 200, body });
+	}
+	accepts(line, request)
+}
+
 pub fn accepts(line: &str, _: &str) -> Option<Reply> {
 	if line.contains("/images/") && line.ends_with("/json HTTP/1.1") {
 		Some(Reply {

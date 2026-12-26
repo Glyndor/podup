@@ -26,6 +26,7 @@ use tokio::sync::mpsc;
 
 use crate::error::Result;
 use crate::libpod::{urlencoded, API_PREFIX};
+use crate::ui::progress::{delegate, Stop};
 
 use crate::backends::engine::observe::query::Engine;
 
@@ -48,6 +49,15 @@ impl Relayed {
 	}
 }
 
+impl From<Stop> for Relayed {
+	fn from(stop: Stop) -> Self {
+		match stop {
+			Stop::Interrupt => Self::Int,
+			Stop::Terminate => Self::Term,
+		}
+	}
+}
+
 /// How long a signal that arrives before the command has started is held, and
 /// how often it is tried again. The exec exists once it is created but cannot
 /// be signalled until the start request has been served.
@@ -57,6 +67,7 @@ const RETRIES: u32 = 30;
 /// The signals podup has received, for as long as the guard lives.
 pub(super) struct Listener {
 	pub(super) signals: mpsc::UnboundedReceiver<Relayed>,
+	/// Holds the claim on SIGINT and SIGTERM, which ends with the task.
 	task: tokio::task::JoinHandle<()>,
 }
 
@@ -69,18 +80,20 @@ impl Drop for Listener {
 /// Start listening for SIGTERM, SIGINT and SIGHUP. `None` when the process
 /// cannot register for them, which leaves the signals with their default
 /// effect.
+///
+/// SIGINT and SIGTERM come from a claim on the process's listener. SIGHUP is
+/// registered here and only for a session: a process-wide registration would
+/// undo `nohup`.
 #[cfg(unix)]
 pub(super) fn listen() -> Option<Listener> {
 	use tokio::signal::unix::{signal, SignalKind};
-	let mut term = signal(SignalKind::terminate()).ok()?;
-	let mut int = signal(SignalKind::interrupt()).ok()?;
 	let mut hup = signal(SignalKind::hangup()).ok()?;
+	let mut claim = delegate(&[Stop::Interrupt, Stop::Terminate]).ok()?;
 	let (tx, signals) = mpsc::unbounded_channel();
 	let task = tokio::spawn(async move {
 		loop {
 			let which = tokio::select! {
-				_ = term.recv() => Relayed::Term,
-				_ = int.recv() => Relayed::Int,
+				stop = claim.recv() => Relayed::from(stop),
 				_ = hup.recv() => Relayed::Hup,
 			};
 			if tx.send(which).is_err() {
@@ -94,10 +107,12 @@ pub(super) fn listen() -> Option<Listener> {
 /// A console has Ctrl-C and nothing else to listen for.
 #[cfg(not(unix))]
 pub(super) fn listen() -> Option<Listener> {
+	let mut claim = delegate(&[Stop::Interrupt, Stop::Terminate]).ok()?;
 	let (tx, signals) = mpsc::unbounded_channel();
 	let task = tokio::spawn(async move {
-		while tokio::signal::ctrl_c().await.is_ok() {
-			if tx.send(Relayed::Int).is_err() {
+		loop {
+			let which = Relayed::from(claim.recv().await);
+			if tx.send(which).is_err() {
 				return;
 			}
 		}

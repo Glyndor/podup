@@ -105,3 +105,29 @@ fn planning_an_environment_secret_does_not_read_the_variable() {
 		));
 	});
 }
+
+/// An init step mounts the secrets it names, and the service does not list
+/// them. The step is a container of its own, so its secret belongs to the
+/// union `up` creates; otherwise the step's create asks for a secret that was
+/// never made.
+#[test]
+fn payload_union_collects_the_secret_of_an_init_step() {
+	let yaml = "services:\n  web:\n    image: nginx\n    pre_start:\n      - command: migrate\n        secrets: [migration_password]\nsecrets:\n  migration_password:\n    content: m\n";
+	let file = crate::compose::parse_str_raw(yaml).unwrap();
+	let union = collect_payload_union("proj", &file, Path::new("/base")).unwrap();
+	assert!(
+		union.contains_key("proj_secret_migration_password"),
+		"the init step's secret must be created with the project: {:?}",
+		union.keys().collect::<Vec<_>>()
+	);
+}
+
+/// The control: an `external:` secret an init step names is still not created
+/// by podup, so it stays out of the union that `down` removes.
+#[test]
+fn an_external_secret_of_an_init_step_stays_out_of_the_payload_union() {
+	let yaml = "services:\n  web:\n    image: nginx\n    pre_start:\n      - command: migrate\n        secrets: [ext]\nsecrets:\n  ext:\n    external: true\n";
+	let file = crate::compose::parse_str_raw(yaml).unwrap();
+	let union = collect_payload_union("proj", &file, Path::new("/base")).unwrap();
+	assert!(union.is_empty());
+}

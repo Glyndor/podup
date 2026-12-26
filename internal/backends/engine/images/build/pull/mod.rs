@@ -24,7 +24,7 @@ mod standalone;
 pub use options::PullOptions;
 pub(crate) use policy::{
 	is_time_based_pull_policy, pull_policy_checked, pull_policy_warning, validate_pull_fields,
-	PullPolicy,
+	validate_pull_fields_uninterpolated, PullPolicy,
 };
 use progress::{stderr_supports_live, PullStreamProgress};
 

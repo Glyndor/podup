@@ -109,9 +109,10 @@ impl PushOptions {
 }
 
 impl Engine {
-	/// Push each service's image to its registry. Services without an `image:`
-	/// (build-only or imageless) are skipped. Registry credentials come from
-	/// Podman's auth file (`podman login`), so no auth handling is needed here.
+	/// Push each service's image, and each of its `build.tags` entries, to its
+	/// registry. A build-only service has no `image:`, so it pushes its tags only.
+	/// Registry credentials come from Podman's auth file (`podman login`), so no
+	/// auth handling is needed here.
 	pub async fn push(
 		&self,
 		file: &ComposeFile,
@@ -150,27 +151,35 @@ impl Engine {
 			if !target_services.is_empty() && !target_services.iter().any(|t| t == name) {
 				continue;
 			}
-			let Some(image) = service.image.as_deref() else {
-				tracing::debug!("{name}: no image to push, skipping");
-				continue;
-			};
-			attempted += 1;
-			if !self.try_push(image, &opts, quiet).await? {
-				failed += 1;
+			let image = service.image.as_deref();
+			if image.is_none() {
+				tracing::debug!("{name}: no image to push, pushing its build.tags only");
 			}
 			// `build.tags` is locally retagged by `apply_extra_tags` after the
-			// build. Push each one too; the registry would otherwise end up
-			// with only the primary `image`, and the other refs a user expects
-			// to deploy would never be published (#1476).
-			if let Some(build) = &service.build {
-				for extra in build.tags() {
-					if extra == image {
-						continue;
-					}
-					attempted += 1;
-					if !self.try_push(extra, &opts, quiet).await? {
-						failed += 1;
-					}
+			// build. Push each one too, also for a build-only service whose own
+			// name is local; the registry would otherwise end up with only the
+			// primary `image`, and the other refs a user expects to deploy would
+			// never be published (#1476).
+			let extras = service
+				.build
+				.as_ref()
+				.map(|build| build.tags())
+				.unwrap_or(&[])
+				.iter()
+				.map(String::as_str)
+				.filter(|tag| Some(*tag) != image);
+			for reference in image.into_iter().chain(extras) {
+				// A build-only service has no `image:`, so its tags are the only names
+				// it pushes, and each exists locally only once `build` has applied it.
+				// A missing one stops the push before anything is sent for it.
+				if image.is_none() && !self.image_present(reference).await {
+					return Err(ComposeError::Build(format!(
+						"push {reference}: not built yet; run `podup build {name}` first"
+					)));
+				}
+				attempted += 1;
+				if !self.try_push(reference, &opts, quiet).await? {
+					failed += 1;
 				}
 			}
 		}
@@ -248,3 +257,6 @@ mod tests;
 
 #[cfg(test)]
 mod exit_tests;
+
+#[cfg(all(test, unix))]
+mod build_tags_tests;

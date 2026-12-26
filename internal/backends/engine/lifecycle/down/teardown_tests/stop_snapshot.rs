@@ -24,8 +24,8 @@ async fn stop_snapshot_leaves_a_container_that_replaced_one_of_the_snapshot() {
 				200,
 				format!(
 					r#"[
-						{{"Id":"{id}","Names":["/proj-web-1"],"Labels":{{"podup.service":"web"}}}},
-						{{"Id":"cccc","Names":["/proj-db-1"],"Labels":{{"podup.service":"db"}}}}
+						{{"Id":"{id}","Names":["/proj-web-1"],"Labels":{{"podup.service":"web","podup.config-hash":"h"}}}},
+						{{"Id":"cccc","Names":["/proj-db-1"],"Labels":{{"podup.service":"db","podup.config-hash":"h"}}}}
 					]"#
 				),
 			)
@@ -64,7 +64,7 @@ async fn stop_snapshot_posts_to_the_id_even_when_the_name_changes_owner_after_th
 				listed.fetch_add(1, Ordering::SeqCst);
 				return (
 					200,
-					r#"[{"Id":"aaaa","Names":["/proj-web-1"],"Labels":{"podup.service":"web"}}]"#
+					r#"[{"Id":"aaaa","Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#
 						.into(),
 				);
 			}
@@ -99,8 +99,8 @@ async fn stop_snapshot_excludes_one_off_containers_of_the_same_service() {
 	let fake = fake_podman::start(|method, target| {
 		if method == "GET" && target.contains("/containers/json") {
 			(200, r#"[
-				{"Id":"aaaa","Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-				{"Id":"bbbb","Names":["/proj-web-run-123"],"Labels":{"podup.service":"web","podup.oneoff":"true"}}
+				{"Id":"aaaa","Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+				{"Id":"bbbb","Names":["/proj-web-run-123"],"Labels":{"podup.service":"web","podup.config-hash":"h","podup.oneoff":"true"}}
 			]"#.into())
 		} else if method == "POST" && target.contains("/stop") {
 			(204, String::new())

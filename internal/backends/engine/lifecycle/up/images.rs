@@ -16,8 +16,8 @@ impl Engine {
 	}
 
 	/// The image tag a service resolves to: its explicit `image:` when set,
-	/// otherwise the tag its build produces (`build.tags[0]`, else the
-	/// project-scoped `{project}-{service}:latest`).
+	/// otherwise the tag its build produces (the project-scoped
+	/// `{project}-{service}:latest`).
 	///
 	/// This is the name `up` checks for presence and the name `down --rmi local`
 	/// removes, so both must agree on it; they used to compute it separately.
@@ -28,30 +28,32 @@ impl Engine {
 	) -> String {
 		match &service.image {
 			Some(image) => image.clone(),
-			None => crate::engine::build::primary_build_tag(
-				&self.project,
-				name,
-				None,
-				service.build.as_ref().map(|b| b.tags()).unwrap_or(&[]),
-			),
+			None => crate::engine::build::primary_build_tag(&self.project, name, None),
 		}
 	}
 
 	/// Make the service's image available before its containers are created:
 	/// build it, pull it, or leave the local one alone.
+	///
+	/// `policy_build` says whether a `pull_policy: build` on this service asks for
+	/// a build here. `run` passes true, since nothing builds the service before it.
+	/// `up` passes false: its build pass already built every such service, so the
+	/// image is present by the time this runs and building again would repeat it.
 	pub(in crate::backends::engine::lifecycle) async fn acquire_service_image(
 		&self,
 		name: &str,
 		service: &Service,
 		file: &ComposeFile,
+		policy_build: bool,
 	) -> Result<()> {
 		// The same resolver as the pull itself: `--pull` first, then
 		// `x-podman-autoupdate: registry` as `newer`, then `pull_policy:`, and a
 		// typo'd value is rejected rather than read as `missing` (#1443, #1953).
 		let policy = self.resolved_pull_policy(name, service)?;
-		// Build on `up` only when the service's image is not already there, which
-		// is what docker compose does: `up` converges on the declared state and
-		// `--build` is the flag that forces a rebuild.
+		// Build when the service's image is not already there, which is what docker
+		// compose does: `up` converges on the declared state and `--build` is the
+		// flag that forces a rebuild. A `pull_policy: build` asks for a rebuild on
+		// every run, unless a `--pull` override replaces that policy.
 		//
 		// Building unconditionally was worse than redundant. The rebuild runs
 		// *with* the cache, so it can resolve to an older layer chain and retag
@@ -65,10 +67,14 @@ impl Engine {
 		// image is present by the time we get here. The `start_anchored` path
 		// below is the missing-image case: an `up` without `--build` whose
 		// image is absent from the host, built lazily on the `up` board.
+		let policy_rebuild = policy_build
+			&& service.pull_policy.as_deref() == Some("build")
+			&& self.pull_policy_override.is_none();
 		let needs_build = if service.build.is_some() && !self.no_build {
-			!self
-				.image_present(&self.service_image_tag(name, service))
-				.await
+			policy_rebuild
+				|| !self
+					.image_present(&self.service_image_tag(name, service))
+					.await
 		} else {
 			false
 		};

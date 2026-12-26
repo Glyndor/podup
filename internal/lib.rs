@@ -62,7 +62,7 @@ pub(crate) use values::{timestamp, units};
 pub use compose::{
 	parse_file_with_env_files, parse_files_with_env_files, parse_files_with_env_files_interp,
 	parse_files_with_env_files_interp_in, parse_str, parse_str_raw, resolve_levels, resolve_order,
-	validate_config, warn_unscheduled_jobs,
+	validate_config, validate_config_uninterpolated, warn_unscheduled_jobs,
 };
 /// The lifecycle `Engine` and its per-command option/override types, plus the
 /// project-name/listing helpers: the surface a CLI drives compose operations
@@ -78,7 +78,7 @@ pub use engine::{
 	VolumesOptions, DEFAULT_LOG_TAIL,
 };
 /// The image reference a service runs: its `image:`, or for a build-only service
-/// the tag the build step gives it (`build.tags[0]`, else `{project}-{service}:latest`).
+/// the tag the build step gives it (`{project}-{service}:latest`).
 /// `config --images` prints this, and it is the same rule `up` and `build` apply, so
 /// the listing names the image that will exist. `None` for a service with neither.
 pub fn service_image_name(
@@ -88,11 +88,10 @@ pub fn service_image_name(
 ) -> Option<String> {
 	match (&service.image, &service.build) {
 		(Some(image), _) => Some(image.clone()),
-		(None, Some(build)) => Some(engine::build::primary_build_tag(
+		(None, Some(_)) => Some(engine::build::primary_build_tag(
 			project,
 			service_name,
 			None,
-			build.tags(),
 		)),
 		(None, None) => None,
 	}

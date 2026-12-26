@@ -56,6 +56,7 @@ fn rule_file(action: &str) -> crate::compose::types::ComposeFile {
 
 fn entry(file: &crate::compose::types::ComposeFile) -> super::super::RuleEntry {
 	super::super::RuleEntry {
+		running: true,
 		service_name: "web".into(),
 		container_name: "proj-web-1".into(),
 		rule: file.services["web"].develop.as_ref().unwrap().watch[0].clone(),
@@ -64,6 +65,7 @@ fn entry(file: &crate::compose::types::ComposeFile) -> super::super::RuleEntry {
 		build_context_patterns: vec![],
 		mounts: std::sync::Arc::new(vec![]),
 		shape: super::super::placement::RuleShape::Directory,
+		uploads: Default::default(),
 	}
 }
 
@@ -85,6 +87,7 @@ async fn dispatched(action: &str, timeout: Option<i32>) -> String {
 			std::path::Path::new("/p/src/a.txt"),
 			&entry(&file),
 			&mut ensured,
+			false,
 		)
 		.await
 		.unwrap();

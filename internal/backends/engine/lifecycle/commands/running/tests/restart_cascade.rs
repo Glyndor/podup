@@ -13,7 +13,7 @@ use crate::ui::progress::capture::Capture;
 const COMPOSE: &str = "services:\n  db:\n    image: alpine:latest\n  web:\n    image: alpine:latest\n    depends_on:\n      db:\n        condition: service_started\n        restart: true\n";
 
 /// One running replica each of `db` and `web`.
-const LIVE: &str = r#"[{"Names":["/proj-db-1"],"State":"running","Labels":{"podup.service":"db"}},{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}}]"#;
+const LIVE: &str = r#"[{"Names":["/proj-db-1"],"State":"running","Labels":{"podup.service":"db","podup.config-hash":"h"}},{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#;
 
 /// A daemon that lists the two replicas and refuses the restart of each
 /// container named in `refusals` with its status code.

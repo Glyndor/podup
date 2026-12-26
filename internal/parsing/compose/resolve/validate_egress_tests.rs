@@ -25,7 +25,7 @@ fn egress_error(yaml: &str) -> String {
 #[test]
 fn accepted_egress_declaration_passes() {
 	let yaml = egress_file(
-		"      - host: \"*.example.com\"\n        ports: [443]\n      - host: 10.0.0.1\n        ports: [5432]\n      - tcp: \"[2001:db8::1]:443\"\n      - tcp: \"api.example.com:8443\"\n",
+		"      - host: \"*.example.com\"\n        ports: [443]\n      - host: 203.0.113.1\n        ports: [5432]\n      - tcp: \"[2001:db8::1]:443\"\n      - tcp: \"api.example.com:8443\"\n",
 	);
 	validate_str(&yaml).unwrap();
 }

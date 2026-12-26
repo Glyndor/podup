@@ -28,7 +28,7 @@ fn fake_wait(reply: u8) -> fake_podman::FakePodman {
 				_ => FakeReply::Body(200, "137".into()),
 			}
 		} else if target.contains("/containers/json") {
-			FakeReply::Body(200, r#"[{"Names":["proj-web-1"],"State":"running","Labels":{"podup.project":"proj","podup.service":"web"}},{"Names":["proj-web-2"],"State":"exited","Labels":{"podup.project":"proj","podup.service":"web"}}]"#.into())
+			FakeReply::Body(200, r#"[{"Names":["proj-web-1"],"State":"running","Labels":{"podup.project":"proj","podup.service":"web","podup.config-hash":"h"}},{"Names":["proj-web-2"],"State":"exited","Labels":{"podup.project":"proj","podup.service":"web","podup.config-hash":"h"}}]"#.into())
 		} else if method == "POST" {
 			FakeReply::Body(204, String::new())
 		} else {
@@ -102,7 +102,7 @@ async fn f3_engine_a_failed_stop_after_a_zero_exit_is_an_error() {
 		} else if target.contains("/wait?") {
 			FakeReply::Body(200, "0".into())
 		} else if target.contains("/containers/json") {
-			FakeReply::Body(200, r#"[{"Names":["proj-web-1"],"State":"running","Labels":{"podup.project":"proj","podup.service":"web"}},{"Names":["proj-web-2"],"State":"exited","Labels":{"podup.project":"proj","podup.service":"web"}}]"#.into())
+			FakeReply::Body(200, r#"[{"Names":["proj-web-1"],"State":"running","Labels":{"podup.project":"proj","podup.service":"web","podup.config-hash":"h"}},{"Names":["proj-web-2"],"State":"exited","Labels":{"podup.project":"proj","podup.service":"web","podup.config-hash":"h"}}]"#.into())
 		} else if method == "POST" && target.contains("/stop?") {
 			FakeReply::Body(500, r#"{"message":"stop refused"}"#.into())
 		} else if method == "POST" {

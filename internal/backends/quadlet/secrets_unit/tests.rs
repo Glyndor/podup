@@ -269,7 +269,18 @@ fn the_units_autostart_installs_are_the_ones_it_installed_before() {
 		text.push_str(warning);
 		text.push('\n');
 	}
-	assert_eq!(text, AUTOSTART_BEFORE);
+	// The file secret is not on this host, so the hash of the containers that
+	// mount it cannot be computed: they are not podup's own, and the warning says
+	// so. The golden leaves that line out, since the OS text of the error varies.
+	for service in ["web", "worker"] {
+		let prefix = format!("{service}: cannot compute podup.config-hash");
+		assert!(
+			out.warnings.iter().any(|w| w.starts_with(&prefix)),
+			"{:?}",
+			out.warnings
+		);
+	}
+	assert_eq!(without_config_hash(&text), AUTOSTART_BEFORE);
 }
 
 /// The same file, exported for `generate quadlet`, does get the unit: the golden
@@ -318,6 +329,18 @@ configs:
   other:
     content: hello
 "#;
+
+/// The unit text without its `podup.config-hash` lines, which the golden text
+/// leaves out: the hash is pinned by its own test.
+fn without_config_hash(text: &str) -> String {
+	text.lines()
+		.filter(|line| {
+			!line.starts_with("Label=podup.config-hash=")
+				&& !line.contains("cannot compute podup.config-hash")
+		})
+		.map(|line| format!("{line}\n"))
+		.collect()
+}
 
 /// What `autostart --mode quadlet` produced for it before this change.
 const AUTOSTART_BEFORE: &str = r#"# proj-default.network

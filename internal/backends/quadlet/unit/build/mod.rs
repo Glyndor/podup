@@ -95,6 +95,29 @@ pub(crate) fn emits_build_unit(service: &Service) -> bool {
 	}
 }
 
+/// The warning for a service scaled to zero whose build image another running
+/// service names. The export writes no `.build` unit for the zero-replica
+/// service, so nothing builds that image, and the other service would not start
+/// without it. `None` when no such service exists.
+pub(crate) fn zero_replica_build_warning(
+	name: &str,
+	project: &str,
+	service: &Service,
+	services: &IndexMap<String, Service>,
+) -> Option<String> {
+	service.build.as_ref()?;
+	let tag = build_image_tag(service, project, name);
+	let (user, _) = services.iter().find(|(_, other)| {
+		other.build.is_none()
+			&& other.image.as_deref() == Some(tag.as_str())
+			&& crate::engine::declared_replicas(other) != 0
+	})?;
+	Some(format!(
+		"{name}: scale/replicas is 0, so its build of image '{tag}' is not exported; {user} runs \
+		 that image and the export does not build it, so build it before starting {user}"
+	))
+}
+
 /// Build the `.build` unit for `service`, or `None` when the service has no
 /// `build:` block or its build can't be expressed as a Quadlet `.build` unit
 /// (an inline Dockerfile, which Quadlet does not support; a warning is pushed).

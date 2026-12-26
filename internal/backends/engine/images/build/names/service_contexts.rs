@@ -46,8 +46,7 @@ pub(in crate::backends::engine::images::build) fn resolve_additional_contexts(
 					 service itself"
 				)));
 			}
-			let tags = service.build.as_ref().map(|b| b.tags()).unwrap_or(&[]);
-			let image = primary_build_tag(project, target, service.image.as_deref(), tags);
+			let image = primary_build_tag(project, target, service.image.as_deref());
 			Ok((name, format!("docker-image://{image}")))
 		})
 		.collect()

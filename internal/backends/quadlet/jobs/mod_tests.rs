@@ -307,3 +307,74 @@ jobs:
 	let out = export(yaml);
 	assert!(unit(&out, "proj-j-1.timer").contains("Persistent=false\n"));
 }
+
+/// `report` depends on `seed`, a job whose service says `scale: 0`. The job runs
+/// from its timer, so `seed` keeps its unit and `report` is ordered after it.
+const SCALED_JOB_DEPENDENCY: &str = "\
+jobs:
+  seed:
+    image: alpine
+    scale: 0
+    triggers:
+      schedule:
+        - '0 3 * * *'
+  report:
+    image: alpine
+    depends_on: [seed]
+    triggers:
+      schedule:
+        - '0 4 * * *'
+";
+
+#[test]
+fn a_job_orders_against_a_job_whose_service_says_scale_zero() {
+	let out = export(SCALED_JOB_DEPENDENCY);
+	assert!(has_unit(&out, "proj-seed.container"));
+	let report = unit(&out, "proj-report.container");
+	assert!(report.contains("After=proj-seed.service"), "{report}");
+	assert!(report.contains("Requires=proj-seed.service"), "{report}");
+	assert!(!warned(&out, "scaled to 0"), "{:?}", out.warnings);
+}
+
+/// `report` joins the network namespace of `seed`, a scheduled job. `seed` keeps
+/// its unit whatever its `scale:` is, so the `Network=` line names that unit.
+#[test]
+fn a_job_joins_the_network_of_a_scheduled_job_whatever_its_scale() {
+	for scale in ["", "    scale: 0\n"] {
+		let yaml = format!(
+			"jobs:\n  seed:\n    image: alpine\n{scale}    triggers:\n      schedule:\n        - '0 3 * * *'\n  report:\n    image: alpine\n    network_mode: service:seed\n    triggers:\n      schedule:\n        - '0 4 * * *'\n"
+		);
+		let out = export(&yaml);
+		let report = unit(&out, "proj-report.container");
+		assert!(
+			report.lines().any(|l| l == "Network=proj-seed.container"),
+			"{report}"
+		);
+		assert!(report.contains("After=proj-seed.service"), "{report}");
+		assert!(!warned(&out, "scaled to 0"), "{:?}", out.warnings);
+	}
+}
+
+/// `report` names `seed`, a scheduled job, as its IPC donor. `export` does not
+/// validate, so this is the unit writer's own answer: it names no container for
+/// a job, and the flag is not written.
+#[test]
+fn a_job_namespace_flag_never_names_another_jobs_container() {
+	let yaml = "\
+jobs:
+  seed:
+    image: alpine
+    triggers:
+      schedule:
+        - '0 3 * * *'
+  report:
+    image: alpine
+    ipc: service:seed
+    triggers:
+      schedule:
+        - '0 4 * * *'
+";
+	let out = export(yaml);
+	let report = unit(&out, "proj-report.container");
+	assert!(!report.contains("--ipc="), "{report}");
+}

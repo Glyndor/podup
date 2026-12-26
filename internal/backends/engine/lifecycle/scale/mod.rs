@@ -325,6 +325,7 @@ impl Engine {
 			.map_err(ComposeError::Podman)?;
 		Ok(entries
 			.into_iter()
+			.filter(|e| e.is_podup_container())
 			.flat_map(|e| e.names)
 			.map(|raw| raw.trim_start_matches('/').to_string())
 			.collect())
@@ -371,6 +372,18 @@ impl Engine {
 		Ok(group_by_service(entries))
 	}
 
+	/// The running containers of the project grouped by their service, without
+	/// the one-off containers `run` creates. A replica that is stopped or
+	/// exited is left out, so a watch action that restarts or recreates the
+	/// replicas of a service does not start a container the user stopped.
+	pub(crate) async fn live_running_service_replicas(
+		&self,
+	) -> Result<std::collections::HashMap<String, Vec<String>>> {
+		let mut entries = self.project_container_entries().await?;
+		entries.retain(|entry| !is_one_off(entry) && entry.state.eq_ignore_ascii_case("running"));
+		Ok(group_by_service(entries))
+	}
+
 	/// Every container the project owns, in one listing.
 	pub(crate) async fn project_container_entries(
 		&self,
@@ -381,10 +394,15 @@ impl Engine {
 			"{API_PREFIX}/containers/json?all=true&filters={}",
 			self.project_label_filter_encoded(),
 		);
-		self.client
+		let mut entries = self
+			.client
 			.get_json::<Vec<crate::libpod::types::container::ContainerListEntry>>(&path)
 			.await
-			.map_err(ComposeError::Podman)
+			.map_err(ComposeError::Podman)?;
+		// A container started from an image podup built carries the image's
+		// labels, so it looks like a container of the project without being one.
+		entries.retain(|entry| entry.is_podup_container());
+		Ok(entries)
 	}
 
 	/// The bulk project listing ([`Self::live_project_replicas`]) with each
@@ -447,7 +465,7 @@ impl Engine {
 			// HTTP 500; dropping the stopped replicas here is what kept the
 			// per-service `running_replica_names` helper silent on a mixed
 			// listing (#1250).
-			if !entry.state.eq_ignore_ascii_case("running") {
+			if !entry.state.eq_ignore_ascii_case("running") || !entry.is_podup_container() {
 				continue;
 			}
 			let Some(service) = entry.labels.get("podup.service") else {

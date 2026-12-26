@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::io::Write;
 
 use futures_util::StreamExt;
@@ -10,6 +9,9 @@ use crate::engine::lifecycle::RunOptions;
 use crate::engine::write_frame;
 use crate::engine::Engine;
 use crate::libpod::API_PREFIX;
+use crate::ui::progress::{delegate, Stop};
+
+mod signals;
 
 use super::init_service::init_service;
 use super::{finish_run, merge_run_environment, overrides};
@@ -38,6 +40,23 @@ impl Engine {
 	/// the exit-code wait, so there is no code to carry. A stream that ends after
 	/// the container has stopped is treated as finished, whether or not its body
 	/// was terminated properly, and the exit code is reported as usual.
+	///
+	/// A SIGINT or SIGTERM received while the run waits for its container is
+	/// passed on to the container. The engine answering that the container is not
+	/// running, or is gone, is retried until the run ends. Any other refusal is
+	/// retried up to a fixed number of tries and then given up, with a warning on
+	/// the output, and the run ends with the container's own result. A signal
+	/// still not delivered when the container's result is known ends the run with
+	/// 130 for SIGINT or 143 for SIGTERM, unless the run itself failed, which keeps
+	/// its own error. A signal that arrives during the cleanup is not passed on
+	/// and does not change the result.
+	///
+	/// A signal that arrives while the container is being created, and the create
+	/// fails, prints the create's error and ends the run with the signal's status,
+	/// 130 or 143, not with that error. An error of the session after the container
+	/// ran that is not a [`ComposeError::RunExited`] keeps its own error, whatever
+	/// signal is waiting; a [`ComposeError::RunExited`] code is replaced by the
+	/// signal's status when the signal was not delivered, as above.
 	pub async fn run(
 		&self,
 		file: &ComposeFile,
@@ -74,9 +93,9 @@ impl Engine {
 		// and only when stdin is actually a terminal, so a script or a pipeline
 		// keeps the streaming path it has always had, unchanged.
 		let want_tty = crate::engine::terminal::wants_interactive_run(no_tty, detach);
-		// `--env-file` and `-l/--label` are carried on the engine (not
-		// `RunOverrides`) to keep the public struct frozen.
-		let env_files = self.run_env_files.clone();
+		// `-l/--label` is carried on the engine (not `RunOverrides`) to keep the
+		// public struct frozen. The `--env-file` list is read where the environment
+		// is resolved, not here.
 		let labels = self.run_labels.clone();
 		let service = file
 			.services
@@ -96,6 +115,24 @@ impl Engine {
 		// Reject any bad volume/network/container name before creating anything
 		// (the run path pre-creates the project networks below).
 		self.validate_object_names(file)?;
+
+		// `x-podman-pod`: a run that would replace a stale pod is refused before the
+		// dependencies are started, and before anything is pulled or created. Same
+		// pre-flight as `up`: `run --no-deps` reaches the pod without it, and would
+		// otherwise build the pod from a file whose services disagree on its network
+		// mode.
+		let pod_ports = if file.podman_pod().map_err(ComposeError::Unsupported)? {
+			crate::engine::pod::validate_pod_or_refuse(file).map_err(ComposeError::Unsupported)?;
+			let ports: Vec<Vec<crate::ports::ParsedPort>> = file
+				.services
+				.values()
+				.map(|s| crate::ports::parse_ports(&s.ports))
+				.collect::<crate::error::Result<Vec<_>>>()?;
+			self.refuse_stale_pod(file, &ports).await?;
+			Some(ports)
+		} else {
+			None
+		};
 
 		// Compose `run` brings up the service's `depends_on` services first (and
 		// waits on their conditions), unless `--no-deps` is given. The service
@@ -153,11 +190,8 @@ impl Engine {
 				.push(crate::compose::types::VolumeMount::Short(v));
 		}
 		// `-l/--label` adds ad-hoc labels to the one-off container, merged over the
-		// service's own labels in compose `KEY=VALUE` list form.
-		// Every one-off container says so, which is what keeps `--remove-orphans`
-		// from taking it for a service the file no longer defines.
-		let mut labels = labels;
-		labels.push("podup.oneoff=true".to_string());
+		// service's own labels in compose `KEY=VALUE` list form. The one-off marker
+		// is not one of them: `create_container` writes it on this container alone.
 		{
 			let mut list: Vec<String> = run_service
 				.labels
@@ -168,23 +202,18 @@ impl Engine {
 			list.extend(labels);
 			run_service.labels = crate::compose::types::Labels::List(list);
 		}
-		// Layer the run container's environment by precedence, matching
-		// `docker compose run --env-file`: global `--env-file` contents are the
-		// lowest layer, the service's own `environment:` overrides them, and `-e`
-		// overrides win over both.
-		let env_file_vars = if env_files.is_empty() {
-			HashMap::new()
-		} else {
-			crate::env_file::load_env_files(&env_files, &self.base_dir)?
-		};
+		// Layer the run container's environment by precedence: the service's own
+		// `environment:`, then the `--env-from-file` values, then `-e`, where a later
+		// duplicate wins. The `--env-file` list is not a layer of the container: it
+		// interpolates the compose file and the `env_file:` entries, and a bare key
+		// reads it, so its values reach the container only through those.
 		// `--env-from-file` values sit above the service's `environment:` and
 		// below `-e`, so they go ahead of the `-e` entries, where a later
 		// duplicate wins.
 		let env_overrides =
 			super::environment::with_env_from_files(&self.run_env_from_files, env_overrides)?;
-		if !env_file_vars.is_empty() || !env_overrides.is_empty() {
+		if !env_overrides.is_empty() {
 			run_service.environment = crate::compose::types::EnvVars::List(merge_run_environment(
-				env_file_vars,
 				run_service.environment.to_map(),
 				env_overrides,
 			));
@@ -222,7 +251,7 @@ impl Engine {
 		};
 		crate::ui::progress::begin(self.run_resources(file, &run_service, image_missing));
 		let prepared = async {
-			self.acquire_service_image(service_name, &run_service, file)
+			self.acquire_service_image(service_name, &run_service, file, true)
 				.await?;
 			// Ensure the project networks exist (compose `run` brings them up like
 			// `up` does); the service may reference the synthesized `default`
@@ -257,21 +286,11 @@ impl Engine {
 				service_name,
 			))
 			.await?;
-			// `x-podman-pod`: ensure the pod exists with the current hash. A run
-			// container joins the same pod as the project's `up` would.
-			if file.podman_pod().map_err(ComposeError::Unsupported)? {
-				// Same pre-flight as `up`: `run --no-deps` reaches the pod
-				// without it, and would otherwise build the pod from a file
-				// whose services disagree on its network mode.
-				crate::engine::pod::validate_pod_or_refuse(file)
-					.map_err(ComposeError::Unsupported)?;
-				let pod_ports: Vec<Vec<crate::ports::ParsedPort>> = file
-					.services
-					.values()
-					.map(|s| crate::ports::parse_ports(&s.ports))
-					.collect::<crate::error::Result<Vec<_>>>()?;
-				// `run` creates one fresh container, so a recreated pod changes nothing here.
-				self.ensure_pod(file, &pod_ports).await?;
+			// `x-podman-pod`: the pod exists with the current hash, as checked above,
+			// so this creates it or leaves it as it is. A run container joins the same
+			// pod as the project's `up` would.
+			if let Some(pod_ports) = &pod_ports {
+				self.ensure_pod(file, pod_ports).await?;
 			}
 
 			// Refuse to clobber a pre-existing container of the same name (data-loss
@@ -292,6 +311,12 @@ impl Engine {
 		// below leaves no hidden cursor either.
 		crate::ui::progress::end();
 		prepared?;
+		// The run holds its signals from here to its cleanup, so none of them
+		// ends podup with the container left behind. They are passed on to the
+		// container while the run waits for it; one that nothing has read when
+		// this claim is dropped ends the process then.
+		let mut signals =
+			delegate(&[Stop::Interrupt, Stop::Terminate]).map_err(ComposeError::Io)?;
 
 		let pre_start = self
 			.run_pre_start(
@@ -318,9 +343,15 @@ impl Engine {
 		// handed to the create so the label it carries and the environment it
 		// is created with describe the same snapshot.
 		let env = self.effective_env(&run_service)?;
-		let created = self
-			.create_container(&run_name, service_name, &run_service, file, &env)
-			.await?;
+		// Every one-off container carries the one-off marker, which keeps
+		// `--remove-orphans` from taking it for a service the file no longer defines.
+		let created = match self
+			.create_container(&run_name, service_name, &run_service, file, &env, true)
+			.await
+		{
+			Ok(created) => created,
+			Err(error) => return Err(signals::creation_error(error, &mut signals)),
+		};
 		// A rejected ownership check or failed create grants no cleanup rights.
 		// Never delete by name: another container may have taken it meanwhile.
 		let created_id = created
@@ -358,14 +389,17 @@ impl Engine {
 		// in both directions, which the request/response client cannot give it.
 		// Same shape `exec` uses.
 		if want_tty {
-			return self.finish_interactive_run(&run_name, rm, &rm_path).await;
+			// In raw mode Ctrl-C reaches the container as a keystroke; this
+			// covers a signal sent to podup.
+			let session = self.finish_interactive_run(&run_name, rm, &rm_path);
+			return self.forward_signals(&run_name, &mut signals, session).await;
 		}
 
 		// Stream logs and wait for the exit code. Any failure on this path also
 		// triggers the --rm cleanup below, so a failed stream/wait never leaks the
 		// running container either. The wait result is captured before cleanup so a
 		// failed wait surfaces as an error rather than masked as a successful run.
-		let outcome: Result<i64> = async {
+		let streamed = async {
 			let logs_path = format!(
 				"{API_PREFIX}/containers/{}/logs?follow=true&stdout=true&stderr=true",
 				crate::libpod::urlencoded(&run_name),
@@ -392,13 +426,15 @@ impl Engine {
 				while let Some(msg) = log_stream.next().await {
 					match msg {
 						Ok(crate::libpod::LogOutput::StdOut { message }) => {
-							let _ = write_frame(&mut out, &message);
-							let _ = out.flush();
+							if !copy_log_frame(&mut out, &message)? {
+								break;
+							}
 						}
 						Ok(crate::libpod::LogOutput::StdErr { message }) => {
 							let mut err = std::io::stderr().lock();
-							let _ = write_frame(&mut err, &message);
-							let _ = err.flush();
+							if !copy_log_frame(&mut err, &message)? {
+								break;
+							}
 						}
 						// This arm used to abort the run. A lost chunked terminator
 						// is indistinguishable at the transport layer from a real
@@ -435,8 +471,10 @@ impl Engine {
 				.post_empty_json_unbounded::<i64>(&wait_path)
 				.await
 				.map_err(ComposeError::Podman)
-		}
-		.await;
+		};
+		let outcome: Result<i64> = self
+			.forward_signals(&run_name, &mut signals, streamed)
+			.await;
 
 		let cleanup = if rm {
 			self.client.delete_ok(&rm_path).await
@@ -445,6 +483,21 @@ impl Engine {
 		};
 
 		finish_run(&run_name, outcome, cleanup)
+	}
+}
+
+/// Write one frame of a `run` log stream and flush it.
+///
+/// `Ok(false)` means the reader of the pipe has closed it, so the rest of the
+/// output has nowhere to go and the caller stops copying. The run still waits
+/// for its container and removes it, which is why this does not exit the
+/// process the way `settle` does for the printers. A full disk or any other
+/// failure is an error: the output the caller asked for cannot be delivered.
+fn copy_log_frame<W: Write>(out: &mut W, bytes: &[u8]) -> Result<bool> {
+	match write_frame(out, bytes).and_then(|()| out.flush()) {
+		Ok(()) => Ok(true),
+		Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(false),
+		Err(e) => Err(ComposeError::Io(e)),
 	}
 }
 
@@ -458,6 +511,15 @@ impl Engine {
 #[cfg(unix)]
 mod stream_end_tests;
 
+/// A stale pod refuses `run` before the service's dependencies are created.
+#[cfg(test)]
+#[cfg(unix)]
+mod stale_pod_tests;
+
+/// The write of one log frame, and what a closed reader and a full disk mean.
+#[cfg(test)]
+mod copy_frame_tests;
+
 /// The board `run` opens over the networks and image it reports before the
 /// container's own output takes over (#1671).
 #[cfg(all(test, unix))]
@@ -467,6 +529,22 @@ mod board_tests;
 #[cfg(all(test, unix))]
 mod volumes_tests;
 
+/// The signals of a one-off `run` reach its container.
+#[cfg(all(test, unix))]
+mod signal_tests;
+
+/// The `--env-file` list of a one-off `run` is not a source of its environment.
+#[cfg(all(test, unix))]
+mod env_file_tests;
+
 /// `run` with the name of a job.
 #[cfg(all(test, unix))]
 mod job_tests;
+
+/// `run` rebuilds a service whose `pull_policy` is `build`.
+#[cfg(all(test, unix))]
+mod pull_policy_build_tests;
+
+/// A detached one-off `run` of a service carries the one-off marker.
+#[cfg(all(test, unix))]
+mod oneoff_label_tests;

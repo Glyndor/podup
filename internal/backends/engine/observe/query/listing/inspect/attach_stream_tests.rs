@@ -52,6 +52,29 @@ fn a_character_split_across_two_frames_arrives_whole() {
 	assert_eq!(out, euro, "the character arrives whole");
 }
 
+/// Output with no newline reaches the caller when its frame is written, not
+/// when the attach ends: a prompt that waits for input must be shown while the
+/// stream is still open. The sink here holds bytes until it is flushed, as a
+/// buffered stdout does.
+#[test]
+fn a_frame_without_a_newline_is_flushed_when_it_is_written() {
+	let mut out = std::io::BufWriter::new(Vec::new());
+	let mut err: Vec<u8> = Vec::new();
+	write_attach_frame(
+		&mut out,
+		&mut err,
+		LogOutput::StdOut {
+			message: Bytes::from_static(b"Password: "),
+		},
+	)
+	.expect("the write succeeds");
+	assert_eq!(
+		out.get_ref(),
+		b"Password: ",
+		"the prompt reached the sink without waiting for a newline"
+	);
+}
+
 /// stderr goes to stderr.
 #[test]
 fn a_stderr_frame_goes_to_stderr() {

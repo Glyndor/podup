@@ -60,7 +60,9 @@ fn host_with_service_replicas(service: &str, replicas: &[(&str, &str)]) -> FakeP
 		replicas
 			.iter()
 			.map(|(name, _)| {
-				format!(r#"{{"Names":["/{name}"],"Labels":{{"podup.service":"{service}"}}}}"#)
+				format!(
+					r#"{{"Names":["/{name}"],"Labels":{{"podup.service":"{service}","podup.config-hash":"h"}}}}"#
+				)
 			})
 			.collect::<Vec<_>>()
 			.join(",")

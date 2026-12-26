@@ -26,7 +26,7 @@ pub(crate) fn effective_env(
 
 	let entries = service.env_file.to_entries();
 	let env_file_vars = if !entries.is_empty() {
-		env_file::load_env_file_entries_for(&entries, base_dir, &environment.to_map())?
+		env_file::load_env_file_entries_for(&entries, base_dir, &environment.to_map(), env_files)?
 	} else {
 		HashMap::new()
 	};

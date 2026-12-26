@@ -165,3 +165,71 @@ fn short_budgets_keep_the_systemd_default() {
 	assert!(!c.contains("TimeoutStopSec"), "{c}");
 	assert!(!c.contains("TimeoutStartSec"), "{c}");
 }
+
+/// A restart policy with no maximum keeps restarting, so systemd's start rate
+/// limit (five starts in ten seconds) is turned off in `[Unit]`, and a second
+/// is left between restarts.
+#[test]
+fn an_unbounded_restart_policy_turns_the_start_limit_off() {
+	for (fragment, expected) in [
+		("restart: always", "always"),
+		("restart: unless-stopped", "always"),
+		("restart: on-failure", "on-failure"),
+		(
+			"deploy:\n      restart_policy:\n        condition: any\n",
+			"always",
+		),
+	] {
+		let yaml = format!("services:\n  s:\n    image: x\n    {fragment}\n");
+		let file = parse_str(&yaml).unwrap();
+		let out = generate_at(&file, "p", std::path::Path::new("/srv/app"));
+		let c = &unit_named(&out, "p-s.container").contents;
+		let unit = c.find("[Unit]").expect("a [Unit] section");
+		let container = c.find("[Container]").expect("a [Container] section");
+		let at = c
+			.find("StartLimitIntervalSec=0\n")
+			.unwrap_or_else(|| panic!("{fragment}: no start limit in:\n{c}"));
+		assert!(
+			unit < at && at < container,
+			"{fragment}: outside [Unit] in:\n{c}"
+		);
+		assert!(c.contains("RestartSec=1\n"), "{fragment}: {c}");
+		assert!(
+			c.contains(&format!("Restart={expected}\n")),
+			"{fragment}: {c}"
+		);
+	}
+}
+
+/// `on-failure:3` allows three restarts over the life of the unit. systemd
+/// counts the first start too, and without a window nothing resets the count,
+/// so the burst is one more than the maximum and the interval is infinite.
+#[test]
+fn a_restart_maximum_without_a_window_is_counted_over_the_life_of_the_unit() {
+	for fragment in [
+		"restart: on-failure:3",
+		"deploy:\n      restart_policy:\n        condition: on-failure\n        max_attempts: 3\n",
+	] {
+		let yaml = format!("services:\n  s:\n    image: x\n    {fragment}\n");
+		let file = parse_str(&yaml).unwrap();
+		let out = generate_at(&file, "p", std::path::Path::new("/srv/app"));
+		let c = &unit_named(&out, "p-s.container").contents;
+		assert!(c.contains("StartLimitBurst=4\n"), "{fragment}: {c}");
+		assert!(
+			c.contains("StartLimitIntervalSec=infinity\n"),
+			"{fragment}: {c}"
+		);
+		assert!(!c.contains("StartLimitIntervalSec=0\n"), "{fragment}: {c}");
+	}
+}
+
+/// `restart: no` restarts nothing, so no start limit is written for it.
+#[test]
+fn a_policy_that_never_restarts_writes_no_start_limit() {
+	let yaml = "services:\n  s:\n    image: x\n    restart: \"no\"\n";
+	let file = parse_str(yaml).unwrap();
+	let out = generate_at(&file, "p", std::path::Path::new("/srv/app"));
+	let c = &unit_named(&out, "p-s.container").contents;
+	assert!(c.contains("Restart=no\n"), "{c}");
+	assert!(!c.contains("StartLimit"), "{c}");
+}

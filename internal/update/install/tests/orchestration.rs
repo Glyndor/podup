@@ -1,3 +1,4 @@
+use super::super::backup::backup_path;
 use super::super::*;
 #[test]
 fn install_at_replaces_contents() {
@@ -104,8 +105,8 @@ fn the_swap_keeps_a_restrictive_target_mode() {
 /// #1360 (L5): `install_at` keeps the old in-place semantics, where the
 /// target is replaced atomically. The L5 swap path adds a `move_target_aside`
 /// *before* `install_at`, but the public surface (`install_at`) is the
-/// building block tested here. The new `.old` sibling should not leak
-/// to a directory that did not previously have one: the `.old` belongs
+/// building block tested here. The new backup sibling should not leak
+/// to a directory that did not previously have one: the backup belongs
 /// to the L5 caller, not to `install_at`.
 #[test]
 fn install_at_does_not_leave_an_old_sibling() {
@@ -113,10 +114,10 @@ fn install_at_does_not_leave_an_old_sibling() {
 	let target = dir.path().join("podup");
 	std::fs::write(&target, b"old").unwrap();
 	install_at(&target, b"new").unwrap();
-	let old_sibling = dir.path().join("podup.old");
+	let old_sibling = backup_path(&target);
 	assert!(
 		!old_sibling.exists(),
-		"install_at must not create a .old sibling; that is the L5 caller's job"
+		"install_at must not create the backup sibling; that is the L5 caller's job"
 	);
 }
 /// #1367 (L5): the chmod-0000 case the issue's test plan calls out. A binary
@@ -157,9 +158,9 @@ fn install_binary_rolls_back_when_the_target_is_unreadable() {
 		b"the previous binary",
 		"the rollback must put the previous binary back at the target"
 	);
-	// The .old sibling is consumed by the rollback.
+	// The backup sibling is consumed by the rollback.
 	assert!(
 		!backup.exists(),
-		"the .old sibling is consumed by the rollback"
+		"the backup sibling is consumed by the rollback"
 	);
 }

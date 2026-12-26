@@ -1,4 +1,4 @@
-use super::ChunkPrinter;
+use super::{emit, ChunkPrinter};
 
 /// Feeds `payload` to a printer in two frames cut at `cut` and returns what
 /// would have been printed on stdout, in order.
@@ -60,4 +60,32 @@ fn genuinely_invalid_bytes_keep_the_replacement_character() {
 		p.stdout_text(b"a\xffb\n").as_deref(),
 		Some("web-1 | a\u{fffd}b\n")
 	);
+}
+
+/// A piece of output with no newline reaches the sink when it is emitted, so a
+/// prompt is shown while the attach is still waiting for more.
+#[test]
+fn a_piece_without_a_newline_is_flushed_when_it_is_emitted() {
+	let mut sink = std::io::BufWriter::new(Vec::new());
+	emit(&mut sink, Some("web-1 | Password: ".to_string())).expect("the write succeeds");
+	assert_eq!(sink.get_ref(), b"web-1 | Password: ");
+}
+
+/// Nothing to print writes nothing.
+#[test]
+fn nothing_to_print_writes_nothing() {
+	let mut sink: Vec<u8> = Vec::new();
+	emit(&mut sink, None).expect("nothing to write");
+	assert!(sink.is_empty());
+}
+
+/// A character that is cut off when the stream ends is printed as the replacement
+/// character, with the tag, rather than dropped.
+#[test]
+fn a_character_cut_off_at_the_end_of_the_stream_prints_as_the_replacement_character() {
+	let mut p = ChunkPrinter::new("web-1");
+	// The first byte of U+20AC: the rest never arrives.
+	assert_eq!(p.stdout_text(&[0xe2]), None);
+	let rest = p.out.finish();
+	assert_eq!(p.tagged(rest).as_deref(), Some("web-1 | \u{fffd}"));
 }

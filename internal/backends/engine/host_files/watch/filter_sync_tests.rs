@@ -19,6 +19,7 @@ use super::{RuleEntry, RuleShape, WatchState};
 
 fn entry(root: &Path, ignore: &[&str], include: &[&str]) -> RuleEntry {
 	RuleEntry {
+		running: true,
 		service_name: "web".to_string(),
 		container_name: "proj-web-1".to_string(),
 		rule: WatchRule {
@@ -34,6 +35,7 @@ fn entry(root: &Path, ignore: &[&str], include: &[&str]) -> RuleEntry {
 		build_context_patterns: Vec::new(),
 		mounts: Arc::new(Vec::new()),
 		shape: RuleShape::Directory,
+		uploads: Default::default(),
 	}
 }
 
@@ -81,6 +83,8 @@ async fn upload(ignore: &[&str], include: &[&str]) -> Vec<String> {
 		ensured: HashSet::new(),
 		legacy_ignored_warned: HashSet::new(),
 		legacy_included_warned: HashSet::new(),
+		link_skip_warned: HashSet::new(),
+		lock_per_action: false,
 	};
 	let mut done = HashSet::new();
 	engine

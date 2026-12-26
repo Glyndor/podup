@@ -18,6 +18,28 @@ mod spec;
 pub(crate) use required_source::ensure_required_bind_sources;
 use spec::{access_opts, extend_bind_opts_str, extend_volume_opts_str, parse_volume_string};
 
+/// Whether a service mounts a host path written relative to the project
+/// directory. Such a path resolves against the directory the project runs from,
+/// so the same definition mounts other files when it runs from another one.
+pub(crate) fn has_relative_bind(service: &Service) -> bool {
+	service.volumes.iter().any(|mount| {
+		let source = match mount {
+			VolumeMount::Short(spec) => parse_volume_string(spec)
+				.and_then(|(host, _)| host)
+				.and_then(|host| host.source),
+			VolumeMount::Long {
+				volume_type: VolumeType::Bind,
+				source,
+				..
+			} => source.clone(),
+			VolumeMount::Long { .. } => None,
+		};
+		source.is_some_and(|src| {
+			!src.is_empty() && !(Path::new(&src).is_absolute() || src.starts_with('~'))
+		})
+	})
+}
+
 /// What `ensure_bind_source` decided at the host-source path.
 ///
 /// The defect this guards against printed a warning without changing

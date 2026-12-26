@@ -8,11 +8,13 @@ mod health;
 mod image_unit_suffix;
 mod mount_colon;
 mod network;
+mod pod_validation;
 mod pull_policy;
 #[cfg(unix)]
 pub(in crate::backends::quadlet) mod real_env;
 mod secret_separators;
 mod units;
+mod zero_replicas;
 
 pub(super) use exec::podman_argv::assert_argv_has_no_token;
 
