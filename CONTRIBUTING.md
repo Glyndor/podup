@@ -72,6 +72,7 @@ CI is split by responsibility rather than gathered in one file:
 | `dco.yml`, `line-limit.yml`, `workflow-lint.yml` | one rule each |
 | `main-guard.yml` | `develop-only`: only the release pull request can target `main` |
 | `release.yml` | the release checks, signed binaries and packages, GitHub Release; run by hand with `dry_run` it signs with a throwaway key, makes no attestation and publishes nothing (a tag already published is refused) |
+| `update-from-previous.yml` | after a release is published, the release before it updates to it with `podup update` on Linux, macOS and Windows; a failed leg opens or updates one issue |
 | `audit.yml` | `cargo audit` and `cargo deny` on pull requests, in the merge queue and daily; a scheduled run that fails opens an issue |
 | `commit-hygiene.yml` | the commit identity, the secret scan and the pinned values |
 | `supply-chain.yml` | the SBOM and the license attribution, generated when the dependencies or their configuration change |

@@ -104,6 +104,7 @@ while IFS= read -r f; do
 		.github/workflows/reusable-shell-ci.yml) ;;
 		.github/workflows/reusable-workflow-lint.yml) ;;
 		.github/workflows/supply-chain.yml) ;;
+		.github/workflows/update-from-previous.yml) ;;
 		.github/workflows/windows-arm64.yml) ;;
 		.github/workflows/workflow-lint.yml) ;;
 		*) no "$f" ;;

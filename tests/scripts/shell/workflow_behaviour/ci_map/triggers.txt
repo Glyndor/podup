@@ -57,6 +57,7 @@
 .github/scripts/release/seal-hardening.sh	debian-build,lint-shell
 .github/scripts/release/sign-requirements.txt	asset-contract,debian-build,lint-shell
 .github/scripts/release/sign.py	asset-contract,debian-build,lint-shell
+.github/scripts/release/update-from-previous.sh	debian-build,lint-shell
 .github/scripts/release/verify-provenance.sh	debian-build,lint-shell
 .github/scripts/release/verify-release-assets.py	debian-build
 .github/scripts/release/verify-signatures.sh	debian-build,lint-shell
@@ -111,6 +112,7 @@
 .github/workflows/reusable-stop-on-failure.yml	lint-shell
 .github/workflows/reusable-workflow-lint.yml	lint-shell
 .github/workflows/supply-chain.yml	supply-chain
+.github/workflows/update-from-previous.yml	-
 .github/workflows/windows-arm64.yml	windows-arm64
 .github/workflows/workflow-lint.yml	lint-shell
 .gitignore	-
@@ -274,6 +276,7 @@ tests/scripts/shell/workflow_behaviour/rust-build-inputs.test.sh	debian-build,li
 tests/scripts/shell/workflow_behaviour/rust-ci-inputs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/rust-gate.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/stop-on-failure.test.sh	debian-build,lint-shell
+tests/scripts/shell/install/update-from-previous.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/workflow-lint-inputs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/write-token-jobs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_lint/*	debian-build,lint-shell
