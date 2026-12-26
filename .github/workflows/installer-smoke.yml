@@ -1,0 +1,110 @@
+name: Installer smoke test
+
+# Runs install.ps1 for real on a Windows runner: the latest published release is
+# downloaded, its signature and checksum are checked, and the installed binary
+# runs. A second run over the same folder covers the upgrade path. The
+# refusal step puts a Microsoft Store style python3.exe first on PATH and
+# requires the installer to stop with its own message, leaving nothing behind.
+#
+# Only a change to install.ps1 or to this file starts it; workflow_dispatch
+# runs it by hand. It holds no secret: the token is the run's own, read-only.
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+    paths:
+      - "install.ps1"
+      - ".github/workflows/installer-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancels superseded pull_request runs only; see asset-contract.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  install:
+    name: install.ps1 with Windows PowerShell 5.1
+    runs-on: windows-latest
+    # Bound: a run downloads a few megabytes and takes minutes; twenty minutes is the cap, not the expectation.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: Install pinned cryptography
+        # The installer verifies the release signature with python and the
+        # 'cryptography' package; the versions and hashes come from the manifest
+        # the release signing uses.
+        shell: powershell
+        run: python -m pip install --quiet --require-hashes -r .github/scripts/release/sign-requirements.txt
+      - name: Put a Microsoft Store style python3.exe first on PATH
+        # Windows ships python3.exe as an alias to the Store. It writes to stderr
+        # and exits 9009, which is what the installer has to step over.
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'store-alias'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          $source = @'
+          public static class StoreAlias {
+              public static int Main(string[] args) {
+                  System.Console.Error.WriteLine("Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from Settings > Apps > Advanced app settings > App execution aliases.");
+                  return 9009;
+              }
+          }
+          '@
+          Add-Type -TypeDefinition $source -OutputAssembly (Join-Path $dir 'python3.exe') -OutputType ConsoleApplication
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $dir
+      - name: Install the latest release into a temporary folder
+        shell: powershell
+        env:
+          PODUP_INSTALL_DIR: ${{ runner.temp }}\podup-install
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run the installed podup
+        shell: powershell
+        env:
+          PODUP_INSTALL_DIR: ${{ runner.temp }}\podup-install
+        run: |
+          & "$env:PODUP_INSTALL_DIR\podup.exe" version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upgrade over the existing install
+        shell: powershell
+        env:
+          PODUP_INSTALL_DIR: ${{ runner.temp }}\podup-install
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:PODUP_INSTALL_DIR\podup.exe" version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Refuse with only the Store alias, and leave nothing installed
+        # PATH is cut to the alias and System32, so no working python is found.
+        shell: powershell
+        env:
+          PODUP_INSTALL_DIR: ${{ runner.temp }}\podup-refused
+        run: |
+          $env:PATH = "$(Join-Path $env:RUNNER_TEMP 'store-alias');$env:SystemRoot\System32"
+          # The installer's refusal goes to stderr, which Stop would end the step on, so the
+          # call runs at Continue and its whole output is captured, printed and checked.
+          $ErrorActionPreference = 'Continue'
+          $output = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File install.ps1 2>&1
+          $code = $LASTEXITCODE
+          $text = ($output | Out-String)
+          Write-Host $text
+          if ($code -ne 1) { throw "Expected the installer to exit 1, got $code." }
+          if ($text -notmatch 'Tried: python3 exited with code 9009') { throw 'The refusal does not say that python3 was tried and refused.' }
+          if (Test-Path -LiteralPath $env:PODUP_INSTALL_DIR) { throw 'The installer left a folder behind.' }
+          # The wrapper ends a step with the last $LASTEXITCODE, which is the refusal's 1 here.
+          exit 0
