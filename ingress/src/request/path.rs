@@ -126,12 +126,21 @@ pub fn parse(target: &str) -> Result<Target, Refusal> {
 	})
 }
 
-/// Whether some non-empty pair has the name of an earlier pair, the name being read by `name`.
+/// Whether some non-empty pair has the name of an earlier pair, the name being read by `name`. A name with a `[` is a
+/// list key: a plain name `a` repeats a bracketed name whose text before its first `[` is `a` (`a[]`, `a[0]`), but two
+/// bracketed names repeat only when their whole text is equal, as a form sends a list as `a[x]=1&a[y]=2`.
 fn repeats<'a>(pairs: impl Iterator<Item = &'a str>, name: fn(&str) -> Vec<u8>) -> bool {
-	let mut seen: HashSet<Vec<u8>> = HashSet::new();
-	pairs
-		.filter(|pair| !pair.is_empty())
-		.any(|pair| !seen.insert(name(pair)))
+	let (mut seen, mut slots) = (HashSet::<Vec<u8>>::new(), HashSet::<Vec<u8>>::new());
+	pairs.filter(|pair| !pair.is_empty()).any(|pair| {
+		let name = name(pair);
+		let slot = name.split(|b| *b == b'[').next().unwrap_or_default();
+		if slot.len() == name.len() {
+			slots.contains(slot) || !seen.insert(name)
+		} else {
+			slots.insert(slot.to_vec());
+			seen.contains(slot) || !seen.insert(name)
+		}
+	})
 }
 
 /// The name of a pair under readings (a) and (b): what stands before its first raw `=`, decoded, with `+` as a space.
@@ -143,11 +152,7 @@ fn raw_name(pair: &str) -> Vec<u8> {
 /// The name of a pair under reading (c): the pair decoded whole, then what stands before its first `=`.
 fn whole_name(pair: &str) -> Vec<u8> {
 	let decoded = decode(pair.replace('+', " ").as_bytes()).0;
-	let end = decoded
-		.iter()
-		.position(|b| *b == b'=')
-		.unwrap_or(decoded.len());
-	decoded[..end].to_vec()
+	Vec::from(decoded.split(|b| *b == b'=').next().unwrap_or_default())
 }
 
 /// Decodes every `%XX` once. A `%` without two hex digits stays as it is and sets the second value.
@@ -706,17 +711,15 @@ impl Target {
 	/// (b) split on `&` and `;`; the same name;
 	/// (c) split on `&` and `;`; each pair is decoded whole first, and the name is what stands before its first `=`.
 	/// A query with neither `;` nor `%` has the same names under all three, so it is read once, as (a).
+	/// It does not read a separator written as an escape (`%3B`, `%26`), which is part of a value, nor the names a
+	/// framework folds: PHP reads a dot or a space in a name as `_`, and `a[]` and `a[0]` as one slot. Here they differ.
 	pub fn repeated_query(&self) -> bool {
-		let Some(query) = &self.query else {
+		let Some(query) = self.query.as_deref() else {
 			return false;
 		};
-		if repeats(query.split('&'), raw_name) {
-			return true;
-		}
-		if !query.contains([';', '%']) {
-			return false;
-		}
-		repeats(query.split(['&', ';']), raw_name) || repeats(query.split(['&', ';']), whole_name)
+		repeats(query.split('&'), raw_name)
+			|| (query.contains([';', '%']) && repeats(query.split(['&', ';']), raw_name))
+			|| (query.contains([';', '%']) && repeats(query.split(['&', ';']), whole_name))
 	}
 }
 
