@@ -706,6 +706,8 @@ dependencies = [
  "podup",
  "podup-egress",
  "podup-ingress",
+ "podup-yaml",
+ "yaml_serde",
 ]
 
 [[package]]

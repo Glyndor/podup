@@ -16,6 +16,7 @@ mod events_tests;
 mod loader_ignored_tests;
 mod loader_tests;
 mod random_tests;
+mod triggers;
 mod typed_models;
 mod typed_tests;
 mod value_core_tests;
@@ -493,5 +494,41 @@ fn only_the_listed_scalars_change_their_type() {
 			}
 			None => assert_eq!(new, old_kind(text), "{text:?}"),
 		}
+	}
+}
+
+#[test]
+fn the_domain_counts_braces_and_bytes_at_the_limits() {
+	assert!(triggers::in_domain(&"{".repeat(100)));
+	assert!(!triggers::in_domain(&"{".repeat(101)));
+	assert!(triggers::in_domain(&"é".repeat(32_768)));
+	assert!(!triggers::in_domain(&"é".repeat(32_769)));
+	assert_eq!(
+		triggers::judge(&"{".repeat(101), "same", "same"),
+		triggers::Judgement::LeftOut
+	);
+}
+
+#[test]
+fn has_trigger_reads_anchor_names_and_refused_characters() {
+	for text in [
+		"a: &x,1\nb: &x,2\n",
+		"a: [&x 1, &x 2]\n",
+		"a: \"&x\" 1\nb: \"&x\" 2\n",
+		"&x &x",
+		"a: \u{7f}\n",
+		"a: \u{fffe}\n",
+		"a: \u{ffff}\n",
+	] {
+		assert!(triggers::has_trigger(text), "{text:?}");
+	}
+	for text in [
+		"a: & 1\nb: & 2\n",
+		"&x &y",
+		"a: 10\n",
+		"a: 0\n",
+		"a: &x,1\nb: &y,2\n",
+	] {
+		assert!(!triggers::has_trigger(text), "{text:?}");
 	}
 }

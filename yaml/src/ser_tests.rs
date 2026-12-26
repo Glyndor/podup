@@ -322,3 +322,95 @@ fn a_display_that_fails_after_a_bang_is_an_error_not_a_panic() {
 		Err(message.to_owned())
 	);
 }
+
+/// Display writes each of its pieces in turn.
+struct Pieces(&'static [&'static str]);
+
+impl fmt::Display for Pieces {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		for piece in self.0 {
+			formatter.write_str(piece)?;
+		}
+		Ok(())
+	}
+}
+
+impl Serialize for Pieces {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.collect_str(self)
+	}
+}
+
+/// A key that is an enum variant holding a string.
+#[derive(Serialize)]
+enum Key {
+	A(String),
+}
+
+#[test]
+fn a_one_entry_map_with_an_enum_key_matches() {
+	same(&Map {
+		declared: Some(1),
+		entries: vec![(Key::A("x".to_owned()), 1_u8)],
+	});
+}
+
+#[test]
+fn a_two_entry_map_with_a_key_of_three_pieces_matches() {
+	same(&Map {
+		declared: Some(2),
+		entries: vec![(BangXY, 1), (BangXY, 2)],
+	});
+}
+
+#[test]
+fn a_key_of_two_bangs_and_a_tag_matches() {
+	same(&Map {
+		declared: Some(1),
+		entries: vec![(Pieces(&["!", "!x"]), 1)],
+	});
+}
+
+#[test]
+fn a_key_that_writes_nothing_matches() {
+	same(&Map {
+		declared: Some(1),
+		entries: vec![(Pieces(&[]), 1)],
+	});
+}
+
+#[test]
+fn a_key_of_two_pieces_without_a_bang_matches() {
+	same(&Map {
+		declared: Some(1),
+		entries: vec![(Pieces(&["x", "y"]), 1)],
+	});
+}
+
+/// A variant that holds a map of one entry with a plain key.
+#[derive(Serialize)]
+enum HoldingPlain {
+	Holder(Map<&'static str>),
+}
+
+#[test]
+fn a_variant_holding_a_one_entry_map_with_a_plain_key_matches() {
+	same(&HoldingPlain::Holder(Map {
+		declared: Some(1),
+		entries: vec![("k", 1)],
+	}));
+}
+
+/// A failing key after a bang is an error of the map, not a panic.
+#[test]
+fn a_failing_key_of_a_one_entry_map_is_an_error() {
+	let message = "a Display implementation returned an error unexpectedly";
+	assert_eq!(
+		to_value(Map {
+			declared: Some(1),
+			entries: vec![(BangThenFails, 1)],
+		})
+		.map_err(|error| error.to_string()),
+		Err(message.to_owned())
+	);
+}

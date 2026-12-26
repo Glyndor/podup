@@ -200,3 +200,23 @@ fn float32_text_is_that_of_ryu() {
 		same_as_ryu(&mut buffer, n as f32 / 1024.0);
 	}
 }
+
+#[test]
+fn binary_and_octal_spellings_at_the_widths_limit_are_quoted_as_before() {
+	let cases = [
+		format!("0b{}", "1".repeat(128)),
+		format!("0b{}", "1".repeat(129)),
+		format!("0o{}", "7".repeat(42)),
+		format!("0o{}", "7".repeat(43)),
+	];
+	for value in &cases {
+		assert_eq!(root(value), old(value), "the input {value:?}");
+	}
+}
+
+#[test]
+fn prefixes_with_no_digits_or_upper_case_are_written_as_before() {
+	for value in ["0o", "0o8", "0O17", "0B1"] {
+		assert_eq!(root(value), old(value), "the input {value:?}");
+	}
+}
