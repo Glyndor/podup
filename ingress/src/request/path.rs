@@ -20,6 +20,7 @@
 //! - every control byte and the space dropped wherever it stands;
 //! - the trailing control bytes and spaces of each segment dropped;
 //! - the trailing dots of each segment dropped;
+//! - a decoded `?` or `#` ends the path, and the rest of the request is the query string;
 //! - dot segments resolved, with a backslash as a separator, and with `/` as the only separator.
 //!
 //! The two starting readings. A lenient server may cut the `;parameters` of a segment before it decodes the path, or after:
@@ -125,6 +126,35 @@ pub fn parse(target: &str) -> Result<Target, Refusal> {
 	})
 }
 
+/// Whether some non-empty pair has the name of an earlier pair, the name being read by `name`. A name with a `[` is a
+/// list key: a plain name `a` repeats a bracketed name whose text before its first `[` is `a` (`a[]`, `a[0]`), but two
+/// bracketed names repeat only when their whole text is equal, as a form sends a list as `a[x]=1&a[y]=2`.
+fn repeats<'a>(pairs: impl Iterator<Item = &'a str>, name: fn(&str) -> Vec<u8>) -> bool {
+	let (mut seen, mut slots) = (HashSet::<Vec<u8>>::new(), HashSet::<Vec<u8>>::new());
+	pairs.filter(|pair| !pair.is_empty()).any(|pair| {
+		let name = name(pair);
+		let slot = name.split(|b| *b == b'[').next().unwrap_or_default();
+		if slot.len() == name.len() {
+			slots.contains(slot) || !seen.insert(name)
+		} else {
+			slots.insert(slot.to_vec());
+			seen.contains(slot) || !seen.insert(name)
+		}
+	})
+}
+
+/// The name of a pair under readings (a) and (b): what stands before its first raw `=`, decoded, with `+` as a space.
+fn raw_name(pair: &str) -> Vec<u8> {
+	let name = pair.split('=').next().unwrap_or(pair).replace('+', " ");
+	decode(name.as_bytes()).0
+}
+
+/// The name of a pair under reading (c): the pair decoded whole, then what stands before its first `=`.
+fn whole_name(pair: &str) -> Vec<u8> {
+	let decoded = decode(pair.replace('+', " ").as_bytes()).0;
+	Vec::from(decoded.split(|b| *b == b'=').next().unwrap_or_default())
+}
+
 /// Decodes every `%XX` once. A `%` without two hex digits stays as it is and sets the second value.
 fn decode(text: &[u8]) -> (Vec<u8>, bool) {
 	let hex = |b: Option<&u8>| b.and_then(|b| char::from(*b).to_digit(16));
@@ -224,11 +254,14 @@ fn per_segment(path: &[u8], strip: fn(&[u8]) -> &[u8]) -> Vec<u8> {
 enum Step {
 	Plain(fn(&[u8]) -> Vec<u8>),
 	Resolve(fn(&[u8]) -> (Vec<u8>, bool)),
+	/// A step that makes a reading only of a path it acts on: `None` makes none, so a path it does not act on costs
+	/// nothing more than before.
+	Acting(fn(&[u8]) -> Option<Vec<u8>>),
 }
 
 /// Every elementary behaviour the closure applies. Adding one here adds its readings to every path, so the bound and
 /// the oracle of the tests (`path_closure_tests.rs`) follow it.
-const STEPS: [Step; 9] = [
+const STEPS: [Step; 10] = [
 	Step::Plain(slashes),
 	Step::Plain(names),
 	Step::Plain(collapse),
@@ -236,6 +269,7 @@ const STEPS: [Step; 9] = [
 	Step::Plain(overlong),
 	Step::Plain(trailing_ignorables),
 	Step::Plain(trailing_dots),
+	Step::Acting(at_query),
 	Step::Resolve(resolve_either),
 	Step::Resolve(resolve_slash),
 ];
@@ -257,6 +291,15 @@ fn cut_parameters(raw: &[u8]) -> Vec<u8> {
 fn names(path: &[u8]) -> Vec<u8> {
 	let parts: Vec<&[u8]> = path.split(|b| *b == b'/').map(name).collect();
 	parts.join(&b'/')
+}
+
+/// A decoded `?` or `#` ends the path: a server that decodes the escape and then reads the query separator there reads
+/// what is before it as the path, and the rest as the query string. A server that keeps the byte in the file name reads
+/// another path, and that reading is already one of the readings. A path with neither byte has no such reading.
+fn at_query(path: &[u8]) -> Option<Vec<u8>> {
+	path.iter()
+		.position(|b| *b == b'?' || *b == b'#')
+		.map(|at| path[..at].to_vec())
 }
 
 /// Runs of slashes collapsed to one.
@@ -417,6 +460,13 @@ fn closure(starts: &[&[u8]], limit: usize, budget: usize) -> Option<Closure> {
 						climbed: current.climbed || climbed,
 					}
 				}
+				Step::Acting(apply) => match apply(&current.bytes) {
+					Some(bytes) => Reading {
+						bytes,
+						climbed: current.climbed,
+					},
+					None => continue,
+				},
 			};
 			work += reading.bytes.len();
 			if work > budget {
@@ -437,7 +487,8 @@ fn closure(starts: &[&[u8]], limit: usize, budget: usize) -> Option<Closure> {
 }
 
 /// The fast-path predicate. True when no step of `STEPS` acts on the decoded path, so that its one reading is the path
-/// itself: no `;` (names), no `\` (slashes), no `//` (collapse), no byte up to the space or DEL (controls, trailing
+/// itself: no `;` (names), no `\` (slashes), no `//` (collapse), no `?` or `#` (at_query), no byte up to the space or DEL
+/// (controls, trailing
 /// ignorables, overlong encodings, which are all bytes from 0x80 up), no segment that is `.` or `..` or ends in a dot
 /// (the dot segments, trailing dots). `the_fast_path_predicate_implies_one_reading` proves that whenever it holds, the
 /// full closure yields exactly the path, and that it holds for some of the corpus.
@@ -447,7 +498,7 @@ fn is_plain(path: &[u8]) -> bool {
 	}
 	if path
 		.iter()
-		.any(|&b| b == b';' || b == b'\\' || b <= 0x20 || b >= 0x7f)
+		.any(|&b| b == b';' || b == b'\\' || b <= 0x20 || b >= 0x7f || b == b'?' || b == b'#')
 	{
 		return false;
 	}
@@ -654,19 +705,21 @@ impl Target {
 			.is_ok_and(|judged| judged.forms.contains(form))
 	}
 
-	/// Whether a query name appears twice, after decoding, with `+` as a space.
+	/// Whether a query name repeats under any of three readings of the query, with `+` as a space. A rule matches when any
+	/// reading repeats a name:
+	/// (a) split on `&`; the name is what stands before the first raw `=` of a pair, decoded;
+	/// (b) split on `&` and `;`; the same name;
+	/// (c) split on `&` and `;`; each pair is decoded whole first, and the name is what stands before its first `=`.
+	/// A query with neither `;` nor `%` has the same names under all three, so it is read once, as (a).
+	/// It does not read a separator written as an escape (`%3B`, `%26`), which is part of a value, nor the names a
+	/// framework folds: PHP reads a dot or a space in a name as `_`, and `a[]` and `a[0]` as one slot. Here they differ.
 	pub fn repeated_query(&self) -> bool {
-		let Some(query) = &self.query else {
+		let Some(query) = self.query.as_deref() else {
 			return false;
 		};
-		let mut seen = HashSet::new();
-		query
-			.split('&')
-			.filter(|pair| !pair.is_empty())
-			.any(|pair| {
-				let key = pair.split('=').next().unwrap_or(pair).replace('+', " ");
-				!seen.insert(decode(key.as_bytes()).0)
-			})
+		repeats(query.split('&'), raw_name)
+			|| (query.contains([';', '%']) && repeats(query.split(['&', ';']), raw_name))
+			|| (query.contains([';', '%']) && repeats(query.split(['&', ';']), whole_name))
 	}
 }
 

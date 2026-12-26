@@ -178,14 +178,22 @@ fn o_overlong(p: &[u8]) -> Vec<u8> {
 /// One of the oracle's behaviours: a path in, a path out.
 type Pass = fn(&[u8]) -> Vec<u8>;
 
+/// A decoded `?` or `#` ends the path; a path with neither is untouched.
+fn o_at_query(p: &[u8]) -> Vec<u8> {
+	p.iter()
+		.position(|&b| b == b'?' || b == b'#')
+		.map_or_else(|| p.to_vec(), |at| p[..at].to_vec())
+}
+
 /// The elementary behaviours the oracle applies, in no particular order.
-const STEPS: [Pass; 9] = [
+const STEPS: [Pass; 10] = [
 	o_slashes,
 	o_names,
 	o_collapse,
 	o_controls,
 	o_trailing_ignorables,
 	o_trailing_dots,
+	o_at_query,
 	o_resolve_both,
 	o_resolve_slash,
 	o_overlong,
@@ -414,3 +422,12 @@ mod budget;
 
 #[path = "path_closure_forms_tests.rs"]
 mod forms;
+
+#[test]
+fn a_decoded_question_mark_or_hash_ends_the_path_in_a_reading() {
+	let views = |target: &str| crate::request::path::parse(target).unwrap().views();
+	assert!(views("/secret.php%3f").contains(&b"/secret.php".to_vec()));
+	assert!(views("/secret.php%23").contains(&b"/secret.php".to_vec()));
+	assert!(views("/a%3fb").contains(&b"/a".to_vec()));
+	assert!(views("/a%3fb").contains(&b"/a?b".to_vec()));
+}

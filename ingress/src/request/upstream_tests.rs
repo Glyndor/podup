@@ -113,7 +113,7 @@ fn behind_a_trusted_proxy_only_the_hyphen_spelling_is_believed() {
 	let got = sent(
 		"trusted-proxy 10.0.0.0/8\n",
 		"10.0.0.1",
-		"X-Forwarded-For: 9.9.9.9\r\nX_Forwarded_For: 8.8.8.8\r\nX_Forwarded_Proto: http\r\nX_Real_IP: 7.7.7.7\r\nX-Forwarded-Proto: http\r\nX_Custom: 1\r\n",
+		"X-Forwarded-For: 9.9.9.9\r\nX_Forwarded_For: 8.8.8.8\r\nX_Forwarded_Host: evil.test\r\nX_Forwarded_Proto: http\r\nX_Real_IP: 7.7.7.7\r\nX-Forwarded-Proto: http\r\nX_Custom: 1\r\n",
 	);
 	assert_eq!(
 		got,

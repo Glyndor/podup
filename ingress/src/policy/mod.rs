@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use podup_wire::host::Host;
+pub use podup_wire::host::{normalise_host, Host};
 
 use crate::net::Net;
 
@@ -248,6 +248,9 @@ pub struct AllowMethod {
 	pub methods: Vec<String>,
 }
 
+/// The most `public-port` lines a policy may hold.
+pub const MAX_PUBLIC_PORTS: usize = 32;
+
 /// A policy that was read whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
@@ -259,6 +262,9 @@ pub struct Policy {
 	pub identity: String,
 	/// The public hosts.
 	pub hosts: Vec<Host>,
+	/// The ports by which clients reach the filter, sorted and once each. A request whose `Host` names a public host and one
+	/// of these ports keeps the port upstream, unless it is the default of the announced scheme.
+	pub public_ports: Vec<u16>,
 	/// What an unlisted host gets.
 	pub unlisted: Unlisted,
 	/// The proxies whose forwarded headers are believed.
@@ -340,6 +346,7 @@ struct Draft {
 	from_user: bool,
 	excepts: Vec<(At, String, String)>,
 	hosts: Vec<Host>,
+	public_ports: Vec<u16>,
 	unlisted: Option<Unlisted>,
 	trusted: Vec<Net>,
 	forwarded: Option<Forwarded>,

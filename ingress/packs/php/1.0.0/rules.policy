@@ -1,0 +1,21 @@
+podup-ingress 1
+# The rules of the PHP pack. It extends the baseline pack, and every rule id starts with php. A line that starts with a
+# hash mark is a comment, and the first line is the header.
+# The entry points of the application: the only paths that run as PHP. An operator writes a set of the same name to give
+# the paths of the application, and that set replaces the values below.
+set scripts /index.php
+# The folder of the uploads. An operator writes a set of the same name to give the folders of the application, and that
+# set replaces the value below.
+set uploads /uploads/
+# Refuses a request for a PHP file that is not one of the entry points. The suffixes are the ones the PHP server runs as
+# code, in any letter case, and a path after the script name (PATH_INFO) is refused too, because it names a script.
+# The rule reads the path as a Linux upstream reads it, and claims no Windows reading. Outside the claim: the NTFS
+# stream spellings the rules do not name, a trailing dot or a space before a colon, 8.3 short names and device names.
+# On a Windows upstream "x.php:" is the script x.php, and the rule does not refuse it.
+script php.entry .php,.php3,.php4,.php5,.php7,.php8,.phtml,.pht,.phps,.phar @scripts
+# Refuses a PHP file under the folder of the uploads. A file a user sends is data, and the server must not run it.
+deny php.upload-script prefix=@uploads segment-suffix=.php,.php3,.php4,.php5,.php7,.php8,.phtml,.pht,.phps,.phar
+# Refuses the files that describe the application and its dependencies. A manifest or a lock file is not served.
+deny php.manifests last=composer.json,composer.lock,auth.json
+# Refuses the files that hold the server configuration of a PHP folder. They are read by the server, not served.
+deny php.server-config last=.user.ini,.htaccess,.htpasswd
