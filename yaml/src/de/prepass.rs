@@ -77,5 +77,4 @@ fn scan(reader: Reader<'_>, length: usize, limits: &Limits) -> Result<(), Error>
 mod tests;
 
 #[cfg(test)]
-#[path = "prepass_limits_tests.rs"]
 mod limits_tests;

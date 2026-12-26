@@ -406,5 +406,4 @@ impl<'de> DeserializeSeed<'de> for TagName {
 mod tests;
 
 #[cfg(test)]
-#[path = "tree_cases_tests.rs"]
 mod cases_tests;
