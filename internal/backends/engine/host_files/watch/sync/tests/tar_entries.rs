@@ -97,7 +97,8 @@ fn sync_tar_missing_directory_source_is_a_sync_error_not_a_build_error() {
 #[test]
 fn a_path_gone_before_it_is_packed_is_reported_and_recorded_nowhere() {
 	let dir = tempdir().unwrap();
-	let gone = dir.path().join("gone.txt");
+	// On macOS the temporary directory sits under a link, which the sync refuses.
+	let gone = dir.path().canonicalize().unwrap().join("gone.txt");
 	let mut tar = tar::Builder::new(Vec::new());
 	let mut sent = Vec::new();
 	let err = build_sync_tar(&gone, Path::new("gone.txt"), &mut tar, &mut sent, &|_| {

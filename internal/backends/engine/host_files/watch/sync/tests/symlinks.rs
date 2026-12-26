@@ -80,7 +80,8 @@ fn a_symlink_whose_target_is_not_utf8_is_refused_and_recorded_nowhere() {
 	use std::ffi::OsStr;
 	use std::os::unix::ffi::OsStrExt;
 	let dir = tempdir().unwrap();
-	let link = dir.path().join("l");
+	// On macOS the temporary directory sits under a link, which the sync refuses.
+	let link = dir.path().canonicalize().unwrap().join("l");
 	std::os::unix::fs::symlink(OsStr::from_bytes(b"\xff"), &link).unwrap();
 	let mut tar = tar::Builder::new(Vec::new());
 	let mut sent = Vec::new();
