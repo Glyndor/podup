@@ -313,8 +313,8 @@ fn budget_of(nodes: usize) -> Limits {
 #[test]
 fn b1_nested_aliases_are_refused_by_the_node_budget_before_the_last_value_ends() {
 	let mut input = String::from("base: &b [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n");
-	input.push_str(&format!("l1: &l1 [{}]\n", vec!["*b"; 10].join(", ")));
-	input.push_str(&format!("l2: [{}]\n", vec!["*l1"; 10].join(", ")));
+	input.push_str(&format!("l1: &l1 [{}]\n", ["*b"; 10].join(", ")));
+	input.push_str(&format!("l2: [{}]\n", ["*l1"; 10].join(", ")));
 	let document = document(&input);
 	let limits = budget_of(1000);
 	let mut events = Events::new(&document, &limits).with_budget(Budget::new(&limits));
