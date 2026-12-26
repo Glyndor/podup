@@ -363,7 +363,17 @@ pub(crate) fn parse_cli() -> Cli {
 			cli
 		}
 		Err(e) => match e.kind() {
-			clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => {
+			clap::error::ErrorKind::DisplayVersion => {
+				// The version is one line with no blank line around it: the self-test
+				// of `podup update` reads the first line of this output, and the help
+				// text's padding below is not part of the version.
+				if podup::ui::outln!("{}", e.render().to_string().trim_end()).is_err() {
+					let _ = podup::ui::errln!("podup: cannot write the version");
+					process::exit(1);
+				}
+				process::exit(0);
+			}
+			clap::error::ErrorKind::DisplayHelp => {
 				// `--help`/`--version` are handled by clap before `--ansi` is parsed,
 				// so colour the rendered text by clap's own styling only when stdout
 				// is a colour sink (TTY + no NO_COLOR); piped output stays plain and

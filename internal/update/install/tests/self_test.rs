@@ -71,6 +71,53 @@ fn a_binary_open_for_writing_is_classified_as_text_file_busy() {
 	);
 }
 
+/// A release that printed a blank line before its version passes, as the
+/// releases already published do.
+#[cfg(unix)]
+#[test]
+fn self_test_accepts_a_version_after_blank_lines() {
+	let dir = tempfile::tempdir().unwrap();
+	let p = write_stub(
+		dir.path(),
+		"blank_first",
+		"#!/bin/sh\nprintf '\\n\\npodup version v9.9.9\\n'\nexit 0\n",
+	);
+	assert!(self_test(&p, "9.9.9").is_ok());
+}
+
+/// A binary that prints nothing, or only blank lines, is reported as printing no
+/// version, not as tampering.
+#[cfg(unix)]
+#[test]
+fn self_test_reports_a_binary_that_prints_no_version() {
+	let dir = tempfile::tempdir().unwrap();
+	for (name, body) in [
+		("silent", "#!/bin/sh\nexit 0\n"),
+		("only_blank", "#!/bin/sh\nprintf '\\n\\n   \\n'\nexit 0\n"),
+	] {
+		let p = write_stub(dir.path(), name, body);
+		let msg = format!("{}", self_test(&p, "9.9.9").unwrap_err());
+		assert!(msg.contains("printed no version"), "{name}: {msg}");
+		assert!(!msg.contains("tampering"), "{name}: {msg}");
+	}
+}
+
+/// A first line with no end, longer than the reader's cap, is read only up to
+/// the cap and reported as printing no version.
+#[cfg(unix)]
+#[test]
+fn self_test_reports_an_unterminated_long_first_line_as_no_version() {
+	let dir = tempfile::tempdir().unwrap();
+	let p = write_stub(
+		dir.path(),
+		"long_line",
+		"#!/bin/sh\nhead -c 5000 /dev/zero | tr '\\0' a\nexit 0\n",
+	);
+	let msg = format!("{}", self_test(&p, "9.9.9").unwrap_err());
+	assert!(msg.contains("printed no version"), "{msg}");
+	assert!(!msg.contains("tampering"), "{msg}");
+}
+
 #[cfg(unix)]
 #[test]
 fn self_test_rejects_a_version_mismatch() {
@@ -92,4 +139,56 @@ fn self_test_rejects_a_version_mismatch() {
 		"#!/bin/sh\necho \"podup v9.9.9\"\nexit 0\n",
 	);
 	assert!(self_test(&v, "9.9.9").is_ok());
+}
+
+/// The first text line skips the blank lines in front of it.
+#[test]
+fn first_text_line_skips_blank_lines() {
+	use super::super::self_test::first_text_line;
+	assert_eq!(
+		first_text_line(&b"\n\n  podup version v9.9.9\n"[..]),
+		"  podup version v9.9.9\n"
+	);
+	assert_eq!(
+		first_text_line(&b"\r\npodup version v9.9.9\r\n"[..]),
+		"podup version v9.9.9\r\n"
+	);
+}
+
+/// Nothing, or only blank lines, leaves no text line.
+#[test]
+fn first_text_line_is_empty_without_text() {
+	use super::super::self_test::first_text_line;
+	assert_eq!(first_text_line(&b""[..]), "");
+	assert_eq!(first_text_line(&b"\n \n\t\n"[..]), "");
+}
+
+/// A first line that never ends is read up to the 4096-byte cap and no further.
+#[test]
+fn first_text_line_stops_at_the_cap() {
+	use super::super::self_test::first_text_line;
+	let line = first_text_line(vec![b'a'; 5000].as_slice());
+	assert_eq!(line.len(), 4096);
+}
+
+/// A binary with no version in its answer is reported as printing none, not as
+/// tampering, and the message shows what it printed.
+#[test]
+fn a_binary_with_no_version_is_not_reported_as_tampering() {
+	use super::super::self_test::check_reported_version;
+	for read in ["", "  \n", "aaaa"] {
+		let msg = check_reported_version(read, "9.9.9").unwrap_err();
+		assert!(msg.contains("printed no version"), "{read:?}: {msg}");
+		assert!(!msg.contains("tampering"), "{read:?}: {msg}");
+	}
+}
+
+/// A version that was read and differs from the release is the tampering case.
+#[test]
+fn a_version_that_differs_is_reported_as_tampering() {
+	use super::super::self_test::check_reported_version;
+	let msg = check_reported_version("podup version v1.0.0\n", "9.9.9").unwrap_err();
+	assert!(msg.contains("tampering"), "{msg}");
+	assert!(msg.contains("v1.0.0"), "{msg}");
+	assert!(check_reported_version("podup version v9.9.9\n", "9.9.9").is_ok());
 }
