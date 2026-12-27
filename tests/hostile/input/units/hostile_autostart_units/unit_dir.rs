@@ -7,6 +7,7 @@
 //! open, and opening a pipe nobody writes to waits in the kernel. Each case runs
 //! the real binary under the 15-second deadline of `file_process::run`, so a
 //! command that hangs fails the test and does not hold the suite.
+#![cfg(target_os = "linux")]
 
 use std::fs;
 use std::path::{Path, PathBuf};

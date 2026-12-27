@@ -3,7 +3,7 @@
 //! recording script on `PATH`, so the real user manager is never touched, the
 //! config home is a temp dir, and the engine is a fake Unix socket.
 
-#![cfg(unix)]
+#![cfg(target_os = "linux")]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

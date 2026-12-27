@@ -9,6 +9,7 @@
 //! Each test gathers what it asserts on, tears its fixture down, and only
 //! then asserts, so a failing assertion does not leave containers or images
 //! behind.
+#![cfg(target_os = "linux")]
 
 use std::fs;
 use std::path::Path;

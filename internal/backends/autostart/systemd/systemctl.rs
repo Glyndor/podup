@@ -24,11 +24,12 @@ pub trait SystemCtl {
 	fn cleanup(&self, command: &str) -> io::Result<Output> {
 		Command::new("/bin/sh").args(["-c", command]).output()
 	}
-	/// The OS, as [`std::env::consts::OS`] names it. systemd exists only on Linux.
+	/// The OS, as [`std::env::consts::OS`] names it. A seam answers for a Linux
+	/// host unless it says otherwise; the real runner answers for this host.
 	fn os(&self) -> &str {
-		std::env::consts::OS
+		"linux"
 	}
-	/// Whether `systemctl` is on `PATH`.
+	/// Whether `systemctl` is on `PATH`. A seam answers yes unless it says otherwise.
 	fn systemctl_found(&self) -> bool {
 		true
 	}
@@ -39,6 +40,11 @@ pub trait SystemCtl {
 pub struct RealSystemCtl;
 
 impl SystemCtl for RealSystemCtl {
+	fn os(&self) -> &str {
+		// systemd exists only on Linux.
+		std::env::consts::OS
+	}
+
 	fn systemctl(&self, args: &[&str]) -> io::Result<Output> {
 		Command::new("systemctl").arg("--user").args(args).output()
 	}

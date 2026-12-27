@@ -9,7 +9,7 @@
 //!
 //! `autostart` writes systemd units, so these checks run on unix only.
 
-#![cfg(unix)]
+#![cfg(target_os = "linux")]
 
 use std::fs;
 use std::path::Path;

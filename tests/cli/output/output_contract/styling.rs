@@ -70,7 +70,7 @@ fn fake_systemctl_path() -> tempfile::TempDir {
 	dir
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn autostart_status_renders_one_negative_one_way() {
 	let dir = tempdir().unwrap();
