@@ -57,11 +57,26 @@ async fn ls_tints_each_project_name() {
 /// Compares the two lines' value styles against each other rather than against a
 /// literal escape sequence, so the test cannot pass by re-deriving what the
 /// renderer was going to emit anyway.
+/// A `PATH` folder holding a `systemctl` that answers every query with
+/// `not-found` and exits 1, as systemd does for a unit that is not installed.
+/// The status then goes down the systemd branch on any machine, the same way.
+#[cfg(unix)]
+fn fake_systemctl_path() -> tempfile::TempDir {
+	use std::os::unix::fs::PermissionsExt;
+	let dir = tempdir().unwrap();
+	let path = dir.path().join("systemctl");
+	fs::write(&path, "#!/bin/sh\necho not-found\nexit 1\n").unwrap();
+	fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+	dir
+}
+
+#[cfg(unix)]
 #[test]
 fn autostart_status_renders_one_negative_one_way() {
 	let dir = tempdir().unwrap();
 	let compose = dir.path().join("compose.yaml");
 	fs::write(&compose, "services:\n  web:\n    image: alpine:latest\n").unwrap();
+	let path = fake_systemctl_path();
 	let out = Command::new(bin())
 		.args([
 			"-f",
@@ -73,6 +88,7 @@ fn autostart_status_renders_one_negative_one_way() {
 			"autostart",
 			"status",
 		])
+		.env("PATH", path.path())
 		.output()
 		.expect("run podup autostart status");
 	let text = String::from_utf8_lossy(&out.stdout);
@@ -108,6 +124,38 @@ fn autostart_status_renders_one_negative_one_way() {
 		installed, enabled,
 		"`installed: no` and `enabled: not-found` report the same uninstalled \
 		 unit, so they must not be styled differently; got:\n{text}"
+	);
+}
+
+/// On a host with no `systemctl` on `PATH`, `autostart status` says so in two
+/// lines: that autostart is not supported here, and what is left over.
+#[cfg(unix)]
+#[test]
+fn autostart_status_without_systemctl_says_it_is_not_supported() {
+	let dir = tempdir().unwrap();
+	let compose = dir.path().join("compose.yaml");
+	fs::write(&compose, "services:\n  web:\n    image: alpine:latest\n").unwrap();
+	let empty = tempdir().unwrap();
+	let out = Command::new(bin())
+		.args([
+			"-f",
+			&compose.to_string_lossy(),
+			"-p",
+			&format!("t{}-nosysctl", std::process::id()),
+			"autostart",
+			"status",
+		])
+		.env("PATH", empty.path())
+		.output()
+		.expect("run podup autostart status");
+	let text = String::from_utf8_lossy(&out.stdout);
+	assert!(
+		text.contains("autostart:") && text.contains("not supported here"),
+		"the not-supported line must be present; got:\n{text}"
+	);
+	assert!(
+		text.contains("left over:"),
+		"the left-over line must be present; got:\n{text}"
 	);
 }
 
