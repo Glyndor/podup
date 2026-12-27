@@ -19,9 +19,10 @@ async fn symlink_event_root_is_refused_and_uploads_nothing() {
 	let fake = FakeEngine::start(accepts);
 	let outside = tempfile::tempdir().unwrap();
 	fs::write(outside.path().join("marker"), MARKER).unwrap();
-	let root = fake.dir().join("event");
+	let base = fake.dir().canonicalize().unwrap();
+	let root = base.join("event");
 	fs::create_dir(&root).unwrap();
-	fs::rename(&root, fake.dir().join("old-event")).unwrap();
+	fs::rename(&root, base.join("old-event")).unwrap();
 	std::os::unix::fs::symlink(outside.path(), &root).unwrap();
 	let socket = fake.dir().join("podman.sock");
 	let client = podup::podman::connect(Some(socket.to_str().unwrap())).unwrap();
