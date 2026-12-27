@@ -209,5 +209,6 @@ impl Engine {
 		let uploaded_kind = uploaded_entry_kind(src, follow);
 		self.put_archive_verified(&container_name, &extract_dir, &entry, packed, uploaded_kind)
 			.await
+			.outcome
 	}
 }

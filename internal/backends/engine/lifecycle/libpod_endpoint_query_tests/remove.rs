@@ -17,7 +17,7 @@ async fn down_v_sends_volumes_query_param() {
 		} else if method == "GET" && target.contains("/containers/json") {
 			FakeReply::Body(
 				200,
-				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}}]"#
+				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#
 					.into(),
 			)
 		} else {

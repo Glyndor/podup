@@ -116,7 +116,26 @@ impl Engine {
 							};
 							match verified {
 								Ok(()) => {
-									crate::ui::progress_line("Network", &network_name, "Exists");
+									// The network is reused as it is; a setting the file gives
+									// differently is reported, not applied.
+									match self
+										.warn_network_definition(&network_name, config.as_ref())
+										.await
+									{
+										Ok(()) => crate::ui::progress_line(
+											"Network",
+											&network_name,
+											"Exists",
+										),
+										Err(e) => {
+											crate::ui::progress_line(
+												"Network",
+												&network_name,
+												"Failed",
+											);
+											return Err(e);
+										}
+									}
 								}
 								Err(e) => {
 									crate::ui::progress_line("Network", &network_name, "Failed");

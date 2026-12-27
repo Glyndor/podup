@@ -21,6 +21,13 @@ pub struct ParsedPort {
 	pub host_ip: String,
 	/// Host port (`None` means random / ephemeral; `Some(0)` means runtime-assigned).
 	pub host_port: Option<u16>,
+	/// The first and last port of the host range this entry was expanded from,
+	/// when the range publishes one container port (`8000-9000:80`). Each
+	/// expanded entry of such a range carries the same bounds and one candidate
+	/// host port. The create path publishes one port of the range, so it reads
+	/// the bounds from here. Not serialised, so the pod hash is unchanged.
+	#[serde(skip)]
+	pub host_range: Option<(u16, u16)>,
 }
 
 /// Parse all port mappings in a service, expanding ranges.
@@ -95,8 +102,10 @@ fn parse_one(mapping: &PortMapping) -> Result<Vec<ParsedPort>> {
 					protocol: proto,
 					host_ip: hip,
 					host_port: None,
+					host_range: None,
 				}]);
 			};
+			let host_range = published_range(&host_ports, 1);
 			Ok(host_ports
 				.into_iter()
 				.map(|host_port| ParsedPort {
@@ -104,6 +113,7 @@ fn parse_one(mapping: &PortMapping) -> Result<Vec<ParsedPort>> {
 					protocol: proto.clone(),
 					host_ip: hip.clone(),
 					host_port: Some(host_port),
+					host_range,
 				})
 				.collect())
 		}
@@ -173,6 +183,7 @@ fn parse_short(s: &str) -> Result<Vec<ParsedPort>> {
 					protocol: proto.clone(),
 					host_ip: String::new(),
 					host_port: None,
+					host_range: None,
 				})
 				.collect())
 		}
@@ -188,11 +199,13 @@ fn parse_short(s: &str) -> Result<Vec<ParsedPort>> {
 						protocol: proto.clone(),
 						host_ip: String::new(),
 						host_port: None,
+						host_range: None,
 					})
 					.collect());
 			}
 			let host_ports = expand_port_range(left)?;
 			let container_ports = expand_port_range(right)?;
+			let host_range = published_range(&host_ports, container_ports.len());
 			// A range of host ports with a single container port: every port of
 			// the range is published on that container port (`8000-9000:80`).
 			let container_ports = if container_ports.len() == 1 && host_ports.len() > 1 {
@@ -215,6 +228,7 @@ fn parse_short(s: &str) -> Result<Vec<ParsedPort>> {
 					protocol: proto.clone(),
 					host_ip: String::new(),
 					host_port: Some(hp),
+					host_range,
 				})
 				.collect())
 		}
@@ -246,10 +260,12 @@ fn parse_with_ip(ip: &str, after: &str, proto: &str, full: &str) -> Result<Vec<P
 					protocol: proto.to_string(),
 					host_ip: ip.to_string(),
 					host_port: None,
+					host_range: None,
 				})
 				.collect());
 		}
 		let host_ports = expand_port_range(left)?;
+		let host_range = published_range(&host_ports, container_ports.len());
 		// A range of host ports with a single container port: every port of
 		// the range is published on that container port (`8000-9000:80`).
 		let container_ports = if container_ports.len() == 1 && host_ports.len() > 1 {
@@ -272,6 +288,7 @@ fn parse_with_ip(ip: &str, after: &str, proto: &str, full: &str) -> Result<Vec<P
 				protocol: proto.to_string(),
 				host_ip: ip.to_string(),
 				host_port: Some(hp),
+				host_range,
 			})
 			.collect())
 	} else {
@@ -282,6 +299,7 @@ fn parse_with_ip(ip: &str, after: &str, proto: &str, full: &str) -> Result<Vec<P
 			protocol: proto.to_string(),
 			host_ip: ip.to_string(),
 			host_port: None,
+			host_range: None,
 		}])
 	}
 }
@@ -313,6 +331,17 @@ fn expand_single_host_port(
 		Ok((start..=end).collect())
 	} else {
 		Ok(host_ports)
+	}
+}
+
+/// The first and last port of a host range that publishes one container port,
+/// which is the form whose host port is chosen when the container is created.
+/// `None` for a single host port and for a host range paired with a container
+/// range.
+fn published_range(host_ports: &[u16], container_count: usize) -> Option<(u16, u16)> {
+	match host_ports {
+		[first, .., last] if container_count == 1 => Some((*first, *last)),
+		_ => None,
 	}
 }
 

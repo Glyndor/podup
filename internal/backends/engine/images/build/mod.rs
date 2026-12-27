@@ -28,7 +28,8 @@ pub(crate) use names::with_context_builds as order_context_builds;
 pub(crate) use pull::fuzz_parse_interval;
 pub use pull::PullOptions;
 pub(crate) use pull::{
-	is_time_based_pull_policy, pull_policy_warning, validate_pull_fields, PullPolicy,
+	is_time_based_pull_policy, pull_policy_warning, validate_pull_fields,
+	validate_pull_fields_uninterpolated, PullPolicy,
 };
 pub use push::PushOptions;
 
@@ -207,12 +208,7 @@ pub(crate) fn build_image_tags(
 		if service.build.is_none() {
 			continue;
 		}
-		let tag = primary_build_tag(
-			&engine.project,
-			name,
-			service.image.as_deref(),
-			service.build.as_ref().map(|b| b.tags()).unwrap_or(&[]),
-		);
+		let tag = primary_build_tag(&engine.project, name, service.image.as_deref());
 		if !images.iter().any(|seen| seen == &tag) {
 			images.push(tag);
 		}

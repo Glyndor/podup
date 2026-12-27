@@ -113,9 +113,9 @@ impl Engine {
 	/// elapsed. Measured against Podman 6.2.0 (2026-11-22): `since` and `until` together
 	/// close the feed, whether absolute or relative (a past relative window is
 	/// `--since 2h --until -1h`, or `since=30s&until=-1s` on the wire); either one
-	/// alone leaves it open, as does any `until` in the future. So `--until 5m`
-	/// follows indefinitely rather than stopping in five minutes, and `--until
-	/// -5m` alone does too.
+	/// alone leaves it open, as does any `until` in the future. A relative time
+	/// counts back from now, so `--until 5m` is five minutes ago: alone it
+	/// follows indefinitely, and `--until -5m` alone does too.
 	pub async fn stream_events_with_options(&self, json: bool, opts: &EventsOptions) -> Result<()> {
 		validate_events_since(opts.since.as_deref())?;
 		let filters = build_event_filters(&self.project, &opts.filters)?;
@@ -124,10 +124,12 @@ impl Engine {
 			urlencoded(&filters.to_string()),
 		);
 		if let Some(since) = &opts.since {
-			path.push_str(&format!("&since={}", urlencoded(since)));
+			let since = crate::engine::query::absolute_since(since);
+			path.push_str(&format!("&since={}", urlencoded(&since)));
 		}
 		if let Some(until) = &opts.until {
-			path.push_str(&format!("&until={}", urlencoded(until)));
+			let until = crate::engine::query::absolute_bound(until);
+			path.push_str(&format!("&until={}", urlencoded(&until)));
 		}
 		let resp = self
 			.client

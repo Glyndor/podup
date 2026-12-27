@@ -29,6 +29,7 @@ fn entry(
 	target: Option<&str>,
 ) -> RuleEntry {
 	RuleEntry {
+		running: true,
 		service_name: service.to_string(),
 		container_name: container.to_string(),
 		rule: WatchRule {
@@ -42,6 +43,7 @@ fn entry(
 		build_context_patterns: Vec::new(),
 		mounts: Arc::new(Vec::new()),
 		shape: RuleShape::Directory,
+		uploads: Default::default(),
 	}
 }
 
@@ -50,6 +52,8 @@ fn empty_state() -> WatchState {
 		ensured: HashSet::new(),
 		legacy_ignored_warned: HashSet::new(),
 		legacy_included_warned: HashSet::new(),
+		link_skip_warned: HashSet::new(),
+		lock_per_action: false,
 	}
 }
 

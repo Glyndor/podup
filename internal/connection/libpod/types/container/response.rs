@@ -92,6 +92,21 @@ pub struct ContainerListEntry {
 	/// regular container.
 	#[serde(rename = "IsInfra", default)]
 	pub is_infra: bool,
+	/// The name of the pod the container is a member of, empty for a container
+	/// that runs outside every pod.
+	#[serde(rename = "PodName", default)]
+	pub pod_name: String,
+}
+
+impl ContainerListEntry {
+	/// Whether this container is one of podup's own. podup writes
+	/// `podup.config-hash` on every container it creates, and on the container
+	/// each generated Quadlet unit starts, and never on an image. A container
+	/// that only inherited podup's labels from the image it was started from
+	/// does not carry it.
+	pub fn is_podup_container(&self) -> bool {
+		self.labels.contains_key("podup.config-hash")
+	}
 }
 
 /// A container's on-disk footprint, as `containers/json?size=true` reports it.
@@ -229,6 +244,17 @@ pub struct HealthConfig {
 	/// `["NONE"]` means the healthcheck is explicitly disabled; empty means none.
 	#[serde(rename = "Test", default, deserialize_with = "null_default")]
 	pub test: Vec<String>,
+	/// Time between two runs, in nanoseconds; zero when none is set.
+	#[serde(rename = "Interval", default, deserialize_with = "null_default")]
+	pub interval: i64,
+	/// Failed runs allowed before the container counts as unhealthy; zero when
+	/// none is set.
+	#[serde(rename = "Retries", default, deserialize_with = "null_default")]
+	pub retries: i64,
+	/// Time the container may take to start before its failures count, in
+	/// nanoseconds; zero when none is set.
+	#[serde(rename = "StartPeriod", default, deserialize_with = "null_default")]
+	pub start_period: i64,
 }
 
 /// The part of the container's host configuration `--wait` reads.

@@ -148,7 +148,8 @@ Build or rebuild service images. Options: \fB\-\-no\-cache\fR, \fB\-\-pull\fR,
 \fB\-\-with\-dependencies\fR (also build what the named services depend on).
 .TP
 .B push
-Push each service's image to its registry (imageless services are skipped).
+Push each service's image and each build.tags entry to its registry (a service without image: pushes its build.tags only).
+A build.tags name that is not built yet stops the push, even with \fB\-\-ignore\-push\-failures\fR, and the error names \fBpodup build SERVICE\fR as the step to run first.
 Credentials come from \fBpodman login\fR. \fB\-\-ignore\-push\-failures\fR
 continues after a failure; \fB\-q\fR/\fB\-\-quiet\fR suppresses progress; \fB\-\-tls\-verify false\fR allows an insecure
 registry.

@@ -143,3 +143,49 @@ async fn an_unknown_service_fails_before_any_request() {
 		fake.requests.lock().unwrap()
 	);
 }
+
+/// `events --since 1h --until 10m` reaches libpod as Unix times: `--until 10m`
+/// is ten minutes ago, and a bare duration would be read as ten minutes ahead.
+#[tokio::test]
+async fn a_relative_window_is_sent_as_unix_times() {
+	let fake = fake(|| FakeReply::ChunkedEnd(one_event()));
+	let opts = EventsOptions {
+		since: Some("1h".to_string()),
+		until: Some("10m".to_string()),
+		..Default::default()
+	};
+	let now = || {
+		std::time::SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.expect("after the epoch")
+			.as_secs() as i64
+	};
+	let before = now();
+	engine(&fake)
+		.stream_events_with_options(false, &opts)
+		.await
+		.expect("both ends of the window have elapsed, so the clean end is success");
+	let after = now();
+	let target = fake
+		.requests
+		.lock()
+		.unwrap()
+		.last()
+		.cloned()
+		.expect("the feed was requested");
+	let bound = |key: &str| -> i64 {
+		let start = target.find(&format!("{key}=")).expect("the bound is sent") + key.len() + 1;
+		let end = target[start..]
+			.find('&')
+			.map_or(target.len(), |at| start + at);
+		target[start..end].parse().expect("a Unix time")
+	};
+	assert!(
+		(before - 3600..=after - 3600).contains(&bound("since")),
+		"{target}"
+	);
+	assert!(
+		(before - 600..=after - 600).contains(&bound("until")),
+		"{target}"
+	);
+}

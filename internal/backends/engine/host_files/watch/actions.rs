@@ -8,10 +8,11 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::compose::types::ComposeFile;
 use crate::error::{ComposeError, Result};
@@ -19,10 +20,12 @@ use crate::libpod::types::exec::{
 	ExecCreateConfig, ExecCreateResponse, ExecInspect, ExecStartConfig,
 };
 use crate::libpod::{urlencoded, LogOutput, API_PREFIX};
+use crate::ui::progress::{delegate, Stop};
 
 use crate::engine::copy;
 
 use super::filtering::ignore_filter::RuleFilter;
+use super::filtering::uploads::Uploads;
 use super::placement::{
 	container_rel, join_container_path, mark_dir_ensured, mkdir_p_argv, plan_sync_placement,
 	RuleShape, SyncPlacement,
@@ -30,6 +33,11 @@ use super::placement::{
 use super::sync::has_permitted_entry;
 use super::writeback::{writes_back, EffectiveMount};
 use super::Engine;
+
+/// How often a waiting action asks for the project lock again.
+const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+/// How long an action waits for the project lock before it says so.
+const LOCK_WAIT_NOTICE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// True when any component of `name` is not valid UTF-8. The watch sync
 /// renders paths through `container_rel`, which substitutes the Unicode
@@ -65,6 +73,7 @@ impl Engine {
 		mounts: &[EffectiveMount],
 		watched_root: &Path,
 		filter: Option<&RuleFilter>,
+		uploads: &Arc<Mutex<Uploads>>,
 	) -> Result<()> {
 		let SyncPlacement {
 			entry_name,
@@ -169,8 +178,16 @@ impl Engine {
 		// was sent). `watch` used to have its own copy of this PUT, which is how
 		// the two drifted apart and left sync unfixed on Podman 6.
 		let uploaded_kind = crate::engine::copy::uploaded_entry_kind(changed, false);
-		self.put_archive_verified(container, &dest_dir, &entry_name, packed, uploaded_kind)
-			.await?;
+		let landed = self
+			.put_archive_verified(container, &dest_dir, &entry_name, packed, uploaded_kind)
+			.await;
+		// The record holds what the archive carried, not what the host holds now: a
+		// file packed and deleted since is in the container. A lost answer may hide an
+		// archive that landed, so it is remembered too; only a refusal is not.
+		if let (true, Ok(mut record)) = (landed.may_have_landed, uploads.lock()) {
+			record.remember_sent(root, shape, &landed.sent);
+		}
+		landed.outcome?;
 
 		info!("synced {} -> {target}", changed.display());
 		Ok(())
@@ -277,7 +294,9 @@ impl Engine {
 		// the service is never down all at once, and the first failure stops the
 		// walk: the replicas after it keep the code they had.
 		let env = self.effective_env(service)?;
-		for container_name in self.watched_replicas(service_name, service) {
+		let rebuilt = self.watched_replica_names(service_name, service).await;
+		self.warn_replicas_not_rebuilt(service_name, &rebuilt).await;
+		for container_name in rebuilt {
 			self.recreate_service(&container_name, service_name, service, file, true, &env)
 				.await?;
 			self.run_post_start_hooks(&container_name, service).await?;
@@ -285,19 +304,223 @@ impl Engine {
 		Ok(())
 	}
 
-	/// The entries of one rule, one per container it acts on.
-	pub(in crate::backends::engine::host_files::watch) fn per_replica(
+	/// The entries of one rule, one per container it acts on. Each entry has
+	/// its own upload record.
+	pub(in crate::backends::engine::host_files::watch) async fn per_replica(
 		&self,
 		template: super::RuleEntry,
 		service: &crate::compose::types::Service,
 	) -> Vec<super::RuleEntry> {
-		self.watched_replicas(&template.service_name, service)
-			.into_iter()
-			.map(|container_name| super::RuleEntry {
-				container_name,
+		let declared = self.watched_replicas(&template.service_name, service);
+		let running_entry = |container_name: String| super::RuleEntry {
+			container_name,
+			running: true,
+			uploads: Arc::new(Mutex::new(Uploads::default())),
+			..template.clone()
+		};
+		let started = match self.live_replica_ids(&template.service_name).await {
+			Some(started) => started,
+			// The listing failed: the rule acts on its declared names, as before.
+			None => return declared.into_iter().map(running_entry).collect(),
+		};
+		if started.is_empty() {
+			// A failed listing of the existing replicas keeps the declared names, as before.
+			if self.live_service_replicas().await.is_err() {
+				return declared.into_iter().map(running_entry).collect();
+			}
+			// No replica runs: one entry for the whole rule, not running, so it stays in
+			// the session. The change is made to the replicas that run when it is acted on
+			// (see `running_entries`).
+			let first = declared.into_iter().next().unwrap_or_default();
+			return vec![super::RuleEntry {
+				container_name: first,
+				running: false,
+				uploads: Arc::new(Mutex::new(Uploads::default())),
+				..template.clone()
+			}];
+		}
+		let mut entries: Vec<super::RuleEntry> = started
+			.iter()
+			.map(|(name, id)| super::RuleEntry {
+				container_name: name.clone(),
+				running: true,
+				uploads: Arc::new(Mutex::new(Uploads::of_container(id))),
 				..template.clone()
 			})
+			.collect();
+		// A declared replica that has no running entry may start later, and the entries
+		// above do not see it. One placeholder covers it, leaving out the containers that
+		// have their own entry, compared by name: a recreated one has another id.
+		let missing = declared
+			.iter()
+			.find(|name| !started.iter().any(|(running, _)| running == *name));
+		if let Some(missing) = missing {
+			let covered: Vec<String> = started.iter().map(|(name, _)| name.clone()).collect();
+			entries.push(super::RuleEntry {
+				container_name: missing.clone(),
+				running: false,
+				uploads: Arc::new(Mutex::new(Uploads::with_covered(covered))),
+				..template.clone()
+			});
+		}
+		entries
+	}
+
+	/// The entries a rule of a service with no running replica acts on, as the
+	/// project lists the running replicas when the change is made: one entry for
+	/// each, in replica order. Each entry carries the session's upload record for
+	/// its container, found by the container id, so what it uploads is remembered
+	/// for the session. A replica that was replaced has a new id and starts with an
+	/// empty record. Empty when none runs, and when the listing fails.
+	pub(in crate::backends::engine::host_files::watch) async fn running_entries(
+		&self,
+		file: &ComposeFile,
+		entry: &super::RuleEntry,
+	) -> Vec<super::RuleEntry> {
+		if file.services.get(&entry.service_name).is_none() {
+			return Vec::new();
+		}
+		self.running_replica_entries(entry).await
+	}
+
+	/// [`Self::running_entries`] without the compose file: the entries of the
+	/// replicas of the rule's service that run now, each with its session record.
+	/// The overflow resync reaches the replicas this way.
+	pub(in crate::backends::engine::host_files::watch) async fn running_replica_entries(
+		&self,
+		entry: &super::RuleEntry,
+	) -> Vec<super::RuleEntry> {
+		let Some(live) = self.live_replica_ids(&entry.service_name).await else {
+			return Vec::new();
+		};
+		let Ok(mut records) = entry.uploads.lock() else {
+			return Vec::new();
+		};
+		let uncovered: Vec<(String, String)> = live
+			.into_iter()
+			.filter(|(name, _)| !records.is_covered(name))
+			.collect();
+		uncovered
+			.into_iter()
+			.map(|(container_name, id)| super::RuleEntry {
+				container_name,
+				running: true,
+				uploads: records.replica(&id),
+				..entry.clone()
+			})
 			.collect()
+	}
+
+	/// The running containers a rule of `service` acts on as the project lists
+	/// them now, in replica order. The declared names are used when the listing
+	/// fails or holds no replica of the service at all, so a service scaled
+	/// outside the compose file gets the action on every replica it has. When
+	/// the replicas exist but are all stopped, the list is empty: a stopped
+	/// replica is not recreated, and the rebuild names it in its warning.
+	async fn watched_replica_names(
+		&self,
+		service_name: &str,
+		service: &crate::compose::types::Service,
+	) -> Vec<String> {
+		let mut live = match self.live_running_service_replicas().await {
+			Ok(mut by_service) => by_service.remove(service_name).unwrap_or_default(),
+			Err(e) => {
+				debug!("watch: listing the replicas of {service_name} failed: {e}");
+				return self.watched_replicas(service_name, service);
+			}
+		};
+		if live.is_empty() {
+			let existing = match self.live_service_replicas().await {
+				Ok(mut by_service) => by_service.remove(service_name).unwrap_or_default(),
+				Err(e) => {
+					debug!("watch: listing the replicas of {service_name} failed: {e}");
+					return self.watched_replicas(service_name, service);
+				}
+			};
+			if existing.is_empty() {
+				return self.watched_replicas(service_name, service);
+			}
+			return Vec::new();
+		}
+		// Replica names end in their index and share the rest of the name, so
+		// the shorter name is the lower index and equal lengths sort by index.
+		live.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+		live
+	}
+
+	/// Names, in one line, the replicas of `service_name` that exist and are not
+	/// among `rebuilt`: a stopped replica is not recreated, so it keeps the old
+	/// image. A listing that fails says nothing.
+	async fn warn_replicas_not_rebuilt(&self, service_name: &str, rebuilt: &[String]) {
+		let mut left = match self.live_service_replicas().await {
+			Ok(mut by_service) => by_service.remove(service_name).unwrap_or_default(),
+			Err(e) => {
+				debug!("watch: listing the replicas of {service_name} failed: {e}");
+				return;
+			}
+		};
+		left.retain(|name| !rebuilt.contains(name));
+		if left.is_empty() {
+			return;
+		}
+		// The same order as the replicas that are rebuilt.
+		left.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+		warn!(
+			"{service_name}: not running, so not rebuilt and left with the old image: {}",
+			left.join(", ")
+		);
+	}
+
+	/// The project lock for one action of a standalone watch. The guard is
+	/// returned to the caller, who holds it across the action. Nothing is taken
+	/// when the session holds the lock already. While another podup command holds
+	/// the lock, the wait polls it and goes on until the lock is free, and says
+	/// once that it is waiting; Ctrl+C ends the wait with `Interrupted`. When the
+	/// lock cannot be taken at all, for example because the runtime directory is
+	/// not private, the action runs without it, so the watch keeps reacting to
+	/// changes, and the first such failure of the process is warned about.
+	pub(in crate::backends::engine::host_files::watch) async fn action_lock(
+		&self,
+		per_action: bool,
+	) -> Result<Option<crate::engine::ProjectLock>> {
+		if !per_action {
+			return Ok(None);
+		}
+		// A claim of its own: the session's loop is not polled during this wait.
+		let mut interrupt =
+			delegate(&[Stop::Interrupt]).map_err(|e| ComposeError::Watch(e.to_string()))?;
+		let started = std::time::Instant::now();
+		let mut told = false;
+		loop {
+			let project = self.project.clone();
+			let taken = tokio::task::spawn_blocking(move || {
+				crate::backends::engine::project::lock::try_acquire_project_lock(&project)
+			})
+			.await
+			.map_err(|e| ComposeError::Watch(format!("project lock: {e}")))?;
+			match taken {
+				Ok(Some(lock)) => return Ok(Some(lock)),
+				Ok(None) => {}
+				Err(e) => {
+					static WARNED: AtomicBool = AtomicBool::new(false);
+					if !WARNED.swap(true, Ordering::Relaxed) {
+						warn!("watch: running the actions without the project lock, which could not be taken: {e}");
+					}
+					return Ok(None);
+				}
+			}
+			if !told && started.elapsed() >= LOCK_WAIT_NOTICE {
+				told = true;
+				info!(
+					"watch: waiting for another podup command on project {}; Ctrl+C stops the watch",
+					self.project
+				);
+			}
+			tokio::select! {
+				_ = tokio::time::sleep(LOCK_POLL) => {}
+				_ = interrupt.recv() => return Err(ComposeError::Interrupted),
+			}
+		}
 	}
 
 	/// The containers a watch rule of `service` acts on: every replica at the

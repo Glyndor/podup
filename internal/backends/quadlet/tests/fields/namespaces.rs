@@ -116,6 +116,21 @@ fn missing_namespace_services_are_rejected_before_export() {
 }
 
 #[test]
+fn a_job_is_refused_as_an_ipc_or_pid_donor() {
+	for field in ["ipc", "pid"] {
+		let file = parse_str(&format!(
+			"jobs:\n  seed:\n    image: alpine\n    triggers:\n      schedule:\n        - '0 3 * * *'\n  report:\n    image: alpine\n    {field}: service:seed\n    triggers:\n      schedule:\n        - '0 4 * * *'\n"
+		))
+		.unwrap();
+		let error = validate_for_quadlet(&file).unwrap_err().to_string();
+		assert!(
+			error.contains(field) && error.contains("job 'seed'"),
+			"{error}"
+		);
+	}
+}
+
+#[test]
 fn hostname_cannot_override_a_shared_uts_namespace() {
 	for mode in ["host", "container:external"] {
 		let file = parse_str(&format!(

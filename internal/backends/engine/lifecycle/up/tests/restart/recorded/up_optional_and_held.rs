@@ -144,6 +144,8 @@ async fn replacement_is_recorded_before_its_failing_hook() {
 			image_id: CURRENT.to_string(),
 			service: Some("db".to_string()),
 			oneoff: false,
+			pod_name: String::new(),
+			working_dir: None,
 		},
 	)]);
 	let enabled: HashSet<String> = HashSet::from(["db".to_string()]);
@@ -286,13 +288,14 @@ async fn name_held_by_another_service_is_refused() {
 
 /// `db` is stale and its replacement's create is refused. `db` is required by `web`,
 /// so its failure fails the run and blocks `web` from starting or being created.
-/// The removal of `db`'s old container was issued, so `db` is a cause, and `web-1`
-/// is still live on that removed container: it is restarted once. Blocking never
-/// leaves a live replica on a container this run removed or replaced.
+/// The new container is created under its staging name first, so a refused create
+/// removes nothing: `db`'s old container stays in place and `web-1` stays bound to
+/// a running container, and nothing is restarted. Blocking never leaves a live
+/// replica on a container this run removed or replaced.
 const DB_WEB_RESTART: &str = "services:\n  db:\n    image: alpine:latest\n    pull_policy: never\n  web:\n    image: alpine:latest\n    pull_policy: never\n    depends_on:\n      db:\n        condition: service_started\n        restart: true\n";
 
 #[tokio::test]
-async fn refused_replacement_create_restarts_a_live_dependent_only() {
+async fn refused_replacement_create_leaves_a_live_dependent_alone() {
 	let base = tempfile::tempdir().expect("tempdir");
 	let file = crate::parse_str(DB_WEB_RESTART).expect("parse");
 	let first = Local::with(vec![], "[]", None, None);
@@ -315,8 +318,8 @@ async fn refused_replacement_create_restarts_a_live_dependent_only() {
 	assert!(err.to_string().contains("create refused"), "{err}");
 	assert_eq!(
 		local.count("/proj-web-1/restart"),
-		1,
-		"web-1 still points at the removed db container"
+		0,
+		"db's old container was not removed, so web-1 is not restarted"
 	);
 	assert!(
 		!local.bodied("proj-web"),

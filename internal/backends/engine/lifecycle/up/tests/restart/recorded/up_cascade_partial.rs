@@ -236,7 +236,7 @@ where
 }
 
 #[tokio::test(start_paused = true)]
-async fn removal_before_a_cancelled_create_is_a_cause() {
+async fn a_replacement_create_cancelled_before_it_lands_removes_nothing() {
 	let base = tempfile::tempdir().expect("tempdir");
 	let file = crate::parse_str(COMPOSE_REMOVED).expect("parse");
 	let hashes = first_hashes(COMPOSE_REMOVED, base.path()).await;
@@ -245,8 +245,10 @@ async fn removal_before_a_cancelled_create_is_a_cause() {
 		entry("proj-api-1", "api", &hashes["proj-api-1"], "running", false),
 	])
 	.to_string();
-	// web's old container is removed, then its create is held for good; third's
-	// start is refused once the removal has been observed.
+	// web's replacement is created under its staging name, and that create is held
+	// for good. Nothing has been removed yet, so when third's start is refused and
+	// the run is cancelled, web's old container is still there and api is not
+	// restarted.
 	let refuse = Arc::new(Notify::new());
 	let held = Arc::new(Notify::new());
 	let local = Local::with_hold_create(
@@ -257,16 +259,21 @@ async fn removal_before_a_cancelled_create_is_a_cause() {
 	);
 	let engine = Engine::with_base_dir(local.client(), "proj".into(), base.path().to_path_buf());
 	let mut op = pin!(engine.up(&file));
-	until_read(&local, "/containers/proj-web-1?force=true", &mut op).await;
+	until_read(&local, "/containers/create", &mut op).await;
 	refuse.notify_one();
 	let err = settle(&mut op)
 		.await
 		.expect_err("third's refused start fails up");
 	assert!(err.to_string().contains("start refused"), "{err}");
 	assert_eq!(
+		local.count("/containers/proj-web-1?force=true"),
+		0,
+		"the old container is removed only once its replacement exists"
+	);
+	assert_eq!(
 		local.count("/containers/proj-api-1/restart"),
-		1,
-		"web's old container is gone, so api, bound to it, is restarted once"
+		0,
+		"web's old container is still there, so api is not restarted"
 	);
 }
 
@@ -356,6 +363,8 @@ async fn replaced_service_whose_create_completes_is_one_cause() {
 			image_id: CURRENT.to_string(),
 			service: Some("web".to_string()),
 			oneoff: false,
+			pod_name: String::new(),
+			working_dir: None,
 		},
 	)]);
 	let enabled: HashSet<String> = HashSet::from(["web".to_string()]);

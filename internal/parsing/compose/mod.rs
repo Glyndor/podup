@@ -38,7 +38,7 @@ pub use parsing::{
 pub use project_name::{resolve_base_dir, resolve_project_name, sanitize_project_name};
 #[cfg(test)]
 use types::ComposeFile;
-pub use validate::validate_config;
+pub use validate::{validate_config, validate_config_uninterpolated};
 
 #[cfg(test)]
 mod command_clear_tests;

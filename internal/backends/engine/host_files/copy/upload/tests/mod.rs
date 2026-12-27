@@ -189,6 +189,7 @@ pub(super) async fn upload(
 			uploaded_entry_kind(src, false),
 		)
 		.await
+		.outcome
 }
 
 pub(super) fn assert_unconfirmed(result: crate::error::Result<()>, case: &str) {

@@ -2,7 +2,7 @@
 //! orchestrator stays under the 400-line ceiling while the helpers stay
 //! close to the libpod types they build.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::compose::types::{ComposeFile, Service};
 use crate::error::{ComposeError, Result};
@@ -11,6 +11,7 @@ use crate::ports;
 
 use super::effective_env;
 use super::fields::{build_label_file_labels, encode_path_for_label, resolve_container_labels};
+use super::host::published_ports::choose_range_ports;
 use super::resolve::{config_hash, resolve_volume_name};
 use super::security::parse_device_cgroup_rule;
 use crate::engine::container::fields::parse_device;
@@ -53,13 +54,15 @@ impl Engine {
 	/// `env` is the environment the container is created with; it is folded
 	/// into the config hash so a changed `env_file:` (or a changed host value
 	/// of a passthrough variable) replaces the container instead of leaving it
-	/// running with the environment it had before.
+	/// running with the environment it had before. `oneoff` is written as the
+	/// `podup.oneoff` label.
 	pub(super) fn compute_container_labels(
 		&self,
 		service: &Service,
 		file: &ComposeFile,
 		service_name: &str,
 		env: &std::collections::BTreeMap<String, String>,
+		oneoff: bool,
 	) -> Result<HashMap<String, String>> {
 		let label_file_labels = build_label_file_labels(service, &self.base_dir)?;
 		// Per the Compose Specification, deploy.labels are set on the service
@@ -83,6 +86,10 @@ impl Engine {
 		}
 		labels.insert("podup.project".to_string(), self.project.clone());
 		labels.insert("podup.service".to_string(), service_name.to_string());
+		// Written on every container from the caller's flag, never read from the
+		// labels: a `podup.oneoff` the file or the image carries cannot make a
+		// replica look like a one-off.
+		labels.insert("podup.oneoff".to_string(), oneoff.to_string());
 		labels.insert(
 			crate::engine::objects::working_dir::WORKING_DIR_LABEL.to_string(),
 			self.working_dir_label(),
@@ -123,21 +130,40 @@ impl Engine {
 	/// In pod mode the pod publishes every service's ports, so the per-container
 	/// `portmappings` is empty; `expose` is built either way so the
 	/// image-side `EXPOSE` shape stays visible to the engine.
-	pub(super) fn compute_portmappings_and_expose(
+	///
+	/// A host range that publishes one container port gets one host port of the
+	/// range here, chosen against the container named `container_name`, which
+	/// the create replaces (see [`choose_range_ports`]).
+	pub(super) async fn compute_portmappings_and_expose(
 		&self,
+		container_name: &str,
 		service: &Service,
 		in_pod: bool,
+		named: &HashSet<(String, u16)>,
 	) -> Result<(Vec<PortMapping>, HashMap<u16, String>)> {
 		let parsed_ports = ports::parse_ports(&service.ports)?;
-		let portmappings = if in_pod {
-			Vec::new()
-		} else {
-			ports::to_libpod(&parsed_ports)
-		};
 		let mut expose: HashMap<u16, String> = parsed_ports
 			.iter()
 			.map(|p| (p.container_port, p.protocol.clone()))
 			.collect();
+		let portmappings = if in_pod {
+			Vec::new()
+		} else {
+			let previous = if parsed_ports.iter().any(|p| p.host_range.is_some()) {
+				self.host_bindings(container_name).await?
+			} else {
+				Vec::new()
+			};
+			let chosen = choose_range_ports(
+				&self.host_port_claims,
+				container_name,
+				parsed_ports,
+				&previous,
+				named,
+			)
+			.await?;
+			ports::to_libpod(&chosen)
+		};
 		for raw in &service.expose {
 			let (port_str, proto) = if let Some(idx) = raw.rfind('/') {
 				(&raw[..idx], raw[idx + 1..].to_string())
@@ -152,41 +178,31 @@ impl Engine {
 	}
 
 	/// Compute the device list and the device cgroup rules for one service:
-	/// the per-device OCI nodes (with the cgroup rule split off), the
-	/// CDI device names, and the structured `device_cgroup_rules:` entries
-	/// (malformed entries are warned and dropped).
-	pub(super) async fn compute_devices_and_rules(
+	/// the per-device OCI nodes (each carrying its whole `devices:` entry as
+	/// the path, so Podman reads the permissions from it), the CDI device
+	/// names, and the structured `device_cgroup_rules:` entries (malformed
+	/// entries are warned and dropped).
+	pub(super) fn compute_devices_and_rules(
 		&self,
 		service: &Service,
 	) -> (Vec<LinuxDevice>, Vec<LinuxDeviceCgroup>) {
-		let mut devices: Vec<LinuxDevice> = Vec::with_capacity(service.devices.len());
-		// A device's `:permissions` segment cannot live on the OCI node, so it
-		// rides alongside as a cgroup access rule (mirroring the quadlet backend's
-		// verbatim `AddDevice`). These are merged with the explicit
-		// `device_cgroup_rules` below.
-		let mut device_cgroup_rule: Vec<LinuxDeviceCgroup> = Vec::new();
-		for raw in &service.devices {
-			let parsed = parse_device(raw);
-			if let Some(rule) = parsed.cgroup_rule {
-				device_cgroup_rule.push(rule);
-			}
-			devices.push(parsed.device);
-		}
-		// Rootless Podman refuses any cgroup rule, and there is no device
-		// cgroup to restrict there, so the derived rules are only sent to a
-		// daemon that can apply them.
-		if !device_cgroup_rule.is_empty() && self.daemon_is_rootless().await {
-			tracing::debug!("device permissions are not applied under rootless Podman");
-			device_cgroup_rule.clear();
-		}
+		let mut devices: Vec<LinuxDevice> = service
+			.devices
+			.iter()
+			.map(|raw| parse_device(raw))
+			.collect();
 		// CDI device names ride in the same array; Podman pulls them out by path.
 		devices.extend(cdi_devices(service).into_iter().map(cdi_device));
-		device_cgroup_rule.extend(service.device_cgroup_rules.iter().filter_map(|r| {
-			parse_device_cgroup_rule(r).or_else(|| {
-				tracing::warn!("device_cgroup_rules entry '{r}' is malformed and is ignored");
-				None
+		let device_cgroup_rule: Vec<LinuxDeviceCgroup> = service
+			.device_cgroup_rules
+			.iter()
+			.filter_map(|r| {
+				parse_device_cgroup_rule(r).or_else(|| {
+					tracing::warn!("device_cgroup_rules entry '{r}' is malformed and is ignored");
+					None
+				})
 			})
-		}));
+			.collect();
 		(devices, device_cgroup_rule)
 	}
 }

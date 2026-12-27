@@ -6,12 +6,14 @@ use crate::error::Result;
 use crate::engine::Engine;
 
 mod attach;
+mod bound;
 mod listing;
 mod logs;
 mod options;
 mod session;
 mod utf8;
 
+pub(crate) use bound::{absolute_bound, absolute_since};
 use listing::inspect;
 use listing::ps;
 use session::exec;

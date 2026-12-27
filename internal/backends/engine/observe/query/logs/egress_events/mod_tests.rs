@@ -25,7 +25,7 @@ pub(super) fn project(web_extra: &str) -> ComposeFile {
 /// The listing entry of a proxy container: its ID is `id-<service>`.
 pub(super) fn entry(service: &str, state: &str) -> String {
 	format!(
-		r#"{{"Id":"id-{service}","Names":["/proj-{service}-1"],"State":"{state}","Labels":{{"podup.project":"proj","podup.service":"{service}"}}}}"#
+		r#"{{"Id":"id-{service}","Names":["/proj-{service}-1"],"State":"{state}","Labels":{{"podup.project":"proj","podup.service":"{service}","podup.config-hash":"h"}}}}"#
 	)
 }
 
@@ -261,21 +261,6 @@ async fn a_bad_window_is_refused_before_any_request() {
 }
 
 #[tokio::test]
-async fn the_window_reaches_the_log_request() {
-	let fake = fake(
-		&[entry("web-egress", "running")],
-		vec![("web-egress", String::new())],
-	);
-	let opts = window(false, Some("10m"), Some("-1m"));
-	let (out, result) = read(&fake, &project(""), &["web"], opts).await;
-	result.unwrap();
-	assert!(out.is_empty(), "an empty window is not a gap: {out:?}");
-	assert!(requests(&fake)
-		.iter()
-		.any(|r| r.contains("follow=false") && r.contains("&since=10m&until=-1m")));
-}
-
-#[tokio::test]
 async fn naming_a_profiled_service_reads_its_proxy() {
 	let file = project("    profiles: [debug]\n");
 	let fake = fake(&[], vec![]);
@@ -384,25 +369,6 @@ async fn a_proxy_answering_404_is_a_gap_and_the_next_proxy_is_still_printed() {
 		out[1].contains("egress_denied") && out[1].contains(r#""service":"api""#),
 		"{out:?}"
 	);
-}
-
-#[tokio::test]
-async fn the_window_is_the_engines_and_a_record_keeps_its_own_time() {
-	let fake = fake(
-		&[entry("web-egress", "running")],
-		vec![("web-egress", format!("{LISTENING}{}", denied(5)))],
-	);
-	let opts = window(false, Some("10m"), Some("-1m"));
-	let (out, result) = read(&fake, &project(""), &["web"], opts).await;
-	result.unwrap();
-	assert_eq!(out.len(), 1, "{out:?}");
-	assert!(
-		out[0].contains(r#""time":5,"project":"proj","service":"web""#),
-		"{out:?}"
-	);
-	assert!(requests(&fake).iter().any(
-		|r| r.contains("/containers/id-web-egress/logs") && r.contains("&since=10m&until=-1m")
-	));
 }
 
 #[tokio::test]

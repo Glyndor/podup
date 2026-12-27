@@ -176,7 +176,10 @@ impl Engine {
 				}
 			}
 
-			self.acquire_service_image(name, service, file).await?;
+			// `up` builds its `pull_policy: build` services in its build pass before
+			// this runs, so they are not built a second time here.
+			self.acquire_service_image(name, service, file, false)
+				.await?;
 
 			let replicas = self.resolve_replicas(name, service);
 			// Bound the replica count (covers an untrusted compose `deploy.replicas`/
@@ -384,9 +387,20 @@ impl Engine {
 					);
 					return Ok(());
 				}
-				if self
-					.unchanged(&container_name, name, service, existing, new_hash, resolved)
-					.await?
+				// A container keeps its place only in the pod the file asks for: the
+				// pod is not part of its config hash, so a change of `x-podman-pod`
+				// has to be seen here.
+				let member_as_declared = crate::engine::pod::membership_matches(
+					file,
+					&self.project,
+					existing
+						.get(&container_name)
+						.map_or("", |c| c.pod_name.as_str()),
+				)?;
+				if member_as_declared
+					&& self
+						.unchanged(&container_name, name, service, existing, new_hash, resolved)
+						.await?
 				{
 					tracing::debug!("{container_name} is up to date; skipping recreate");
 					if start {
@@ -415,7 +429,7 @@ impl Engine {
 				(false, false) => ("Creating", "Created"),
 			};
 			crate::ui::progress::start("Container", &container_name, doing);
-			// The removal is recorded as its DELETE is issued, not when its answer arrives:
+			// The removal is recorded as the stop before its DELETE is issued, not when the answer arrives:
 			// a sibling's failure can drop this replica while the request is in flight,
 			// and the failed run still has to know that a container was removed.
 			let issued = Issued {
@@ -460,7 +474,7 @@ fn enforces_egress(service: &crate::compose::types::Service) -> bool {
 }
 
 /// Records that the removal of an existing container of the service was issued: the
-/// service is a cause for its dependents. Recorded before the DELETE is awaited.
+/// service is a cause for its dependents. Recorded before the stop that precedes the DELETE is awaited.
 fn record_removal(recorder: &Recorder) {
 	recorder
 		.lock()

@@ -17,27 +17,32 @@ use tokio::time::Instant;
 /// client traffic: it bounds how long a change of address at the resolver goes unseen.
 pub(crate) const TTL: Duration = Duration::from_secs(5);
 
-/// One lookup: the name and the port in, the first address out.
+/// One lookup: the name and the port in, the addresses out, in the order the resolver gave them.
 pub(crate) type Lookup = Arc<
-	dyn Fn(String, u16) -> Pin<Box<dyn Future<Output = io::Result<IpAddr>> + Send>> + Send + Sync,
+	dyn Fn(String, u16) -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>>
+		+ Send
+		+ Sync,
 >;
 
-/// The system's lookup of `name`: its first address.
+/// The system's lookup of `name`: every address it returns, in its order.
 fn system_lookup(
 	name: String,
 	port: u16,
-) -> Pin<Box<dyn Future<Output = io::Result<IpAddr>> + Send>> {
+) -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>> {
 	Box::pin(async move {
-		lookup_host((name.as_str(), port))
+		let addresses: Vec<IpAddr> = lookup_host((name.as_str(), port))
 			.await?
-			.next()
 			.map(|address| address.ip())
-			.ok_or_else(|| io::Error::other("no address"))
+			.collect();
+		if addresses.is_empty() {
+			return Err(io::Error::other("no address"));
+		}
+		Ok(addresses)
 	})
 }
 
 /// The outcome of a lookup: `None` while it runs.
-type Outcome = Option<Result<IpAddr, ()>>;
+type Outcome = Option<Result<Vec<IpAddr>, ()>>;
 
 /// The name and the port a lookup is for: the same name on two ports is two entries.
 type Key = (String, u16);
@@ -50,7 +55,7 @@ const MAX_ENTRIES: usize = 16;
 /// One name: its last answer, and the lookup in flight for it with the generation that started it.
 #[derive(Default)]
 struct Entry {
-	cached: Option<(IpAddr, Instant)>,
+	cached: Option<(Vec<IpAddr>, Instant)>,
 	pending: Option<(u64, watch::Receiver<Outcome>)>,
 }
 
@@ -109,7 +114,7 @@ fn make_room(entries: &mut HashMap<Key, Entry>) {
 		.min_by_key(|(_, entry)| {
 			(
 				entry.pending.is_some(),
-				entry.cached.map(|(_, at)| at),
+				entry.cached.as_ref().map(|(_, at)| *at),
 				entry.pending.as_ref().map(|(generation, _)| *generation),
 			)
 		})
@@ -126,7 +131,7 @@ pub(crate) struct Resolver {
 }
 
 impl Resolver {
-	/// The system's resolver, the one `TcpStream::connect` uses for a name.
+	/// The system's resolver: every address the system gives for a name, which a request tries in their order.
 	pub(crate) fn system() -> Resolver {
 		Resolver::with(Arc::new(system_lookup))
 	}
@@ -139,17 +144,21 @@ impl Resolver {
 		}
 	}
 
-	/// The address of `name` on `port`: the cached one while it is fresh, else the answer of the lookup in flight for
-	/// that name and port, else a new lookup. Waits for that answer only; the lookup itself is never abandoned, so the
-	/// caller's deadline can end the wait but not the lookup.
-	pub(crate) async fn resolve(&self, name: &str, port: u16) -> Result<IpAddr, ()> {
+	/// The addresses of `name` on `port`: the cached ones while they are fresh, else the answer of the lookup in flight
+	/// for that name and port, else a new lookup. Waits for that answer only; the lookup itself is never abandoned, so
+	/// the caller's deadline can end the wait but not the lookup.
+	pub(crate) async fn resolve(&self, name: &str, port: u16) -> Result<Vec<IpAddr>, ()> {
 		let key: Key = (name.to_string(), port);
 		let mut waiting = {
 			let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
 			let state = &mut *guard;
-			if let Some((address, at)) = state.entries.get(&key).and_then(|entry| entry.cached) {
+			if let Some((addresses, at)) = state
+				.entries
+				.get(&key)
+				.and_then(|entry| entry.cached.as_ref())
+			{
 				if at.elapsed() < TTL {
-					return Ok(address);
+					return Ok(addresses.clone());
 				}
 			}
 			let running = state
@@ -182,13 +191,13 @@ impl Resolver {
 						let owned = finish_pending(&mut state, &key, generation);
 						guard.armed = false;
 						match outcome {
-							Ok(address) => {
+							Ok(addresses) => {
 								if owned {
 									if let Some(entry) = state.entries.get_mut(&key) {
-										entry.cached = Some((address, Instant::now()));
+										entry.cached = Some((addresses.clone(), Instant::now()));
 									}
 								}
-								let _ = sender.send(Some(Ok(address)));
+								let _ = sender.send(Some(Ok(addresses)));
 							}
 							Err(_) => {
 								let _ = sender.send(Some(Err(())));
@@ -202,18 +211,23 @@ impl Resolver {
 		let received = waiting
 			.wait_for(Option::is_some)
 			.await
-			.map(|outcome| *outcome);
+			.map(|outcome| outcome.clone());
 		match received {
 			Ok(Some(result)) => result,
 			_ => Err(()),
 		}
 	}
 
-	/// Drops the cached answer of every name whose answer is `address`, so the next request resolves that name again.
+	/// Drops the cached answer of every name whose answer includes `address`, so the next request resolves that name
+	/// again.
 	pub(crate) fn forget(&self, address: IpAddr) {
 		let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
 		for entry in state.entries.values_mut() {
-			if entry.cached.map(|(cached, _)| cached) == Some(address) {
+			if entry
+				.cached
+				.as_ref()
+				.is_some_and(|(addresses, _)| addresses.contains(&address))
+			{
 				entry.cached = None;
 			}
 		}

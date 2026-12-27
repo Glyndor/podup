@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
+use podup_egress::address::{admit, Denied};
 use podup_egress::rules::{normalise_host, Host, Rules};
 
 use crate::compose::resolve::egress::split_tcp;
@@ -54,6 +55,7 @@ pub(crate) fn rules_file_with(
 					&format!("host entry {} is not a host name or address", index + 1),
 				));
 			}
+			refuse_literal(service, host)?;
 			let ports = if rule.ports.is_empty() {
 				DEFAULT_PORTS.as_slice()
 			} else {
@@ -71,6 +73,7 @@ pub(crate) fn rules_file_with(
 			let destination = normalise_host(host).map_err(|_| {
 				unsupported(service, "tcp entry host is not a host name or address")
 			})?;
+			refuse_literal(service, host)?;
 			// A name is compared in its normalised form, so case and a trailing dot
 			// do not make it a second destination. The same name with the same
 			// addresses is one line; the same name with other addresses collides.
@@ -156,6 +159,25 @@ pub(crate) fn tcp_names(rules: &[EgressRule]) -> Vec<(String, u16)> {
 		}
 	}
 	names
+}
+
+/// Refuse a literal address the proxy never connects to. A rule for such an
+/// address could not pass, so the declaration names the reason when it is read,
+/// rather than loading a rule that is dead.
+fn refuse_literal(service: &str, written: &str) -> Result<()> {
+	let Ok(Host::Address(address)) = normalise_host(written) else {
+		return Ok(());
+	};
+	if let Err(Denied::Address(reason)) = admit(&[address], false) {
+		return Err(unsupported(
+			service,
+			&format!(
+				"address {written} is refused by the proxy ({}), so a rule for it could not pass",
+				reason.as_str()
+			),
+		));
+	}
+	Ok(())
 }
 
 /// Append a line unless the same line is already in the text.

@@ -61,11 +61,16 @@ pub(super) fn validate_exported_names(file: &ComposeFile) -> Result<()> {
 		.values()
 		.flat_map(|service| service.networks.names())
 		.collect();
+	// `up` attaches every declared network to the project pod, used or not, and
+	// the `.pod` unit writes each of them. Outside a pod only a used network
+	// reaches a unit. A pod on pasta or slirp4netns writes no network at all.
+	let pod_writes_all =
+		file.podman_pod().unwrap_or(false) && crate::engine::pod_network_mode(file).is_none();
 	for (key, config) in &file.networks {
 		let Some(config) = config.as_ref().filter(|c| c.external == Some(true)) else {
 			continue;
 		};
-		if !used_networks.iter().any(|used| used == key) {
+		if !pod_writes_all && !used_networks.iter().any(|used| used == key) {
 			continue;
 		}
 		let name = config.name.as_deref().unwrap_or(key.as_str());

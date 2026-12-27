@@ -61,7 +61,7 @@ pub(crate) use network::link_aliases_among as network_link_aliases_among;
 /// Re-exported so `startup::config_render` (in the binary crate) can call the
 /// same function `up` uses, instead of duplicating the resolution rule.
 pub use network::resolve_network_name;
-pub(crate) use pod::{pod_network_mode, pod_shm_size, PodShmSize};
+pub(crate) use pod::{pod_network_mode, pod_shm_size, validate_pod_or_refuse, PodShmSize};
 pub use project::is_safe_project_name;
 pub use project::{list_projects, list_projects_filtered, LsOptions};
 pub use project::{retain_active_profiles, retain_active_profiles_with_targets, retain_up_scope};
@@ -85,6 +85,16 @@ use crate::engine::project::label::ProjectLabelParts;
 // ---------------------------------------------------------------------------
 // Engine
 // ---------------------------------------------------------------------------
+
+/// The anonymous volumes of one pod member, by destination, with the service it
+/// belongs to: what a replacement of that member is given back.
+pub(crate) type PodHandover = std::collections::HashMap<
+	String,
+	(
+		String,
+		std::collections::HashMap<String, crate::libpod::types::container::ContainerMount>,
+	),
+>;
 
 /// Handle through which all Podman operations for a project are dispatched.
 pub struct Engine {
@@ -176,6 +186,17 @@ pub struct Engine {
 	/// rounds of 12, did not reproduce it. That does not show the race is gone,
 	/// so the lock stays until it is shown to be.
 	pub(crate) keep_id_create: tokio::sync::Mutex<()>,
+	/// The host ports that the creates of this invocation have taken for a
+	/// host range, each with the name of the container that took it. A
+	/// container's claims are given back once its start has been attempted, or
+	/// at once when its create failed. A container that is created and never
+	/// started keeps its claims until the engine is dropped, because nothing
+	/// binds its ports before a start; a one-off `run` container is the same,
+	/// since its start is sent by the caller after the create returns.
+	///
+	/// Without this, two containers created at the same moment could both probe
+	/// the same free port and both be given it, since neither has bound it yet.
+	pub(crate) host_port_claims: std::sync::Mutex<std::collections::HashMap<(String, u16), String>>,
 	/// What the daemon says about its host, read on first use and kept for
 	/// the rest of the invocation.
 	///
@@ -203,6 +224,11 @@ pub struct Engine {
 	/// uploaded. The mount reads this instead of asking the path again, which by
 	/// then may name another file.
 	pub(crate) uploaded_file_modes: std::sync::Mutex<std::collections::HashMap<String, u32>>,
+	/// The anonymous volumes of the containers a pod replacement removes, by
+	/// container name, with the service each belongs to, read before the pod is
+	/// deleted. The entry leaves the map once its replacement has been created,
+	/// so a creation that is refused keeps the volumes listed for the operator.
+	pub(crate) pod_handover: std::sync::Mutex<PodHandover>,
 	/// CLI `--no-warn`: suppress the advisory warnings the engine emits (the
 	/// rootless caveats). The security warnings, the host-binding and
 	/// privilege-escalation modes, are emitted whatever it says.
@@ -224,6 +250,12 @@ impl Engine {
 		Err(crate::error::ComposeError::Unsupported(
 			"watch requires the 'watch' feature".into(),
 		))
+	}
+
+	/// The standalone `watch` command. Returns an error when the `watch` feature is disabled.
+	#[cfg(not(feature = "watch"))]
+	pub async fn watch_standalone(&self, file: &crate::compose::types::ComposeFile) -> Result<()> {
+		self.watch(file).await
 	}
 }
 

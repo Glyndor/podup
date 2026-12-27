@@ -1,4 +1,5 @@
-//! Unit tests on a Dockerfile that lives outside the build context.
+//! Unit tests on the Dockerfile of a build request: the name it is sent under,
+//! and a Dockerfile that lives outside the build context.
 //!
 //! Compose allows `build.dockerfile` to leave the context: its illustrative
 //! example uses `dockerfile: ../backend.Dockerfile` with `context: backend`,
@@ -142,6 +143,100 @@ mod tests {
 		assert_eq!(
 			shipped[0].1, outside,
 			"the shipped Dockerfile must be the file outside the context"
+		);
+	}
+
+	/// A Dockerfile named with a `./` segment is sent to the daemon without the
+	/// segment, so the `dockerfile=` parameter names the file the tar holds.
+	#[tokio::test]
+	async fn a_dockerfile_named_with_a_dot_segment_is_sent_without_it() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let base = dir.path().to_path_buf();
+		std::fs::create_dir(base.join("app")).expect("context directory");
+		std::fs::write(base.join("app").join("Dockerfile"), b"FROM alpine\n")
+			.expect("the Dockerfile");
+
+		let fake = fake_podman::start_replying(|method, target| {
+			if method == "POST" && target.contains("/build?") {
+				FakeReply::ChunkedEnd(vec![
+					"{\"stream\":\"--> sha256:1111111111111111111111111111111111111111111111111111111111111111\\n\"}\n".to_string(),
+				])
+			} else {
+				FakeReply::Body(404, r#"{"message":"not found"}"#.to_string())
+			}
+		});
+		let engine = Engine::with_base_dir(fake.client(), "proj".into(), base.clone());
+
+		let file = crate::parse_str(
+			"services:\n  app:\n    image: proj/img:1\n    build:\n      context: app\n      \
+			 dockerfile: ./Dockerfile\n",
+		)
+		.unwrap();
+		engine
+			.build_all_with_options(&file, &[], &crate::engine::BuildOptions::default())
+			.await
+			.expect("a build the fake accepts succeeds");
+
+		let requests = fake.requests.lock().unwrap().clone();
+		let index = requests
+			.iter()
+			.position(|r| r.starts_with("POST ") && r.contains("/build?"))
+			.expect("a /build request was issued");
+		let target = requests[index].split_whitespace().nth(1).unwrap();
+		let query = target
+			.split_once('?')
+			.expect("the build target carries a query");
+		assert_eq!(
+			dockerfile_param(query.1).as_deref(),
+			Some("Dockerfile"),
+			"the dockerfile parameter must not carry the `./` segment"
+		);
+	}
+
+	/// A Dockerfile named through a `..` segment that stays inside the context is
+	/// sent under the name the tar holds it by, relative to the context.
+	#[tokio::test]
+	async fn a_dockerfile_named_through_a_parent_segment_is_sent_relative_to_the_context() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let base = dir.path().to_path_buf();
+		std::fs::create_dir(base.join("ctx")).expect("context directory");
+		std::fs::write(base.join("ctx").join("Dockerfile"), b"FROM alpine\n")
+			.expect("the Dockerfile");
+
+		let fake = fake_podman::start_replying(|method, target| {
+			if method == "POST" && target.contains("/build?") {
+				FakeReply::ChunkedEnd(vec![
+					"{\"stream\":\"--> sha256:1111111111111111111111111111111111111111111111111111111111111111\\n\"}\n".to_string(),
+				])
+			} else {
+				FakeReply::Body(404, r#"{"message":"not found"}"#.to_string())
+			}
+		});
+		let engine = Engine::with_base_dir(fake.client(), "proj".into(), base.clone());
+
+		let file = crate::parse_str(
+			"services:\n  app:\n    image: proj/img:1\n    build:\n      context: ctx\n      \
+			 dockerfile: ../ctx/Dockerfile\n",
+		)
+		.unwrap();
+		engine
+			.build_all_with_options(&file, &[], &crate::engine::BuildOptions::default())
+			.await
+			.expect("a build the fake accepts succeeds");
+
+		let requests = fake.requests.lock().unwrap().clone();
+		let index = requests
+			.iter()
+			.position(|r| r.starts_with("POST ") && r.contains("/build?"))
+			.expect("a /build request was issued");
+		let target = requests[index].split_whitespace().nth(1).unwrap();
+		let query = target
+			.split_once('?')
+			.expect("the build target carries a query");
+		assert_eq!(
+			dockerfile_param(query.1).as_deref(),
+			Some("Dockerfile"),
+			"the dockerfile parameter must name the file the tar holds, relative to the context"
 		);
 	}
 }

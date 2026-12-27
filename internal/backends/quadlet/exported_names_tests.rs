@@ -95,3 +95,22 @@ fn a_name_nothing_uses_is_not_checked() {
 	validate_for_quadlet(&parse_str(yaml).unwrap())
 		.expect("an unused network never reaches a unit");
 }
+
+/// `up` attaches every declared network to the project pod, used or not, so
+/// the `.pod` unit writes every external network and each name must be plain.
+#[test]
+fn an_unused_external_network_is_refused_when_the_pod_writes_it() {
+	let yaml = "x-podman-pod: true\nservices:\n  web:\n    image: nginx\nnetworks:\n  n:\n    external: true\n    name: \"container:other\"\n";
+	let msg = refusal(yaml);
+	assert!(
+		msg.contains("container:other") && msg.contains("network"),
+		"{msg}"
+	);
+}
+
+#[test]
+fn an_unused_external_network_with_an_ordinary_name_is_accepted_in_a_pod() {
+	let yaml = "x-podman-pod: true\nservices:\n  web:\n    image: nginx\nnetworks:\n  n:\n    external: true\n    name: \"ext-net\"\n";
+	validate_for_quadlet(&parse_str(yaml).unwrap())
+		.expect("a name the pod writes plainly is accepted");
+}

@@ -4,7 +4,7 @@
 //! directory as the target (so the final swap is a same-filesystem rename, which
 //! is atomic) and then moved into place. On Unix the running binary's inode can
 //! be replaced directly. On Windows a running `.exe` cannot be overwritten, so
-//! the current file is renamed aside (`.old`) first. The immediate best-effort
+//! the current file is renamed aside to its backup name first. The immediate best-effort
 //! delete of that backup can fail while the old process still holds the file
 //! open; when it does, the leftover is removed at the start of the next
 //! updater run (`cleanup_stale_backup`, called from [`crate::update::run`]),
@@ -104,7 +104,7 @@ fn install_verified_at(
 	// Under the lock, before anything is moved: what is installed now is what
 	// the decision to install has to be taken against.
 	precheck(target)?;
-	// Hard-link the current binary into `.old` BEFORE the swap so a failed
+	// Hard-link the current binary into the backup sibling BEFORE the swap so a failed
 	// self-test always has a rollback target on disk. On Unix the target
 	// stays in place (its mode is read by `write_temp`); on Windows the
 	// running `.exe` is renamed aside (`#1898`).
@@ -117,14 +117,14 @@ fn install_verified_at(
 	if let Err(e) = check(target) {
 		// Roll back to the original binary. The backup is on disk, so a
 		// kill inside `restore_from_backup` would still leave the user
-		// with a recoverable `.old` to fall back on.
+		// with a recoverable backup to fall back on.
 		restore_from_backup(target, &backup)?;
 		return Err(ComposeError::Update(format!(
 			"the updated binary failed its self-test ({e}); rolled back to the \
 			 previous version"
 		)));
 	}
-	// Best-effort remove the `.old`; a kill here just leaves a recoverable
+	// Best-effort remove the backup; a kill here just leaves a recoverable
 	// sibling that the next run will tidy up.
 	let _ = std::fs::remove_file(&backup);
 	Ok(())

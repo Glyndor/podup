@@ -117,7 +117,7 @@ impl AuditReport {
 #[cfg(test)]
 pub fn audit_file(file: &ComposeFile, opt_in: &[&'static str]) -> AuditReport {
 	let base_dir = std::path::Path::new(TEST_BASE_DIR);
-	audit_containers(file, base_dir, &audited_containers(file), opt_in)
+	audit_containers(file, file, base_dir, &audited_containers(file), opt_in)
 }
 
 /// The project directory [`audit_file`] resolves relative host paths against.
@@ -125,10 +125,15 @@ pub fn audit_file(file: &ComposeFile, opt_in: &[&'static str]) -> AuditReport {
 pub const TEST_BASE_DIR: &str = "/nonexistent/podup-audit-project";
 
 /// Check already prepared containers without repeating inheritance or file I/O.
-/// `base_dir` is the absolute project directory the host-path checks resolve
-/// relative paths against, the same one [`prepare_containers`] was given.
+/// `file` is the file the checks read, narrowed by the active profiles when
+/// that applies; `declared` is the file as written, which still holds the
+/// services the profiles left out. Pass the same file twice when no profile
+/// narrowed it. `base_dir` is the absolute project directory the host-path
+/// checks resolve relative paths against, the same one [`prepare_containers`]
+/// was given.
 pub fn audit_containers(
 	file: &ComposeFile,
+	declared: &ComposeFile,
 	base_dir: &std::path::Path,
 	containers: &[AuditedContainer],
 	opt_in: &[&'static str],
@@ -139,6 +144,7 @@ pub fn audit_containers(
 			file,
 			written: &container.written,
 			base_dir,
+			declared,
 		};
 		let findings = checks::run_checks(&container.name, &container.service, &host, opt_in);
 		report.findings.extend(findings);
@@ -178,13 +184,19 @@ pub fn audited_containers(file: &ComposeFile) -> Vec<AuditedContainer> {
 
 /// Expand effective containers before materializing env files or resolving binds.
 /// This preserves the runtime's file/environment precedence for init steps.
+/// `env_files` is the `--env-file` list the env files are read against.
 pub fn prepare_containers(
 	file: &ComposeFile,
 	base_dir: &std::path::Path,
+	env_files: &[String],
 ) -> podup::Result<Vec<AuditedContainer>> {
 	let mut containers = audited_containers(file);
 	for container in &mut containers {
-		podup::env_file::materialize_service_env_files(&mut container.service, base_dir)?;
+		podup::env_file::materialize_service_env_files(
+			&mut container.service,
+			base_dir,
+			env_files,
+		)?;
 		crate::startup::anchor_service_bind_sources(&mut container.service, base_dir);
 	}
 	Ok(containers)

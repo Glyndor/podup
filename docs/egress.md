@@ -21,9 +21,17 @@ The same holds for the service's `pre_start` steps: a step that names its own ne
 - `host:` with optional `ports:` (default `443`) allows a name, a `*.` wildcard
   or an address through the proxy. The proxy variables (`HTTPS_PROXY`,
   `HTTP_PROXY` and their lowercase forms) point the service at the proxy;
-  `NO_PROXY` lists the services it shares a network with.
+  `NO_PROXY` lists the services it shares a network with, then the names of its
+  `tcp:` entries that are not left out as described below.
 - `tcp: "HOST:PORT"` forwards one TCP destination. The service reaches it by
-  the host name on its internal network, with no proxy variables.
+  the host name on its internal network, not through the proxy. When the list
+  also has a `host:` entry, the name is listed in `NO_PROXY`, unless a `host:`
+  entry allows that name or a name under it, or the name lies under a wildcard's
+  domain. `NO_PROXY` matches a name and every name under it, so listing such a
+  name would send the allowed names straight to the network, where the owner has
+  no route. Such a name is left out. A client that honours the proxy variables
+  then sends it to the proxy, which refuses it unless a `host:` entry allows it,
+  so only a client that ignores those variables reaches it.
 
 A `host:` or `tcp:` value that the proxy cannot read as one host (a line break,
 a space, a `#`) is refused when the file is loaded.
@@ -45,7 +53,12 @@ container, and the message names the service, the name, and the reason.
 The proxy never resolves a `tcp:` name itself. Its rules file carries the name
 and the addresses on a `fixed` line, and the proxy connects to those addresses
 in order. A literal address (`tcp: "203.0.113.7:9000"`) is written as a
-`forward` line and needs no lookup.
+`forward` line and needs no lookup. A literal address that the proxy refuses,
+such as a private one (`tcp: "10.0.0.5:5432"`), is refused when the file is
+read, with the reason, because a rule for it could never pass. The file is read
+by every command, so `down`, `ps` and `logs` also stop with this message until
+such an entry is removed or changed. A stack that already declares a private
+literal address must be edited before podup can stop or inspect it.
 
 - `config` and `config --hash` do not look names up. They show the name; the
   addresses are a fact of a run.
@@ -53,7 +66,8 @@ in order. A literal address (`tcp: "203.0.113.7:9000"`) is written as a
 - When the addresses change, only the proxy is replaced. The service it serves
   is restarted in place, keeping its container.
 
-Repeat `up` when a destination moves.
+Repeat `up` when a destination moves. A run that starts only the proxy, such as
+`up SERVICE-egress`, resolves the names of the service it serves in the same way.
 
 ## Rules file
 

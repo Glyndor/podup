@@ -81,12 +81,14 @@ fn env_error(source: &str, key: &str, error: ComposeError) -> ComposeError {
 	))
 }
 
-/// The values of the optional `.env` of `dir`. A missing or unreadable file
-/// gives an empty layer. With `strict` a malformed value is an error naming
-/// the file and the key, as in Docker Compose: an unterminated quoted value,
-/// a required variable without a value, or a template that is not a valid
-/// interpolation. Without it that value is kept as written, for callers that
-/// have no project to report to.
+/// The values of the optional `.env` of `dir`. A missing file gives an empty
+/// layer. With `strict` a malformed value is an error naming the file and the
+/// key, as in Docker Compose: an unterminated quoted value, a required variable
+/// without a value, or a template that is not a valid interpolation. A file that
+/// exists but cannot be read (not UTF-8, over the size limit, not a regular file)
+/// is an error too, as it is for `--env-file`. Without `strict` every such
+/// problem gives an empty layer, and a value is kept as written, for callers
+/// that have no project to report to.
 pub(super) fn default_layer(dir: &Path, strict: bool) -> Result<HashMap<String, String>> {
 	let process = process_vars();
 	let mut scope = process.clone();
@@ -96,17 +98,35 @@ pub(super) fn default_layer(dir: &Path, strict: bool) -> Result<HashMap<String, 
 	// A link that cannot be resolved is read as given and fails there.
 	let path = dir.join(".env");
 	let path = std::fs::canonicalize(&path).unwrap_or(path);
-	if let Ok(content) = crate::filesystem::read_to_string_capped(&path) {
-		let name = dir.join(".env").display().to_string();
-		let source = crate::error::sanitize_name(&name);
-		let pairs = if strict {
-			crate::dotenv::parse_strict_marked(&content)
-				.map_err(|e| ComposeError::EnvFile(format!("env file {source}: {e}")))?
-		} else {
-			crate::dotenv::parse_marked(&content)
-		};
-		layer.extend(expand(pairs, &process, &mut scope, strict, &source)?);
-	}
+	let name = dir.join(".env").display().to_string();
+	let source = crate::error::sanitize_name(&name);
+	// A link that leads nowhere is reported as a file that does not exist, under
+	// the name the project wrote.
+	let dangling = path
+		.symlink_metadata()
+		.is_ok_and(|m| m.file_type().is_symlink())
+		&& !path.exists();
+	let content = match crate::filesystem::read_to_string_capped(&path) {
+		Ok(content) => content,
+		Err(_) if strict && dangling => {
+			return Err(ComposeError::EnvFile(format!(
+				"cannot read env file {source}: the file does not exist"
+			)));
+		}
+		Err(e) if strict && e.kind() != std::io::ErrorKind::NotFound => {
+			return Err(ComposeError::EnvFile(format!(
+				"cannot read env file {source}: {e}"
+			)));
+		}
+		Err(_) => return Ok(layer),
+	};
+	let pairs = if strict {
+		crate::dotenv::parse_strict_marked(&content)
+			.map_err(|e| ComposeError::EnvFile(format!("env file {source}: {e}")))?
+	} else {
+		crate::dotenv::parse_marked(&content)
+	};
+	layer.extend(expand(pairs, &process, &mut scope, strict, &source)?);
 	Ok(layer)
 }
 

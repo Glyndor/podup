@@ -3,7 +3,7 @@
 use indexmap::IndexMap;
 
 use crate::compose::dependencies::effective_depends_on;
-use crate::compose::types::{ConfigConfig, SecretConfig, Service};
+use crate::compose::types::{ComposeFile, ConfigConfig, SecretConfig, Service};
 
 use super::super::ownership;
 use super::health::render_healthcheck;
@@ -80,6 +80,9 @@ pub(crate) struct UnitContext<'a> {
 	/// `autostart --mode quadlet` installs are not given one yet, and a container
 	/// that required a unit nobody installed would not start.
 	pub secrets_unit: bool,
+	/// The compose file the units are generated from. The config hash a
+	/// container carries reads its top-level networks, volumes and secrets.
+	pub file: &'a ComposeFile,
 	/// Directory compose resolves relative paths against: the compose file's
 	/// own directory, not the unit's. See [`abs_against`].
 	pub base_dir: &'a std::path::Path,
@@ -196,6 +199,7 @@ fn render_container_unit(
 		secrets,
 		configs,
 		secrets_unit,
+		file,
 		base_dir,
 		services,
 		linkers,
@@ -213,6 +217,32 @@ fn render_container_unit(
 	unit.add("Description", format!("{name} ({kind})"));
 	let deps = effective_depends_on(service, services);
 	for dep in deps.service_names() {
+		// A dependency scaled to zero has no unit, so there is nothing to order
+		// against, and its namespace is not written either; the warning names
+		// both services and says which of the two happens. The lookup is among the
+		// file's services only: `services` also holds the exported jobs, which run
+		// from their timers whatever their replica count.
+		if file
+			.services
+			.get(dep.as_str())
+			.is_some_and(|svc| crate::engine::declared_replicas(svc) == 0)
+		{
+			let shares_namespace = [&service.network_mode, &service.ipc, &service.pid]
+				.into_iter()
+				.flatten()
+				.any(|m| m.strip_prefix("service:") == Some(dep.as_str()));
+			if shares_namespace {
+				warnings.push(format!(
+					"{name}: shares the namespace of '{dep}', which is scaled to 0 replicas and has no container; \
+					 {name} is written without that namespace and does not run as declared"
+				));
+			} else {
+				warnings.push(format!(
+					"{name}: depends on '{dep}', which is scaled to 0 replicas; no ordering is emitted for it"
+				));
+			}
+			continue;
+		}
 		// The dependency's generated unit is named `{unit_stem(project, dep)}.container`,
 		// so its service is `{unit_stem(project, dep)}.service`; reference that, not the
 		// raw compose key, or the ordering would target a non-existent unit.
@@ -256,7 +286,15 @@ fn render_container_unit(
 		in_pod,
 		&mut container,
 	);
-	emit_labels(name, project, service, base_dir, &mut container, warnings);
+	emit_labels(
+		name,
+		project,
+		service,
+		base_dir,
+		file,
+		&mut container,
+		warnings,
+	);
 	emit_capabilities(service, &mut container);
 	emit_command(service, &mut container);
 	emit_annotations(service, &mut container);
@@ -278,6 +316,7 @@ fn render_container_unit(
 		service,
 		in_pod,
 		*pod_network_mode,
+		&file.services,
 		&mut container,
 	);
 	emit_group_add(service, &mut container);

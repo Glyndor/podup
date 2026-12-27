@@ -81,3 +81,51 @@ fn config_no_interpolate_skips_required_var_error() {
 		"--no-interpolate must keep the placeholder literal"
 	);
 }
+
+#[test]
+fn config_no_interpolate_keeps_port_network_and_volume_placeholders_literal() {
+	// A placeholder in `ports:`, `networks:` or `volumes:` names a value that is
+	// only known once it is resolved, so `--no-interpolate` prints the file and
+	// does not refuse it for that value.
+	let (_dir, compose) = compose_file(
+		"docker-compose.yml",
+		"services:\n  web:\n    image: alpine\n    ports: [\"${PORT}:80\"]\n    networks: [\"${NET}\"]\n    volumes: [\"${VOL}:/data\"]\n",
+	);
+	let c = compose.to_str().unwrap();
+
+	let raw = Command::new(bin())
+		.args(["-f", c, "config", "--no-interpolate"])
+		.output()
+		.unwrap();
+	assert!(
+		raw.status.success(),
+		"config --no-interpolate must not refuse the placeholders: {:?}",
+		String::from_utf8_lossy(&raw.stderr)
+	);
+	let stdout = String::from_utf8_lossy(&raw.stdout);
+	for text in ["${PORT}:80", "${NET}", "${VOL}:/data"] {
+		assert!(
+			stdout.contains(text),
+			"--no-interpolate must keep {text} literal: {stdout}"
+		);
+	}
+}
+
+#[test]
+fn config_no_interpolate_still_refuses_a_port_without_a_placeholder() {
+	// A value without a placeholder keeps its checks under `--no-interpolate`.
+	let (_dir, compose) = compose_file(
+		"docker-compose.yml",
+		"services:\n  web:\n    image: alpine\n    ports: [\"0:80\"]\n",
+	);
+	let c = compose.to_str().unwrap();
+
+	let raw = Command::new(bin())
+		.args(["-f", c, "config", "--no-interpolate"])
+		.output()
+		.unwrap();
+	assert!(
+		!raw.status.success(),
+		"config --no-interpolate must refuse a host port of 0"
+	);
+}

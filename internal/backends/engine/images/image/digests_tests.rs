@@ -19,11 +19,35 @@ fn file_with(services: &[(&str, Option<&str>)]) -> ComposeFile {
 
 /// Build the body of a `GET /libpod/images/{name}/json` response that
 /// carries one registry digest. `image` must match the path component in
-/// `target`.
+/// `target`. Podman names the repository of a short name in full, so a
+/// `RepoDigests` entry for `alpine-1` reads `docker.io/library/alpine-1@...`.
 fn inspect_body(image: &str, digest_suffix: &str) -> String {
 	format!(
-		r#"{{"Id":"sha256:d{ds}","RepoDigests":["{image}@sha256:d{ds}"],"Size":1,"Created":"2026-01-01T00:00:00Z"}}"#,
+		r#"{{"Id":"sha256:d{ds}","RepoDigests":["docker.io/library/{image}@sha256:d{ds}"],"Size":1,"Created":"2026-01-01T00:00:00Z"}}"#,
 		ds = digest_suffix,
+	)
+}
+
+/// Build the body of an inspect response listing `repo_digests` in the order
+/// given.
+fn inspect_with_digests(repo_digests: &[&str]) -> String {
+	inspect_with_tags_and_digests(&[], repo_digests)
+}
+
+/// Build the body of an inspect response listing `repo_tags` and
+/// `repo_digests`, each in the order given.
+fn inspect_with_tags_and_digests(repo_tags: &[&str], repo_digests: &[&str]) -> String {
+	let quoted = |items: &[&str]| {
+		items
+			.iter()
+			.map(|item| format!("\"{item}\""))
+			.collect::<Vec<_>>()
+			.join(",")
+	};
+	format!(
+		r#"{{"Id":"sha256:d0","RepoTags":[{}],"RepoDigests":[{}],"Size":1,"Created":"2026-01-01T00:00:00Z"}}"#,
+		quoted(repo_tags),
+		quoted(repo_digests)
 	)
 }
 
@@ -50,14 +74,122 @@ async fn pins_every_service_image_to_its_registry_digest() {
 
 	let resolved = resolve_image_digests(&client, &file).await.unwrap();
 	let pin = |n: &str| resolved.services[n].image.as_deref().unwrap().to_string();
-	assert_eq!(pin("a"), "alpine-1@sha256:d1");
-	assert_eq!(pin("b"), "alpine-2@sha256:d2");
-	assert_eq!(pin("c"), "alpine-3@sha256:d3");
+	assert_eq!(pin("a"), "docker.io/library/alpine-1@sha256:d1");
+	assert_eq!(pin("b"), "docker.io/library/alpine-2@sha256:d2");
+	assert_eq!(pin("c"), "docker.io/library/alpine-3@sha256:d3");
 	// Every service that declared an image was inspected.
 	assert_eq!(
 		fake.requests.lock().unwrap().len(),
 		3,
 		"each service with an image: triggers exactly one inspect"
+	);
+}
+
+/// Podman lists every repository an image carries. A digest of another
+/// repository must not be written into the file, even when it is listed first.
+#[tokio::test]
+async fn pins_the_digest_of_the_services_own_repository() {
+	let file = file_with(&[("app", Some("registry.corp/team/app:1"))]);
+	let fake = fake_podman::start(|_, _| {
+		(
+			200,
+			inspect_with_digests(&[
+				"docker.io/other/app@sha256:a",
+				"registry.corp/team/app@sha256:b",
+			]),
+		)
+	});
+	let client = fake.client();
+
+	let resolved = resolve_image_digests(&client, &file).await.unwrap();
+	assert_eq!(
+		resolved.services["app"].image.as_deref(),
+		Some("registry.corp/team/app@sha256:b"),
+		"the pin must name the repository the service asked for"
+	);
+}
+
+/// With no digest of its own repository, the line stays as written.
+#[tokio::test]
+async fn leaves_the_image_unchanged_when_no_digest_is_of_its_repository() {
+	let file = file_with(&[("app", Some("registry.corp/team/app:1"))]);
+	let fake =
+		fake_podman::start(|_, _| (200, inspect_with_digests(&["docker.io/other/app@sha256:a"])));
+	let client = fake.client();
+
+	let resolved = resolve_image_digests(&client, &file).await.unwrap();
+	assert_eq!(
+		resolved.services["app"].image.as_deref(),
+		Some("registry.corp/team/app:1"),
+		"a digest of another repository must not replace the image"
+	);
+}
+
+/// Podman lists a Docker Hub repository in full, `docker.io/library/<name>`,
+/// so both spellings of the name with a registry prefix pin to that entry.
+#[tokio::test]
+async fn pins_a_docker_hub_name_written_with_its_registry_prefix() {
+	let file = file_with(&[
+		("a", Some("docker.io/nginx:1")),
+		("b", Some("index.docker.io/nginx:1")),
+	]);
+	let fake = fake_podman::start(|_, _| {
+		(
+			200,
+			inspect_with_digests(&["docker.io/library/nginx@sha256:a"]),
+		)
+	});
+	let client = fake.client();
+
+	let resolved = resolve_image_digests(&client, &file).await.unwrap();
+	let pin = |n: &str| resolved.services[n].image.as_deref().unwrap().to_string();
+	assert_eq!(pin("a"), "docker.io/library/nginx@sha256:a");
+	assert_eq!(pin("b"), "docker.io/library/nginx@sha256:a");
+}
+
+/// A short name resolves through a registry the file does not write, so its pin
+/// is the digest of the repository the local image carries in `RepoTags`.
+#[tokio::test]
+async fn pins_a_short_name_to_the_registry_it_resolved_through() {
+	let file = file_with(&[("app", Some("fedora"))]);
+	let fake = fake_podman::start(|_, _| {
+		(
+			200,
+			inspect_with_tags_and_digests(
+				&["registry.fedoraproject.org/fedora:latest"],
+				&["registry.fedoraproject.org/fedora@sha256:f"],
+			),
+		)
+	});
+	let client = fake.client();
+
+	let resolved = resolve_image_digests(&client, &file).await.unwrap();
+	assert_eq!(
+		resolved.services["app"].image.as_deref(),
+		Some("registry.fedoraproject.org/fedora@sha256:f"),
+	);
+}
+
+/// The `RepoTags` fallback is for short names only: a qualified name keeps the
+/// line as written when no digest is of its own repository.
+#[tokio::test]
+async fn a_qualified_name_takes_no_digest_from_the_repo_tags_of_another_repository() {
+	let file = file_with(&[("app", Some("registry.corp/team/app:1"))]);
+	let fake = fake_podman::start(|_, _| {
+		(
+			200,
+			inspect_with_tags_and_digests(
+				&["docker.io/other/app:1"],
+				&["docker.io/other/app@sha256:a"],
+			),
+		)
+	});
+	let client = fake.client();
+
+	let resolved = resolve_image_digests(&client, &file).await.unwrap();
+	assert_eq!(
+		resolved.services["app"].image.as_deref(),
+		Some("registry.corp/team/app:1"),
 	);
 }
 
@@ -255,5 +387,40 @@ async fn first_failing_service_in_input_order_wins_even_when_others_finish_first
 	assert!(
 		msg.contains("(service b)"),
 		"must name the failing service, not one that succeeded: {msg}"
+	);
+}
+
+/// Each form of a service `image:` is pinned to the digest of its own
+/// repository: a registry port is kept, a tag is dropped before the match, a
+/// Hub organisation is not read as `library`, and a digest in the file is not
+/// taken for the repository.
+#[test]
+fn each_image_form_is_pinned_within_its_own_repository() {
+	use crate::libpod::types::image::ImageInspect;
+
+	let alpine: ImageInspect = serde_json::from_str(
+		r#"{"Id":"sha256:a","RepoDigests":["docker.io/library/alpine@sha256:d1"],"RepoTags":["docker.io/library/alpine:3.20"],"Size":1,"Created":"2026-01-01T00:00:00Z"}"#,
+	)
+	.unwrap();
+	let expected = Some("docker.io/library/alpine@sha256:d1".to_string());
+	assert_eq!(pinned_digest(&alpine, "alpine:3.20"), expected);
+	assert_eq!(pinned_digest(&alpine, "alpine@sha256:abc"), expected);
+
+	let hub: ImageInspect = serde_json::from_str(
+		r#"{"Id":"sha256:b","RepoDigests":["docker.io/team/app@sha256:d"],"RepoTags":[],"Size":1,"Created":"2026-01-01T00:00:00Z"}"#,
+	)
+	.unwrap();
+	assert_eq!(
+		pinned_digest(&hub, "docker.io/team/app:1"),
+		Some("docker.io/team/app@sha256:d".to_string())
+	);
+
+	let port: ImageInspect = serde_json::from_str(
+		r#"{"Id":"sha256:c","RepoDigests":["localhost:5000/team/app@sha256:d"],"RepoTags":[],"Size":1,"Created":"2026-01-01T00:00:00Z"}"#,
+	)
+	.unwrap();
+	assert_eq!(
+		pinned_digest(&port, "localhost:5000/team/app:1"),
+		Some("localhost:5000/team/app@sha256:d".to_string())
 	);
 }

@@ -144,13 +144,9 @@ fn hostile_bytes_follow_each_loader_policy_through_config() {
 					assert_eq!(model["services"]["web"]["environment"]["K"], "a\u{0}b");
 				}
 				(Loader::DotEnv, Payload::InvalidUtf8 | Payload::OverLimit) => {
-					assert!(
-						outcome.success,
-						"optional .env should be ignored: {}",
-						outcome.text
-					);
-					let model = environment(&outcome);
-					assert_eq!(model["services"]["web"]["environment"]["K"], "");
+					// A `.env` that exists but cannot be read is an error, as an
+					// explicit `--env-file` is; only a missing one is ignored.
+					assert_rejected(outcome, "unreadable .env payload");
 				}
 				(Loader::Flag, Payload::Duplicate) => {
 					assert!(outcome.success, "{}", outcome.text);

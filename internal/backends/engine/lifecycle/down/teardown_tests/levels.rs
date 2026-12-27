@@ -14,8 +14,8 @@ use crate::error::ComposeError;
 #[cfg(unix)]
 async fn down_tears_down_dependent_levels_before_their_dependencies() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db"}}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -70,8 +70,8 @@ async fn down_tears_down_dependent_levels_before_their_dependencies() {
 #[cfg(unix)]
 async fn down_targets_every_independent_service_within_one_level() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-cache-1"],"Labels":{"podup.service":"cache"}}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-cache-1"],"Labels":{"podup.service":"cache","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -118,8 +118,8 @@ async fn down_targets_every_independent_service_within_one_level() {
 #[cfg(unix)]
 async fn down_first_error_is_deterministic_across_levels() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db"}}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {

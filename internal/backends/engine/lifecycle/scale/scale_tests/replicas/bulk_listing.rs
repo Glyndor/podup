@@ -19,7 +19,7 @@ async fn live_project_replicas_returns_every_project_container_including_stopped
 			let svc = format!("svc{i:03}");
 			let state = if i % 20 == 0 { "exited" } else { "running" };
 			format!(
-				r#"{{"Names":["/proj-{svc}-1"],"State":"{state}","Labels":{{"podup.service":"{svc}"}}}}"#
+				r#"{{"Names":["/proj-{svc}-1"],"State":"{state}","Labels":{{"podup.service":"{svc}","podup.config-hash":"h"}}}}"#
 			)
 		})
 		.collect();

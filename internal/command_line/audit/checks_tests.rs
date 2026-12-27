@@ -23,7 +23,7 @@ pub(super) fn report_for(yaml: &str) -> Vec<Finding> {
 pub(super) fn report_in(yaml: &str, base_dir: &std::path::Path) -> Vec<Finding> {
 	let file = parse_str(yaml).expect("compose parses");
 	let containers = crate::audit::audited_containers(&file);
-	crate::audit::audit_containers(&file, base_dir, &containers, &[]).findings
+	crate::audit::audit_containers(&file, &file, base_dir, &containers, &[]).findings
 }
 
 /// The home directory the engine expands `~` to while the tests run. The

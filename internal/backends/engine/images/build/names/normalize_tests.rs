@@ -27,15 +27,39 @@ fn matches_when_input_tag_suffix_is_present() {
 
 #[test]
 fn matches_when_input_has_no_tag() {
-	let tags = vec!["docker.io/library/alpine:3.20".to_string()];
-	// A bare-name input cannot match a tagged RepoTag (no `:` in
-	// the input -> any entry with `:` is tagged, so we look for an
-	// entry that is itself bare). With no bare entry, fall back to
-	// the first RepoTag so the wire path still has a canonical name.
+	// A name without a tag means its `latest` tag, so the `latest` alias is the
+	// one that matches, whatever order the aliases are listed in.
+	let tags = vec![
+		"docker.io/library/alpine:3.20".to_string(),
+		"docker.io/library/alpine:latest".to_string(),
+	];
 	assert_eq!(
 		match_repo_tag(&tags, "alpine"),
-		Some("docker.io/library/alpine:3.20"),
-		"a bare-name input falls back to the first RepoTag when no untagged entry exists"
+		Some("docker.io/library/alpine:latest"),
+		"a bare-name input must match the `latest` RepoTag of its repository"
+	);
+}
+
+#[test]
+fn untagged_name_does_not_take_another_tag_of_its_repository() {
+	let tags = vec!["docker.io/library/alpine:3.20".to_string()];
+	assert_eq!(
+		match_repo_tag(&tags, "alpine"),
+		None,
+		"a bare-name input with no `latest` alias must fall back to the pure normalisation"
+	);
+}
+
+#[test]
+fn untagged_name_takes_the_latest_alias_not_the_first_one() {
+	let tags = vec![
+		"registry.corp/myapp:1.0".to_string(),
+		"docker.io/library/myapp:latest".to_string(),
+	];
+	assert_eq!(
+		match_repo_tag(&tags, "myapp"),
+		Some("docker.io/library/myapp:latest"),
+		"a bare-name input must not be retagged as the release tag listed first"
 	);
 }
 

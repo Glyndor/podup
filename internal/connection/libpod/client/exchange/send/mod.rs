@@ -24,3 +24,7 @@ mod streaming;
 #[cfg(test)]
 #[path = "streaming_close_tests.rs"]
 mod streaming_close_tests;
+
+#[cfg(test)]
+#[path = "body_cut_tests.rs"]
+mod body_cut_tests;

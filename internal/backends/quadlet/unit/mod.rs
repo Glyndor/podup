@@ -11,7 +11,7 @@ mod security;
 mod shared_values;
 mod volume;
 
-pub(super) use build::{build_unit, emits_build_unit};
+pub(super) use build::{build_unit, emits_build_unit, zero_replica_build_warning};
 pub(super) use container::environment_file;
 #[cfg(test)]
 pub(super) use container::fits_env_file;

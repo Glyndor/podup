@@ -103,6 +103,50 @@ fn single_host_expanded_for_container_range() {
 	assert_eq!(ports[2].host_port, Some(8082));
 }
 
+#[test]
+fn a_host_range_on_one_container_port_marks_each_entry_with_the_range() {
+	let ports = parse_one_short("8000-8002:80");
+	assert_eq!(ports.len(), 3);
+	for port in &ports {
+		assert_eq!(port.host_range, Some((8000, 8002)));
+		assert_eq!(port.container_port, 80);
+	}
+	// The mark is not part of the serialised form, so the pod hash does not move.
+	let value = serde_json::to_value(&ports[0]).unwrap();
+	assert!(value.get("host_range").is_none(), "{value}");
+}
+
+#[test]
+fn a_host_range_paired_with_a_container_range_has_no_mark() {
+	// Ranges of the same length stay one to one; no host port is chosen for them.
+	let ports = parse_one_short("8080-8082:80-82");
+	assert!(ports.iter().all(|p| p.host_range.is_none()));
+}
+
+#[test]
+fn a_single_host_port_has_no_mark() {
+	let spread = parse_one_short("8080:80-82");
+	assert!(spread.iter().all(|p| p.host_range.is_none()));
+	let single = parse_one_short("8080:80");
+	assert!(single.iter().all(|p| p.host_range.is_none()));
+}
+
+#[test]
+fn a_long_form_published_range_is_marked_too() {
+	let mapping = PortMapping::Long {
+		target: 80,
+		published: Some(StringOrU16::String("8000-8002".to_string())),
+		protocol: None,
+		host_ip: None,
+		mode: None,
+		app_protocol: None,
+		name: None,
+	};
+	let ports = parse_ports(&[mapping]).unwrap();
+	assert_eq!(ports.len(), 3);
+	assert!(ports.iter().all(|p| p.host_range == Some((8000, 8002))));
+}
+
 // Error cases
 
 #[test]
@@ -269,6 +313,7 @@ fn to_libpod_port_zero_passes_through() {
 		protocol: "tcp".to_string(),
 		host_ip: String::new(),
 		host_port: Some(0),
+		host_range: None,
 	}];
 	let mappings = to_libpod(&ports);
 	assert_eq!(mappings[0].host_port, Some(0));

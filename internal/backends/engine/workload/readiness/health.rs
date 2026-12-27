@@ -126,36 +126,65 @@ const STATUS_READ_INTERVAL: Duration = Duration::from_millis(150);
 /// `interval` of `10ms` must not turn into a hundred executions a second.
 const MIN_RUN_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Compute the `(run_interval, budget)` for [`Engine::wait_healthy`] from a
-/// healthcheck's `interval`/`start_period`/`retries`.
-///
-/// `run_interval` is how often podup actively executes the check; `budget` is
-/// how long it keeps trying. Sub-second intervals are honoured down to
-/// [`MIN_RUN_INTERVAL`]: they used to be discarded and replaced by the 2s
-/// default, so asking for `500ms` polling produced *slower* polling than asking
-/// for `1s`, the opposite of the request. Pure so the timing is unit-testable.
-fn health_poll_plan(
-	interval: Option<&str>,
-	start_period: Option<&str>,
-	retries: Option<u32>,
-) -> (Duration, Duration) {
-	let run_interval = interval
-		.and_then(crate::size::parse_duration_nanos)
+/// The interval Docker uses for a healthcheck that sets none.
+const DOCKER_INTERVAL: Duration = Duration::from_secs(30);
+
+/// The retries Docker allows for a healthcheck that sets none.
+const DOCKER_RETRIES: u32 = 3;
+
+/// How often podup runs a healthcheck whose compose file sets no interval.
+const DEFAULT_RUN_INTERVAL: Duration = Duration::from_secs(2);
+
+/// A healthcheck interval in nanoseconds as a duration, floored at
+/// [`MIN_RUN_INTERVAL`]. Zero and `None` are unset.
+fn interval_duration(nanos: Option<i64>) -> Option<Duration> {
+	nanos
 		.filter(|n| *n > 0)
 		.map(|n| Duration::from_nanos(n as u64).max(MIN_RUN_INTERVAL))
-		.unwrap_or(Duration::from_secs(2));
+}
+
+/// Compute the `(run_interval, budget)` for [`Engine::wait_healthy`] from a
+/// healthcheck's `interval`/`start_period`/`retries`, in nanoseconds and a
+/// count. `None`, and a zero interval, start period or retry count, is unset.
+///
+/// `probe_interval` is the interval the compose file sets. `interval` is the
+/// effective one: the compose file's where it sets one, the container's
+/// effective healthcheck's otherwise, so an image's own timing counts towards
+/// the budget. `run_interval` is how often podup actively executes the check. It
+/// follows the compose file alone and is [`DEFAULT_RUN_INTERVAL`] when that
+/// sets none, so an image's interval does not slow the probing down. Unset
+/// retries take Docker's default, and an unset interval Docker's 30 s.
+///
+/// `budget` is how long the wait keeps trying. Sub-second intervals are honoured
+/// down to [`MIN_RUN_INTERVAL`], so asking for `500ms` polling gives `500ms`
+/// polling. Pure so the timing is unit-testable.
+fn health_poll_plan(
+	probe_interval: Option<i64>,
+	interval: Option<i64>,
+	start_period: Option<i64>,
+	retries: Option<i64>,
+) -> (Duration, Duration) {
+	let run_interval = interval_duration(probe_interval).unwrap_or(DEFAULT_RUN_INTERVAL);
+	let budget_interval = interval_duration(interval).unwrap_or(DOCKER_INTERVAL);
 	let start = start_period
-		.and_then(crate::size::parse_duration_nanos)
 		.filter(|n| *n > 0)
 		.map(|n| Duration::from_nanos(n as u64))
 		.unwrap_or_default();
-	// Same budget as before, expressed as time rather than as a probe count: a
-	// count stopped meaning a duration once the wait polls at two cadences.
-	// Saturating all the way: `interval` and `retries` come from the compose file,
-	// and a product that saturates to `Duration::MAX` must not then overflow
-	// when `start_period` is added to it.
-	let budget = run_interval
-		.saturating_mul(retries.unwrap_or(30))
+	// A zero is unset to the engine, which counts the attempts it makes with its
+	// own default, so the wait counts the same number. A count past what a u32
+	// holds saturates at the largest one: a file that asks for more retries waits
+	// at least as long as one that asks for the largest count.
+	let retries = retries
+		.filter(|n| *n > 0)
+		.map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+		.unwrap_or(DOCKER_RETRIES);
+	// Expressed as time rather than as a probe count: a count stopped meaning a
+	// duration once the wait polls at two cadences.
+	// Saturating all the way: `interval` and `retries` come from the compose file
+	// or the image, and a product that saturates to `Duration::MAX` must not then
+	// overflow when `start_period` is added to it.
+	let budget = budget_interval
+		.saturating_mul(retries)
 		.saturating_add(start);
 	(run_interval, budget)
 }
@@ -274,9 +303,11 @@ impl Engine {
 
 	/// Poll a container until its health status is `healthy` or timeout.
 	///
-	/// Polls at the compose `healthcheck.interval` (default 2 s) for
-	/// `healthcheck.retries` (default 30) probes, plus extra probes covering
-	/// `healthcheck.start_period` so a slow-starting service is not timed out early.
+	/// Runs the healthcheck every 2 s, or at the compose file's interval when it
+	/// sets one, for a budget of its interval times its retries plus its start
+	/// period, so a slow-starting service is not timed out early. The interval,
+	/// retries and start period are the compose file's where it sets one, else the
+	/// container's effective healthcheck's, else Docker's (30 s, three retries).
 	///
 	/// The wait is driven by the container's *effective* healthcheck reported by
 	/// the runtime, so healthchecks inherited from the image count too, not just
@@ -289,16 +320,6 @@ impl Engine {
 		service: &Service,
 		wait_timeout: Option<Duration>,
 	) -> Result<()> {
-		let hc = service.healthcheck.as_ref();
-		let (run_interval, plan_budget) = health_poll_plan(
-			hc.and_then(|h| h.interval.as_deref()),
-			hc.and_then(|h| h.start_period.as_deref()),
-			hc.and_then(|h| h.retries),
-		);
-		// `--wait-timeout` extends the budget so it, not the (often shorter)
-		// healthcheck interval×retries plan, decides when the wait gives up.
-		let budget = effective_budget(run_interval, plan_budget, wait_timeout);
-
 		// One inspect decides the short-circuits: already healthy, or no effective
 		// healthcheck at all (image or compose), in which case a server-side
 		// `wait?condition=healthy` would block forever, so treat it as satisfied.
@@ -328,6 +349,31 @@ impl Engine {
 			}
 			HealthVerdict::Pending => {}
 		}
+		// The budget takes the compose file's timing where it sets a value, and the
+		// container's effective healthcheck, the image's included, where it does
+		// not. The run cadence takes only the compose file's interval. That is why
+		// the plan is worked out after the inspect.
+		let hc = service.healthcheck.as_ref();
+		let effective = info.config.as_ref().and_then(|c| c.healthcheck.as_ref());
+		// A zero is unset, as it is for Docker, so it does not hide the image's value.
+		let declared = |text: Option<&str>| {
+			text.and_then(crate::size::parse_duration_nanos)
+				.filter(|n| *n > 0)
+		};
+		let compose_interval = declared(hc.and_then(|h| h.interval.as_deref()));
+		let (run_interval, plan_budget) = health_poll_plan(
+			compose_interval,
+			compose_interval.or(effective.map(|e| e.interval)),
+			declared(hc.and_then(|h| h.start_period.as_deref()))
+				.or(effective.map(|e| e.start_period)),
+			hc.and_then(|h| h.retries)
+				.filter(|r| *r > 0)
+				.map(i64::from)
+				.or(effective.map(|e| e.retries).filter(|r| *r > 0)),
+		);
+		// `--wait-timeout` extends the budget so it, not the (often shorter)
+		// healthcheck interval×retries plan, decides when the wait gives up.
+		let budget = effective_budget(run_interval, plan_budget, wait_timeout);
 
 		// Actively drive the healthcheck on demand. A server-side
 		// `wait?condition=healthy` only returns once the health *status* flips to
@@ -346,7 +392,8 @@ impl Engine {
 		);
 		// Two cadences, because running a check and observing its result are not
 		// the same cost. Running executes a command inside the container, so it
-		// happens at the interval the compose file asked for and no faster.
+		// happens at the interval the compose file asked for, or every 2 s when
+		// it asks for none.
 		// Observing is a plain inspect, so it happens often: Podman runs the
 		// check on its own systemd schedule where one exists, and this is what
 		// notices promptly when it does.
@@ -460,3 +507,12 @@ mod tests;
 #[cfg(all(test, unix))]
 #[path = "replica_tests.rs"]
 mod replica_tests;
+
+/// The timing a wait takes from the container when the compose file sets none of it.
+#[cfg(all(test, unix))]
+#[path = "health_timing_tests.rs"]
+mod timing_tests;
+
+#[cfg(test)]
+#[path = "health_budget_tests.rs"]
+mod budget_tests;

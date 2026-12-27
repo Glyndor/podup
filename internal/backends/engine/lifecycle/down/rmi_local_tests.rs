@@ -94,3 +94,24 @@ async fn all_still_removes_every_image() {
 	);
 	assert!(removed.iter().any(|r| r.contains("nginx")), "{removed:?}");
 }
+
+const TAGGED_FILE: &str =
+	"services:\n  tagged:\n    build:\n      context: .\n      tags: [\"myorg/app:latest\"]\n";
+
+/// `down --rmi local` removes the generated image of a service that builds, and
+/// never a tag its build gives the image.
+#[tokio::test]
+async fn local_never_removes_a_tag_the_build_gives_its_service() {
+	let (fake, engine) = engine();
+	let file = crate::parse_str(TAGGED_FILE).unwrap();
+	engine.remove_service_images(&file, true).await.unwrap();
+	let removed = image_deletes(&fake);
+	assert!(
+		removed.iter().any(|r| r.contains("proj-tagged")),
+		"{removed:?}"
+	);
+	assert!(
+		!removed.iter().any(|r| r.contains("myorg")),
+		"a tag from the build's own list was removed: {removed:?}"
+	);
+}

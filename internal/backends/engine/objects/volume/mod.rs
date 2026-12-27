@@ -101,6 +101,15 @@ impl Engine {
 						crate::ui::progress_line("Volume", &volume_name, "Failed");
 						return Err(refused);
 					}
+					// The volume is reused as it is; a setting the file gives differently
+					// is reported, not applied.
+					if let Err(e) = self
+						.warn_volume_definition(&volume_name, config.as_ref())
+						.await
+					{
+						crate::ui::progress_line("Volume", &volume_name, "Failed");
+						return Err(e);
+					}
 					crate::ui::progress_line("Volume", &volume_name, "Exists");
 				}
 				Err(e) => return Err(ComposeError::Podman(e)),

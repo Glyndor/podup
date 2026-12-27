@@ -65,6 +65,7 @@ fn ps_json_row_surfaces_state_exitcode_and_publishers() {
 		created: "2026-08-02T22:34:41.982670-05:00".into(),
 		size: None,
 		is_infra: false,
+		pod_name: String::new(),
 	};
 	let row = ps_json_row(&c);
 	assert_eq!(row["Name"], "demo-web-1");

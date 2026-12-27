@@ -178,10 +178,10 @@ fn a_stale_generated_config_is_refused_with_the_remove_and_reload_advice() {
 	assert!(!err.contains("rename"), "{err}");
 }
 
-/// An IPv4 address is an accepted `tcp:` destination.
+/// A public IPv4 address is an accepted `tcp:` destination.
 #[test]
 fn an_ipv4_tcp_destination_is_accepted() {
-	validated("services:\n  app:\n    image: x\n    networks: [inside]\n    x-podup-egress:\n      - tcp: \"10.0.0.5:443\"\nnetworks:\n  inside:\n    internal: true\n")
+	validated("services:\n  app:\n    image: x\n    networks: [inside]\n    x-podup-egress:\n      - tcp: \"203.0.113.7:443\"\nnetworks:\n  inside:\n    internal: true\n")
 		.expect("an address is a valid tcp destination");
 }
 

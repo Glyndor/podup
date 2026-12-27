@@ -4,8 +4,8 @@ use crate::engine::fake_podman;
 use crate::engine::Engine;
 
 const LIVE: &str = r#"[
-	{"Id":"aaaa1111","Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}},
-	{"Id":"bbbb2222","Names":["/proj-web-2"],"State":"running","Labels":{"podup.service":"web"}}
+	{"Id":"aaaa1111","Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}},
+	{"Id":"bbbb2222","Names":["/proj-web-2"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}}
 ]"#;
 
 fn engine() -> (fake_podman::FakePodman, Engine) {

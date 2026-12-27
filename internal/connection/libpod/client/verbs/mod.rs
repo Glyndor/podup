@@ -15,4 +15,7 @@ mod get;
 mod head;
 mod ping;
 mod post;
+#[cfg(test)]
+#[path = "post_wait_tests.rs"]
+mod post_wait_tests;
 mod put;

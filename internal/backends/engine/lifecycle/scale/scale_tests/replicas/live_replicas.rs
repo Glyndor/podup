@@ -12,9 +12,9 @@ use super::super::*;
 #[cfg(unix)]
 async fn live_project_replicas_sorted_sorts_shuffled_replicas_ascending() {
 	let containers = r#"[
-		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web"}}
+		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -51,9 +51,9 @@ async fn live_project_replicas_sorted_sorts_shuffled_replicas_ascending() {
 #[cfg(unix)]
 async fn live_project_replicas_sorted_includes_stopped_replicas() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-2"],"State":"running","Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-3"],"State":"exited","Labels":{"podup.service":"web"}}
+		{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-2"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-3"],"State":"exited","Labels":{"podup.service":"web","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -101,7 +101,7 @@ async fn live_project_replicas_sorted_omits_services_with_no_live_container() {
 			// created.
 			(
 				200,
-				r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}}]"#.to_string(),
+				r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#.to_string(),
 			)
 		} else {
 			(404, r#"{"message":"not found"}"#.to_string())
@@ -145,12 +145,12 @@ async fn logs_resolves_replicas_in_one_bulk_get_not_one_per_service() {
 	// running, so the bulk GET is the only fetch needed for `logs` to
 	// find 6 targets across 3 services.
 	let body = r#"[
-		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db"}},
-		{"Names":["/proj-db-2"],"Labels":{"podup.service":"db"}},
-		{"Names":["/proj-db-3"],"Labels":{"podup.service":"db"}},
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-worker-1"],"Labels":{"podup.service":"worker"}}
+		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db","podup.config-hash":"h"}},
+		{"Names":["/proj-db-2"],"Labels":{"podup.service":"db","podup.config-hash":"h"}},
+		{"Names":["/proj-db-3"],"Labels":{"podup.service":"db","podup.config-hash":"h"}},
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-worker-1"],"Labels":{"podup.service":"worker","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {

@@ -28,6 +28,9 @@ mod collision;
 mod env_preflight;
 
 #[cfg(all(test, unix))]
+mod failed_up;
+
+#[cfg(all(test, unix))]
 mod nothing_selected;
 
 #[cfg(all(test, unix))]
@@ -51,14 +54,8 @@ mod up_build_board;
 #[cfg(all(test, unix))]
 mod up_env_hash;
 
-#[cfg(all(test, unix))]
-mod up_one;
-
 #[cfg(test)]
 mod up_orchestration;
-
-#[cfg(all(test, unix))]
-mod up_replica;
 
 #[cfg(test)]
 mod up_validation;
@@ -67,7 +64,10 @@ mod up_validation;
 mod up_dry_run;
 
 #[cfg(all(test, unix))]
-mod up_scale_down;
+mod replicas;
 
 #[cfg(all(test, unix))]
 mod restart;
+
+#[cfg(all(test, unix))]
+mod stale_pod_guard;

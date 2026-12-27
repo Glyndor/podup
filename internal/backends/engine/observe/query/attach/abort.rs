@@ -3,6 +3,7 @@ use std::future::Future;
 use super::Engine;
 use crate::compose::types::ComposeFile;
 use crate::error::{ComposeError, Result};
+use crate::libpod::client::read_timeout;
 use crate::libpod::{urlencoded, PodmanError, API_PREFIX};
 
 impl Engine {
@@ -46,11 +47,17 @@ impl Engine {
 			"{API_PREFIX}/containers/{}/wait?condition=stopped",
 			urlencoded(name)
 		);
-		exit_code_result(
-			service,
-			name,
-			self.client.post_empty_json_unbounded::<i64>(&path).await,
-		)
+		// The container has been seen stopped before this is asked, so the answer
+		// is immediate. The read timeout bounds a daemon that never gives it.
+		let wait = match read_timeout() {
+			Ok(deadline) => {
+				self.client
+					.post_empty_json_within::<i64>(&path, Some(deadline))
+					.await
+			}
+			Err(e) => Err(e),
+		};
+		exit_code_result(service, name, wait)
 	}
 }
 

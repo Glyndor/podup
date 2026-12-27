@@ -20,7 +20,11 @@ use crate::ports::ParsedPort;
 
 /// Hash the pod's create-time surface into a stable 64-hex string, the way
 /// the per-container `config_hash` hashes a service.
-pub(crate) fn pod_config_hash(parsed_ports: &[Vec<ParsedPort>], file: &ComposeFile) -> String {
+pub(crate) fn pod_config_hash(
+	parsed_ports: &[Vec<ParsedPort>],
+	file: &ComposeFile,
+	project: &str,
+) -> String {
 	let mut hasher = Sha256::new();
 
 	// Sorted port set: every parsed port of every service, sorted by
@@ -60,6 +64,28 @@ pub(crate) fn pod_config_hash(parsed_ports: &[Vec<ParsedPort>], file: &ComposeFi
 	let networks_value = serde_json::to_value(&networks).expect("networks serialise");
 	hasher.update(b"networks");
 	hash_canon(&mut hasher, &networks_value);
+	// A non-external network the file names differently from its default name
+	// is attached under that name, so the name is part of the pod's identity.
+	// Only the names that differ are folded in: a network named with its
+	// default name keeps the hash it had.
+	let mut renamed: Vec<(String, String)> = file
+		.networks
+		.iter()
+		.filter(|&(_, config)| !config.as_ref().and_then(|c| c.external).unwrap_or(false))
+		.map(|(key, _)| {
+			let resolved = crate::engine::network::resolve_network_name(key, file, project);
+			(key.clone(), resolved)
+		})
+		.filter(|(key, resolved)| {
+			*resolved != crate::engine::network::default_network_name(key, project)
+		})
+		.collect();
+	renamed.sort();
+	if !renamed.is_empty() {
+		let renamed_value = serde_json::to_value(&renamed).expect("network names serialise");
+		hasher.update(b"network_names");
+		hash_canon(&mut hasher, &renamed_value);
+	}
 
 	// Sorted host entries: one `<service>:127.0.0.1` per service.
 	let mut hosts: Vec<String> = file

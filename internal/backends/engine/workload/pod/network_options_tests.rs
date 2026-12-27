@@ -40,16 +40,17 @@ fn services_that_agree_apply_it_once() {
 }
 
 #[test]
-fn services_that_disagree_apply_nothing_and_say_who() {
+fn services_that_disagree_apply_nothing_and_are_refused_naming_them() {
 	let o = options(&format!(
 		"{HEAD}  a:\n    image: x\n    networks:\n      n:\n        interface_name: eth7\n        driver_opts:\n          mtu: '1400'\n  b:\n    image: x\n    networks:\n      n:\n        interface_name: eth8\n        driver_opts:\n          mtu: '9000'\nnetworks:\n  n: {{}}\n"
 	));
 	assert!(o.applied.is_empty(), "{o:?}");
-	assert_eq!(o.warnings.len(), 2, "{:?}", o.warnings);
+	assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+	assert_eq!(o.conflicts.len(), 2, "{:?}", o.conflicts);
 	assert!(
-		o.warnings.iter().all(|w| w.contains("a, b")),
+		o.conflicts.iter().all(|w| w.contains("a, b")),
 		"{:?}",
-		o.warnings
+		o.conflicts
 	);
 }
 
@@ -85,7 +86,7 @@ fn spec_and_hash(yaml: &str) -> (serde_json::Value, String) {
 		.values()
 		.map(|s| crate::ports::parse_ports(&s.ports).unwrap())
 		.collect();
-	let hash = super::super::pod_config_hash(&ports, &file);
+	let hash = super::super::pod_config_hash(&ports, &file, "proj");
 	let spec = super::super::build_pod_spec_with_hash("demo", &file, &ports, &hash);
 	(serde_json::to_value(&spec).unwrap(), hash)
 }
@@ -120,4 +121,37 @@ fn the_options_change_the_hash_and_their_absence_leaves_it() {
 	// nothing about how the options enter the hash.
 	let (_, again) = spec_and_hash(&WITHOUT.replace("image: x", "image: y"));
 	assert_eq!(without, again);
+}
+
+// --- addresses, aliases and the MAC address -------------------------------
+
+const ADDRESSED: &str = "x-podman-pod: true\nservices:\n  a:\n    image: x\n    networks:\n      n:\n        ipv4_address: 10.5.0.7\n        aliases: [api]\n        mac_address: 02:42:ac:11:00:02\nnetworks:\n  n: {}\n";
+
+/// The pod's attachment carries the aliases the service declares, `["api"]`, and
+/// not its service name `a`, which the per-container attachment would add.
+#[test]
+fn an_address_aliases_and_a_mac_address_go_to_the_pods_attachment() {
+	let (body, _) = spec_and_hash(ADDRESSED);
+	let attachment = &body["networks"]["demo_n"];
+	assert_eq!(
+		attachment["static_ips"],
+		serde_json::json!(["10.5.0.7"]),
+		"{body}"
+	);
+	assert_eq!(attachment["aliases"], serde_json::json!(["api"]), "{body}");
+	assert_eq!(attachment["static_mac"], "02:42:ac:11:00:02", "{body}");
+}
+
+/// One service sets the address and the other says nothing about it: the
+/// address is the pod's.
+#[test]
+fn one_service_that_sets_an_address_is_enough_for_the_pod() {
+	let (body, _) = spec_and_hash(
+		"x-podman-pod: true\nservices:\n  a:\n    image: x\n    networks:\n      n:\n        ipv4_address: 10.5.0.7\n  b:\n    image: x\n    networks: [n]\nnetworks:\n  n: {}\n",
+	);
+	assert_eq!(
+		body["networks"]["demo_n"]["static_ips"],
+		serde_json::json!(["10.5.0.7"]),
+		"{body}"
+	);
 }

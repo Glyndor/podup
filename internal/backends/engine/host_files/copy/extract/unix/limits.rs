@@ -12,6 +12,12 @@ const MAX_ENTRIES: u64 = 1 << 20;
 /// that each stay under that bound costs unbounded time and apparent disk size.
 pub(super) const MAX_SPARSE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
+/// The most components one entry path may have. The extraction keeps the path
+/// of every directory it walks until the end, so the memory those paths take
+/// grows with the square of the depth; this limit refuses deeper paths. A tree
+/// deeper than this is refused even where the host could create it.
+pub(super) const MAX_PATH_COMPONENTS: usize = 2048;
+
 /// The room left for an extraction, spent as entries are met.
 pub(super) struct Limits {
 	pub(super) entries: u64,
@@ -37,5 +43,11 @@ impl Limits {
 			}
 			None => false,
 		}
+	}
+
+	/// Give back the entry charged for a directory that its own header then
+	/// accounts for, so the header is the only entry that counts for it.
+	pub(super) fn refund_entry(&mut self) {
+		self.entries += 1;
 	}
 }

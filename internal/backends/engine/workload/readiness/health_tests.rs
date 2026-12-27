@@ -4,14 +4,34 @@ fn inspect(json: &str) -> ContainerInspect {
 	serde_json::from_str(json).expect("fixture parses")
 }
 
+/// A duration written as the compose file writes it, in nanoseconds.
+fn nanos(text: &str) -> Option<i64> {
+	crate::size::parse_duration_nanos(text)
+}
+
 // --- wait_healthy poll plan (#418) ---------------------------------------
 
 #[test]
-fn poll_plan_defaults_match_legacy_60s() {
-	// No healthcheck timing set → 2s between runs, 30 runs (60s budget).
+fn poll_plan_defaults_run_every_2s_and_budget_docker_defaults() {
+	// No healthcheck timing set → 2s between runs, Docker's 30s × 3 retries (90s budget).
 	assert_eq!(
-		super::health_poll_plan(None, None, None),
-		(Duration::from_secs(2), Duration::from_secs(60))
+		super::health_poll_plan(None, None, None, None),
+		(Duration::from_secs(2), Duration::from_secs(90))
+	);
+}
+
+#[test]
+fn poll_plan_runs_at_the_compose_interval_and_budgets_the_effective_one() {
+	// The image's 30s interval sets the budget (30s × 3), not the run cadence,
+	// which stays at podup's 2s because the compose file sets no interval.
+	assert_eq!(
+		super::health_poll_plan(None, nanos("30s"), None, Some(3)),
+		(Duration::from_secs(2), Duration::from_secs(90))
+	);
+	// A compose interval is both the cadence and the budget's interval.
+	assert_eq!(
+		super::health_poll_plan(nanos("10s"), nanos("10s"), None, None),
+		(Duration::from_secs(10), Duration::from_secs(30))
 	);
 }
 
@@ -19,7 +39,7 @@ fn poll_plan_defaults_match_legacy_60s() {
 fn poll_plan_uses_interval_and_honors_start_period() {
 	// interval=10s, start_period=60s, retries=3 → run every 10s, budget
 	// 3×10s + 60s.
-	let (run, budget) = super::health_poll_plan(Some("10s"), Some("60s"), Some(3));
+	let (run, budget) = super::health_poll_plan(nanos("10s"), nanos("10s"), nanos("60s"), Some(3));
 	assert_eq!(
 		(run, budget),
 		(Duration::from_secs(10), Duration::from_secs(90))
@@ -32,13 +52,13 @@ fn poll_plan_uses_interval_and_honors_start_period() {
 /// with a floor so `10ms` cannot become a hundred check executions a second.
 #[test]
 fn poll_plan_honours_a_sub_second_interval() {
-	let (run, _) = super::health_poll_plan(Some("500ms"), None, Some(5));
+	let (run, _) = super::health_poll_plan(nanos("500ms"), nanos("500ms"), None, Some(5));
 	assert_eq!(run, Duration::from_millis(500));
 }
 
 #[test]
 fn poll_plan_floors_a_pathological_interval() {
-	let (run, _) = super::health_poll_plan(Some("1ms"), None, Some(5));
+	let (run, _) = super::health_poll_plan(nanos("1ms"), nanos("1ms"), None, Some(5));
 	assert_eq!(run, super::MIN_RUN_INTERVAL);
 }
 
@@ -240,9 +260,26 @@ fn health_exited_zero_is_satisfied() {
 fn poll_plan_with_the_largest_interval_and_retries_does_not_overflow() {
 	// 9223372036 s is the longest interval `parse_duration_nanos` accepts;
 	// times 4294967295 retries already saturates, and `start_period` is added.
-	let (run, budget) = super::health_poll_plan(Some("9223372036s"), Some("1s"), Some(u32::MAX));
+	let (run, budget) = super::health_poll_plan(
+		nanos("9223372036s"),
+		nanos("9223372036s"),
+		nanos("1s"),
+		Some(i64::from(u32::MAX)),
+	);
 	assert_eq!(run, Duration::from_nanos(9_223_372_036_000_000_000));
 	assert_eq!(budget, Duration::MAX);
+}
+
+#[test]
+fn a_retry_count_past_u32_saturates_instead_of_falling_back() {
+	let plan = |retries| super::health_poll_plan(nanos("1s"), nanos("1s"), None, retries);
+	let (_, largest) = plan(Some(i64::from(u32::MAX)));
+	let (_, past) = plan(Some(4_294_967_296));
+	assert!(past >= largest, "{past:?} is shorter than {largest:?}");
+	assert!(
+		past > Duration::from_secs(3),
+		"the count fell back to the default: {past:?}"
+	);
 }
 
 #[test]

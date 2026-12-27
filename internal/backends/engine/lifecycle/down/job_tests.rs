@@ -21,9 +21,9 @@ jobs:
 /// A fake that lists three containers and records every `DELETE`.
 fn engine() -> (fake_podman::FakePodman, Engine) {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-nightly-run-77"],"Labels":{"podup.service":"nightly"}},
-		{"Names":["/proj-ghost-1"],"Labels":{"podup.service":"ghost"}}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-nightly-run-77"],"Labels":{"podup.service":"nightly","podup.config-hash":"h"}},
+		{"Names":["/proj-ghost-1"],"Labels":{"podup.service":"ghost","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {

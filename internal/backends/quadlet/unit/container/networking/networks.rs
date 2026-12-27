@@ -2,6 +2,8 @@
 //! `network_mode:` namespace it joins, and the per-network addresses and
 //! aliases.
 
+use indexmap::IndexMap;
+
 use crate::compose::types::Service;
 use crate::quadlet::is_no_warn_set;
 
@@ -52,13 +54,15 @@ pub(in super::super) fn emit_networks(
 }
 
 /// Emit the `Network=` line for a namespace `network_mode:`, warning on the
-/// modes that hand the container another namespace.
+/// modes that hand the container another namespace. A `service:` donor that is
+/// scaled to zero has no unit to name, so no line is written for it.
 pub(in super::super) fn emit_network_mode(
 	name: &str,
 	project: &str,
 	service: &Service,
 	in_pod: bool,
 	pod_network_mode: Option<&str>,
+	services: &IndexMap<String, Service>,
 	container: &mut Section,
 ) {
 	// `network_mode: host`/`none` map to `Network=host`/`Network=none`.
@@ -86,10 +90,15 @@ pub(in super::super) fn emit_network_mode(
 		Some("none") => container.add("Network", "none".to_string()),
 		Some(m) => {
 			if let Some(target) = m.strip_prefix("service:") {
-				container.add(
-					"Network",
-					format!("{}.container", unit_stem(project, target)),
-				);
+				let donor_scaled_to_zero = services
+					.get(target)
+					.is_some_and(|donor| crate::engine::declared_replicas(donor) == 0);
+				if !donor_scaled_to_zero {
+					container.add(
+						"Network",
+						format!("{}.container", unit_stem(project, target)),
+					);
+				}
 			} else if is_rootless_user_mode(m) {
 				if !in_pod {
 					container.add("Network", m.to_string());

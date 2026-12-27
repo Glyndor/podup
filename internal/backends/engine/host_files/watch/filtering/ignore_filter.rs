@@ -278,7 +278,17 @@ impl RuleFilter {
 	/// An `include` list names files, so a directory it does not match is
 	/// still walked for the files inside it that it does.
 	pub(in crate::backends::engine::host_files::watch) fn excludes(&self, path: &Path) -> bool {
-		let mut warned = HashSet::new();
+		self.excludes_with(path, &mut HashSet::new())
+	}
+
+	/// As [`Self::excludes`], with `warned` shared by the calls of one pass over
+	/// many paths, so a legacy pattern warns once for the pass and not once per
+	/// path it matches.
+	pub(in crate::backends::engine::host_files::watch) fn excludes_with(
+		&self,
+		path: &Path,
+		warned: &mut HashSet<(String, String)>,
+	) -> bool {
 		let mut ctx = RuleContext {
 			rule_abs: &self.rule_abs,
 			ctx_abs: self.ctx_abs.as_deref(),
@@ -286,7 +296,7 @@ impl RuleFilter {
 			service_name: &self.service_name,
 			rule_path: &self.rule_path,
 			ctx_patterns: &self.ctx_patterns,
-			warned: &mut warned,
+			warned,
 		};
 		if ignored_with_fallback(path, &self.ignore, &mut ctx) {
 			return true;

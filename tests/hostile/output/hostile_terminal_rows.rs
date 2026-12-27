@@ -29,7 +29,7 @@ fn hostile_rows(line: &str, _: &str) -> Option<Reply> {
 		format!(
 			"[{{\"Id\":\"cid\",\"Names\":[{p}],\"Image\":\"nginx\",\"ImageID\":\"iid\",\
 			 \"Status\":\"Up\",\"State\":\"running\",\"Created\":\"2026-01-01T00:00:00Z\",\
-			 \"Labels\":{{\"podup.project\":\"leak\",\"podup.service\":\"web\"}},\"Ports\":[],\
+			 \"Labels\":{{\"podup.project\":\"leak\",\"podup.service\":\"web\",\"podup.config-hash\":\"h\"}},\"Ports\":[],\
 			 \"StartedAt\":1}}]"
 		)
 	} else if line.contains("/images/nginx/json") {

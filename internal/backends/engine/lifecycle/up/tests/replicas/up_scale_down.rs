@@ -18,7 +18,7 @@ fn host() -> FakePodman {
 					"Id": format!("proj-web-{n}"),
 					"Names": [format!("proj-web-{n}")],
 					"ImageID": CURRENT,
-					"Labels": {"podup.project": "proj", "podup.service": "web"},
+					"Labels": {"podup.project": "proj", "podup.service": "web", "podup.config-hash": "h"},
 				})
 			})
 			.collect(),

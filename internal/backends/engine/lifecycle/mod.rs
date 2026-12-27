@@ -65,6 +65,12 @@ pub(crate) struct ExistingContainer {
 	/// with it. The label is the only reliable marker; the name is not
 	///.
 	oneoff: bool,
+	/// The pod the container is a member of, empty outside every pod. A
+	/// container keeps its place only when it is in the pod the file asks for.
+	pub(crate) pod_name: String,
+	/// The `podup.working_dir` label: the directory the container was created from,
+	/// absent on a container from before the label existed.
+	working_dir: Option<String>,
 }
 
 impl ExistingContainer {
@@ -81,12 +87,21 @@ impl ExistingContainer {
 	) -> HashMap<String, ExistingContainer> {
 		let mut existing: HashMap<String, ExistingContainer> = HashMap::new();
 		for entry in entries {
+			// A container that only inherited podup's labels from its image is
+			// not one of this project's, so `up` neither reuses nor replaces it.
+			if !entry.is_podup_container() {
+				continue;
+			}
 			let config_hash = entry.labels.get("podup.config-hash").cloned();
 			let service = entry.labels.get("podup.service").cloned();
 			let oneoff = entry
 				.labels
 				.get("podup.oneoff")
 				.is_some_and(|v| v == "true");
+			let working_dir = entry
+				.labels
+				.get(crate::engine::objects::working_dir::WORKING_DIR_LABEL)
+				.cloned();
 			for raw in &entry.names {
 				existing.insert(
 					raw.trim_start_matches('/').to_string(),
@@ -95,6 +110,8 @@ impl ExistingContainer {
 						image_id: entry.image_id.clone(),
 						service: service.clone(),
 						oneoff,
+						pod_name: entry.pod_name.clone(),
+						working_dir: working_dir.clone(),
 					},
 				);
 			}
@@ -160,7 +177,8 @@ impl Engine {
 
 	/// Whether the existing container named `container_name` can be left in
 	/// place: its recorded config hash equals `new_hash`, and the image it is
-	/// bound to is still the one `service` resolves to now.
+	/// bound to is still the one `service` resolves to now. When the service mounts
+	/// a relative path, it must also have been created from this directory.
 	///
 	/// The second half is what the hash cannot see, and it applies to every
 	/// service rather than only to `build:` ones. A `build:` service is the
@@ -187,6 +205,17 @@ impl Engine {
 			return Ok(false);
 		};
 		if container.config_hash.as_deref() != Some(new_hash) {
+			return Ok(false);
+		}
+		// A relative bind resolves against the directory the project runs from, and the
+		// hash does not hold that directory. A container made from another directory
+		// mounts that directory's files, so it is replaced.
+		if crate::engine::volume_mounts::has_relative_bind(service)
+			&& container
+				.working_dir
+				.as_deref()
+				.is_some_and(|dir| dir != self.working_dir_label())
+		{
 			return Ok(false);
 		}
 		if container.image_id.is_empty() {
@@ -225,3 +254,6 @@ mod umask_tests;
 
 #[cfg(test)]
 mod snapshot_tests;
+
+#[cfg(all(test, unix))]
+mod unchanged_tests;

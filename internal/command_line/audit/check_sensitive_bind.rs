@@ -362,7 +362,10 @@ fn bind_source(mount: &VolumeMount) -> Option<(&str, bool)> {
 			// anything after that is mount options. Both the colon-less
 			// form and the colon-bearing form have to be guarded.
 			let (src, _dst, opts) = split_short_volume_spec(s);
-			if !is_short_bind_source(src) {
+			// A spec with no `src:dst` separator is an anonymous volume: the
+			// engine reads it the same way, so no host path is exposed and
+			// there is nothing to judge.
+			if !spec_has_separator(s) || !is_short_bind_source(src) {
 				return None;
 			}
 			// The check stays Linux-specific: relative paths and Windows
@@ -413,6 +416,13 @@ pub(super) fn split_short_volume_spec(s: &str) -> (&str, &str, &str) {
 		[a, b] => (&s[..*a], &s[a + 1..*b], &s[b + 1..]),
 		_ => unreachable!("take(2) yields at most two separators"),
 	}
+}
+
+/// Whether a short-form spec carries a `src:dst` separator. A spec with none
+/// is a single in-container path (an anonymous volume), not a host bind.
+fn spec_has_separator(s: &str) -> bool {
+	let scan_from = if has_windows_drive_prefix(s) { 2 } else { 0 };
+	s.bytes().skip(scan_from).any(|b| b == b':')
 }
 
 /// Whether a short-form spec's source is a host bind (vs a named volume).

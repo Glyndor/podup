@@ -157,12 +157,14 @@ impl Directory {
 		self.parent_with(path, create, |_, _| Ok(()))
 	}
 
-	/// Visit each parent in traversal order while its descriptor is pinned.
+	/// Visit each parent in traversal order while its descriptor is pinned. A
+	/// parent that does not exist yet is announced first with `None`, before
+	/// anything is created for it, so a refusal leaves nothing on disk.
 	pub(super) fn parent_with(
 		&self,
 		path: &Path,
 		create: bool,
-		mut visit: impl FnMut(&Self, &Path) -> io::Result<()>,
+		mut visit: impl FnMut(Option<&Self>, &Path) -> io::Result<()>,
 	) -> io::Result<(Self, OsString)> {
 		let mut parts = path.iter().collect::<Vec<_>>();
 		let name = parts
@@ -172,9 +174,17 @@ impl Directory {
 		let mut dir = self.child(OsStr::new("."), false)?;
 		let mut walked = PathBuf::new();
 		for part in parts {
-			dir = dir.child(part, create)?;
 			walked.push(part);
-			visit(&dir, &walked)?;
+			let next = match dir.child(part, false) {
+				Ok(next) => next,
+				Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
+					visit(None, &walked)?;
+					dir.child(part, true)?
+				}
+				Err(error) => return Err(error),
+			};
+			dir = next;
+			visit(Some(&dir), &walked)?;
 		}
 		Ok((dir, name))
 	}

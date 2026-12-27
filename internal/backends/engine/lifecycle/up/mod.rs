@@ -3,9 +3,11 @@
 //! 400-line ceiling while the lifecycle's other commands (`down`, `run`,
 //! `start`, …) stay close to their dedicated helpers.
 
+mod egress_scope;
 mod images;
 mod left_created;
 mod no_deps_proxy;
+mod pod_gate;
 mod prefetch;
 mod preflight;
 mod readiness;
@@ -119,8 +121,51 @@ impl Engine {
 	}
 
 	// The shared body of `up` and `create`; the booleans are those commands' flags.
+	// An error that leaves anonymous volumes without a container says where they
+	// are, and an interrupt says the same while they are.
 	#[allow(clippy::too_many_arguments)]
 	pub(crate) async fn run_up(
+		&self,
+		file: &ComposeFile,
+		active_profiles: &[String],
+		target_services: &[String],
+		no_recreate: bool,
+		force_recreate: bool,
+		no_deps: bool,
+		start: bool,
+		build: bool,
+	) -> Result<()> {
+		let result = self
+			.run_up_body(
+				file,
+				active_profiles,
+				target_services,
+				no_recreate,
+				force_recreate,
+				no_deps,
+				start,
+				build,
+			)
+			.await;
+		match result {
+			Ok(()) => {
+				self.announce_pod_handover();
+				Ok(())
+			}
+			Err(error) => {
+				self.prune_pod_handover().await;
+				// The error keeps its own kind; the notice is printed on its own line.
+				if let Some(notice) = self.pending_volumes_notice() {
+					self.announce_pod_handover();
+					tracing::warn!("{notice}");
+				}
+				Err(error)
+			}
+		}
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	async fn run_up_body(
 		&self,
 		file: &ComposeFile,
 		active_profiles: &[String],
@@ -136,13 +181,11 @@ impl Engine {
 		let mut resolved = file.clone();
 		let active = active_profiles_set(active_profiles);
 		let enabled = enabled_profile_services(file, &active, target_services);
-		// Only the services this run starts: another service's name is not this run's business.
+		// Only the services this run starts, and the owners of the proxies it starts, are
+		// resolved: another service's name is not this run's business.
 		let started =
 			crate::engine::lifecycle::targets::expand_targets(file, target_services, no_deps);
-		let scope: HashSet<String> = enabled
-			.into_iter()
-			.filter(|name| started.as_ref().is_none_or(|set| set.contains(name)))
-			.collect();
+		let scope = egress_scope::resolution_scope(file, &enabled, started.as_ref());
 		crate::compose::resolve_egress_targets_for(&mut resolved, &scope).await?;
 		let file = &resolved;
 		// `--no-deps` starts the services named without their dependencies, so a
@@ -259,6 +302,41 @@ impl Engine {
 				)
 			};
 
+			// `x-podman-pod: true` makes the project's containers members of one
+			// pod. A stale pod is replaced only by a run that creates again every
+			// service that has a container in it, so that is checked here, before
+			// the networks, volumes and images below are touched.
+			let pod_enabled = file
+				.podman_pod()
+				.map_err(crate::error::ComposeError::Unsupported)?;
+			let pod_parsed_ports: Vec<Vec<crate::ports::ParsedPort>> = if pod_enabled {
+				file.services
+					.values()
+					.map(|s| crate::ports::parse_ports(&s.ports))
+					.collect::<crate::error::Result<Vec<_>>>()?
+			} else {
+				Vec::new()
+			};
+			let creates: HashSet<String> = enabled
+				.iter()
+				.filter(|name| {
+					target_set
+						.as_ref()
+						.is_none_or(|set| set.contains(name.as_str()))
+				})
+				.cloned()
+				.collect();
+			// With `x-podman-pod` off, a pod that still holds the project's containers
+			// is removed below, under the same rule.
+			let pod_removed_when_off = if pod_enabled {
+				self.guard_stale_pod(file, &pod_parsed_ports, &creates, &existing, no_recreate)
+					.await?;
+				false
+			} else {
+				self.guard_pod_removal(file, &creates, &existing, no_recreate)
+					.await?
+			};
+
 			// Seed the board before any work starts. This is the whole point of
 			// the phase: the resource set is knowable here, since `levels` is already
 			// resolved above, and the networks and volumes come straight off the
@@ -318,28 +396,22 @@ impl Engine {
 			// can't race the non-atomic delete-then-create of a shared name.
 			self.create_project_secrets(file).await?;
 
-			// `x-podman-pod: true` opts the project into one-pod-per-project
-			// semantics: ensure the pod exists (and matches the current
-			// hash) before any container joins it. Recreate when the hash
-			// has drifted; the recreation's `force=true` remove also drops
-			// the project's containers, which the per-service loop below
-			// will replace.
-			let pod_enabled = file
-				.podman_pod()
-				.map_err(crate::error::ComposeError::Unsupported)?;
-			let pod_parsed_ports: Vec<Vec<crate::ports::ParsedPort>> = if pod_enabled {
-				file.services
-					.values()
-					.map(|s| crate::ports::parse_ports(&s.ports))
-					.collect::<crate::error::Result<Vec<_>>>()?
-			} else {
-				Vec::new()
-			};
+			// Ensure the pod exists and matches the current hash before any
+			// container joins it. A stale pod was checked above, so a recreate
+			// here is one that every service with a container creates again.
 			// A recreated pod took its member containers with it, so the list
 			// above no longer describes anything; the loop below would otherwise
 			// keep or start containers that are gone.
-			if pod_enabled && self.ensure_pod(file, &pod_parsed_ports).await? {
-				existing.clear();
+			if pod_enabled {
+				if self.ensure_pod(file, &pod_parsed_ports).await? {
+					existing.clear();
+				}
+			} else if pod_removed_when_off {
+				// The members go with the pod, so the loop below creates them again
+				// outside it. Containers that are not in the pod stay in the list.
+				self.remove_pod().await?;
+				self.announce_pod_handover();
+				existing.retain(|_, c| c.pod_name != self.project);
 			}
 
 			// Best-effort: warm the image cache for every service this pass will

@@ -52,31 +52,36 @@ impl<'a> ChunkPrinter<'a> {
 	/// Print a stdout frame. A closed pipe ends the process quietly; any other
 	/// write error comes back so the caller can end the stream.
 	pub(super) fn stdout(&mut self, frame: &[u8]) -> std::io::Result<()> {
-		match self.stdout_text(frame) {
-			Some(text) => crate::ui::out!("{text}"),
-			None => Ok(()),
-		}
+		let text = self.stdout_text(frame);
+		emit(&mut std::io::stdout().lock(), text)
 	}
 
 	pub(super) fn stderr(&mut self, frame: &[u8]) -> std::io::Result<()> {
-		match self.stderr_text(frame) {
-			Some(text) => crate::ui::err!("{text}"),
-			None => Ok(()),
-		}
+		let text = self.stderr_text(frame);
+		emit(&mut std::io::stderr().lock(), text)
 	}
 
 	/// Print any character left unfinished when the stream ended. It shows as
 	/// `U+FFFD`, since its remaining bytes will never arrive.
 	pub(super) fn finish(&mut self) -> std::io::Result<()> {
 		let rest = self.out.finish();
-		if let Some(text) = self.tagged(rest) {
-			crate::ui::out!("{text}")?;
-		}
+		emit(&mut std::io::stdout().lock(), self.tagged(rest))?;
 		let rest = self.err.finish();
-		if let Some(text) = self.tagged(rest) {
-			crate::ui::err!("{text}")?;
+		emit(&mut std::io::stderr().lock(), self.tagged(rest))
+	}
+}
+
+/// Write one piece of rendered output and flush it. The text of a frame often
+/// ends without a newline, such as a prompt, and it must be shown when it is
+/// written: a buffered stream would hold it until a newline or the end of the
+/// attach. A closed pipe ends the process quietly, and any other failure comes
+/// back to the caller.
+fn emit<W: std::io::Write>(out: &mut W, text: Option<String>) -> std::io::Result<()> {
+	match text {
+		Some(text) => {
+			crate::ui::print::settle(out.write_all(text.as_bytes()).and_then(|()| out.flush()))
 		}
-		Ok(())
+		None => Ok(()),
 	}
 }
 

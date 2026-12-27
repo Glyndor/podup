@@ -119,12 +119,17 @@ impl Client {
 			read,
 		)
 		.await?
-		.map_err(
-			|e: Box<dyn std::error::Error + Send + Sync>| PodmanError::Api {
-				status: 0,
-				message: format!("reading response body: {e}"),
-			},
-		)?;
+		.map_err(|e: Box<dyn std::error::Error + Send + Sync>| {
+			match e.downcast::<hyper::Error>() {
+				// A transport fault keeps its hyper classification. The size cap and
+				// the other read failures stay a message.
+				Ok(source) => PodmanError::Body { source: *source },
+				Err(e) => PodmanError::Api {
+					status: 0,
+					message: format!("reading response body: {e}"),
+				},
+			}
+		})?;
 		Ok((status, collected.to_bytes().to_vec()))
 	}
 

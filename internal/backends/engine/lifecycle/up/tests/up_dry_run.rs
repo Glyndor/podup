@@ -18,7 +18,7 @@ fn host() -> FakePodman {
 					"Id": format!("proj-web-{n}"),
 					"Names": [format!("proj-web-{n}")],
 					"ImageID": "aaaa",
-					"Labels": {"podup.project": "proj", "podup.service": "web"},
+					"Labels": {"podup.project": "proj", "podup.service": "web", "podup.config-hash": "h"},
 				})
 			})
 			.collect(),
@@ -41,7 +41,7 @@ fn host() -> FakePodman {
 
 /// `up()` reads `PODUP_MAX_REPLICAS`, which another test sets to `2` for a while,
 /// so a three-replica fixture takes the same lock they do. The guard is held in a
-/// struct, as `up_scale_down.rs` does, because the test keeps it across `await`.
+/// struct, as `replicas/up_scale_down.rs` does, because the test keeps it across `await`.
 struct ReplicaLock {
 	_lock: std::sync::MutexGuard<'static, ()>,
 }

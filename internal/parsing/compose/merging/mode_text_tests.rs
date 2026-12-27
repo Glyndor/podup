@@ -450,7 +450,9 @@ fn what_podup_writes_out_and_reads_back_keeps_its_modes() {
 	// `extends` adds a second secret to the ones the base has: the base's modes go
 	// through the merge as numbers and must come back as they were.
 	let base = "services:\n  base:\n    image: img\n    secrets:\n      - source: s\n        mode: 0o644\n      - source: t\n        mode: 0o404\n    configs:\n      - source: c\n        mode: 0o600\n    volumes:\n      - type: tmpfs\n        target: /run/x\n        tmpfs:\n          mode: 0o1777\nsecrets:\n  s:\n    content: x\n  t:\n    content: x\n  u:\n    content: x\nconfigs:\n  c:\n    content: x\n";
-	let child = "services:\n  web:\n    extends:\n      file: base.yml\n      service: base\n    secrets:\n      - source: u\n        mode: 0o440\n";
+	// The secrets the services name are declared in this file, as the parse
+	// requires of every file that names them.
+	let child = "services:\n  web:\n    extends:\n      file: base.yml\n      service: base\n    secrets:\n      - source: u\n        mode: 0o440\nsecrets:\n  s:\n    content: x\n  t:\n    content: x\n  u:\n    content: x\nconfigs:\n  c:\n    content: x\n";
 	let dir = tempfile::tempdir().unwrap();
 	let a = write(dir.path(), "a.yml", child);
 	write(dir.path(), "base.yml", base);

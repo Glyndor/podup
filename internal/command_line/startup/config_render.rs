@@ -83,7 +83,13 @@ pub(crate) fn render_config_to<W: Write>(
 	// charset, port ranges, undefined volume/network references, and an acyclic
 	// dependency graph) before the `--quiet`/projection short-circuits, so
 	// validate-only (`--quiet`) actually validates, matching `docker compose config`.
-	podup::validate_config(file)?;
+	// With `--no-interpolate` the values that still hold a placeholder are not
+	// checked, since they cannot be resolved here.
+	if out.no_interpolate {
+		podup::validate_config_uninterpolated(file)?;
+	} else {
+		podup::validate_config(file)?;
+	}
 	// Surface the active host-binding / privilege-escalation modes for every
 	// service at the default log level (`warn`), so CI logs picking up
 	// `podup config` output see them even when the operator never ran an

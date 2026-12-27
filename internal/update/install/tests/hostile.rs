@@ -145,7 +145,10 @@ fn assert_untouched(scratch: &Scratch, mode: &str) {
 	let expected = if mode == "readonly_dir" {
 		vec!["podup".to_string()]
 	} else {
-		vec!["podup".to_string(), "podup.old.lock".to_string()]
+		vec![
+			"podup".to_string(),
+			"podup.podup-update-old.lock".to_string(),
+		]
 	};
 	assert_eq!(scratch.entries(), expected, "{mode}: unexpected leftovers");
 }

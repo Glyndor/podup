@@ -23,7 +23,7 @@ async fn kill_with_sigkill_sends_follow_up_wait() {
 		} else if method == "GET" && target.contains("/containers/json") {
 			FakeReply::Body(
 				200,
-				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}}]"#
+				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#
 					.into(),
 			)
 		} else {
@@ -74,7 +74,7 @@ async fn kill_with_sigterm_skips_the_follow_up_wait() {
 		} else if method == "GET" && target.contains("/containers/json") {
 			FakeReply::Body(
 				200,
-				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}}]"#
+				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#
 					.into(),
 			)
 		} else {

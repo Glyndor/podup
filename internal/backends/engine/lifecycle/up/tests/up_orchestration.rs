@@ -220,7 +220,7 @@ async fn up_replica_fanout_surfaces_deterministic_first_error_after_attempting_t
 #[tokio::test]
 #[cfg(unix)]
 async fn up_replica_fanout_preserves_the_no_recreate_skip_per_replica() {
-	let containers = r#"[{"Names":["/proj-web-1"]}]"#;
+	let containers = r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.project":"proj","podup.service":"web","podup.config-hash":"h"}}]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
 			(200, containers.to_string())

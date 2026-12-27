@@ -1,22 +1,4 @@
-use super::*;
-
-#[test]
-fn a_rootless_info_document_reports_rootless() {
-	let info: Info = serde_json::from_str(r#"{"host":{"security":{"rootless":true}}}"#).unwrap();
-	assert!(info.is_rootless());
-}
-
-#[test]
-fn a_rootful_or_incomplete_info_document_does_not() {
-	for doc in [
-		r#"{"host":{"security":{"rootless":false}}}"#,
-		r#"{"host":{}}"#,
-		"{}",
-	] {
-		let info: Info = serde_json::from_str(doc).unwrap();
-		assert!(!info.is_rootless(), "{doc}");
-	}
-}
+use crate::engine::Engine;
 
 /// Create body of a one-service `up` against a fake daemon whose `/info`
 /// answers with `info`.
@@ -56,13 +38,17 @@ async fn create_body_with_info(info: &'static str, devices: &str) -> serde_json:
 	serde_json::from_slice(body).unwrap()
 }
 
+/// A daemon that reports itself rootless gets the same body: the permission rides
+/// in the device path, and no cgroup rule is derived from it.
 #[cfg(unix)]
 #[tokio::test]
-async fn rootless_daemon_gets_the_device_without_a_cgroup_rule() {
+async fn a_device_permission_is_sent_in_the_path_on_a_rootless_daemon_too() {
 	let info = r#"{"host":{"security":{"rootless":true}}}"#;
 	for perm in ["r", "rw", "rwm", "mrw"] {
-		let body = create_body_with_info(info, &format!("\"/dev/null:/dev/null:{perm}\"")).await;
+		let entry = format!("/dev/null:/dev/null:{perm}");
+		let body = create_body_with_info(info, &format!("\"{entry}\"")).await;
 		assert_eq!(body["devices"].as_array().map(Vec::len), Some(1), "{perm}");
+		assert_eq!(body["devices"][0]["path"], entry.as_str(), "{perm}");
 		let rules = body.get("device_cgroup_rule");
 		assert!(
 			rules.is_none_or(|r| r.as_array().is_some_and(Vec::is_empty)),
@@ -73,8 +59,29 @@ async fn rootless_daemon_gets_the_device_without_a_cgroup_rule() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn rootful_daemon_still_gets_the_permission_rule() {
+async fn rootful_daemon_gets_the_whole_device_entry_as_the_path() {
+	let info = r#"{"host":{"security":{"rootless":false}}}"#;
+	let body = create_body_with_info(info, "\"/dev/null:/dev/xvda\"").await;
+	assert_eq!(body["devices"][0]["path"], "/dev/null:/dev/xvda");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn rootful_daemon_gets_the_permission_in_the_device_path_and_no_derived_rule() {
 	let info = r#"{"host":{"security":{"rootless":false}}}"#;
 	let body = create_body_with_info(info, "\"/dev/null:/dev/null:r\"").await;
-	assert_eq!(body["device_cgroup_rule"][0]["access"], "r");
+	assert_eq!(body["devices"][0]["path"], "/dev/null:/dev/null:r");
+	let rules = body.get("device_cgroup_rule");
+	assert!(
+		rules.is_none_or(|r| r.as_array().is_some_and(Vec::is_empty)),
+		"{rules:?}"
+	);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cdi_name_in_devices_is_sent_unchanged() {
+	let info = r#"{"host":{"security":{"rootless":false}}}"#;
+	let body = create_body_with_info(info, "\"nvidia.com/gpu=all\"").await;
+	assert_eq!(body["devices"][0]["path"], "nvidia.com/gpu=all");
 }

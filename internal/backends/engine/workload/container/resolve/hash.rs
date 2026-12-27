@@ -111,6 +111,13 @@ pub(crate) fn config_hash(
 				def.content.as_deref(),
 				def.environment.as_deref(),
 			);
+			hash_external_name(
+				&mut hasher,
+				b"ext-secret",
+				secret_ref.source(),
+				def.external == Some(true),
+				def.name.as_deref(),
+			);
 			if let Some(host_path) = def.file.as_deref() {
 				let resolved = resolve_bind_source(host_path, base_dir);
 				let resolved = Path::new(&resolved);
@@ -137,6 +144,13 @@ pub(crate) fn config_hash(
 				config_ref.source(),
 				def.content.as_deref(),
 				def.environment.as_deref(),
+			);
+			hash_external_name(
+				&mut hasher,
+				b"ext-config",
+				config_ref.source(),
+				def.external == Some(true),
+				def.name.as_deref(),
 			);
 			if let Some(host_path) = def.file.as_deref() {
 				let resolved = resolve_bind_source(host_path, base_dir);
@@ -249,6 +263,29 @@ fn hash_resource_identity(hasher: &mut sha2::Sha256, kind: &[u8], key: &str, res
 	hasher.update(resolved.as_bytes());
 }
 
+/// Fold the engine-side name of an external secret or config into the hasher
+/// when that name differs from the compose key. The container is given the
+/// object the name points at, so a rotation that repoints the key at another
+/// name (`db_v1` to `db_v2`) must recreate it. A name equal to the key, or no
+/// name at all, resolves to the key and adds nothing, so the hash of a definition
+/// without such a name stays as it was. An external definition whose name differs
+/// from its key hashes differently from the first run on, so its container is
+/// replaced once after an upgrade.
+fn hash_external_name(
+	hasher: &mut sha2::Sha256,
+	kind: &[u8],
+	key: &str,
+	external: bool,
+	name: Option<&str>,
+) {
+	if !external {
+		return;
+	}
+	if let Some(name) = name.filter(|name| *name != key) {
+		hash_resource_identity(hasher, kind, key, name);
+	}
+}
+
 /// Fold an inline secret/config's resolved bytes into the config hasher. Inline
 /// `content:` contributes its literal bytes; `environment:` contributes the
 /// current value of the named variable (empty if unset; `up` errors on a
@@ -317,34 +354,32 @@ fn hash_file_payload(
 	// emits for `&[u8]`; the diagnostic is the only thing a user sees when an
 	// `up` fails on this branch, so the difference is worth the line.
 	let kind_str = std::str::from_utf8(kind).unwrap_or("<binary>");
-	let mut file = std::fs::File::open(path).map_err(|e| {
+	// A link the operator named is followed, as the file it points to is what is
+	// mounted. A link that leads nowhere says so with the path as it was written.
+	let report = |e: std::io::Error| {
+		let cause = if e.kind() == std::io::ErrorKind::NotFound {
+			"the file does not exist".to_string()
+		} else {
+			e.to_string()
+		};
 		ComposeError::Unsupported(format!(
-			"{kind_str} {name:?} from \"{}\": {e}",
+			"{kind_str} {name:?} from \"{}\": {cause}",
 			path.display()
 		))
-	})?;
+	};
+	let mut file = crate::filesystem::open_regular_following_link(path).map_err(report)?;
 	let mut digest_hasher = Sha256::new();
 	// The mode the file is mounted with is part of what the digest describes, as
 	// it is for the digest recorded when the file was uploaded: the same bytes
 	// under a narrower mode must recreate the container.
-	let mode = file.metadata().map_err(|e| {
-		ComposeError::Unsupported(format!(
-			"{kind_str} {name:?} from \"{}\": {e}",
-			path.display()
-		))
-	})?;
+	let mode = file.metadata().map_err(report)?;
 	digest_hasher.update(crate::filesystem::mode_bits(&mode).to_be_bytes());
 	// 8 KiB mirrors what the rest of the project uses for chunked copies
 	// (`internal/backends/engine/host_files/watch/mod.rs`); aligned to a page and small enough
 	// to keep stack pressure zero on the unwinding paths.
 	let mut buf = [0u8; 8192];
 	loop {
-		let n = file.read(&mut buf).map_err(|e| {
-			ComposeError::Unsupported(format!(
-				"{kind_str} {name:?} from \"{}\": {e}",
-				path.display()
-			))
-		})?;
+		let n = file.read(&mut buf).map_err(report)?;
 		if n == 0 {
 			break;
 		}

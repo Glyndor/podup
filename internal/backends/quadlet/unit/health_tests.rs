@@ -123,6 +123,32 @@ fn a_shell_form_healthcheck_is_written_as_it_is() {
 	assert!(body.contains("HealthCmd=wget -q x || exit 1"), "{body}");
 }
 
+/// A line break in a shell test is kept as the JSON escape `\n` inside a
+/// `CMD-SHELL` array, so the probe keeps both lines instead of joining them.
+#[test]
+fn a_multi_line_shell_test_keeps_its_line_break() {
+	let (body, _) = render("image: x\nhealthcheck:\n  test: [\"CMD-SHELL\", \"# c\\nfalse\"]\n");
+	assert!(
+		body.contains("HealthCmd=[\"CMD-SHELL\",\"# c\\nfalse\"]\n"),
+		"{body}"
+	);
+	assert!(!body.contains("# cfalse"), "{body}");
+}
+
+/// A control character inside an exec argument is stripped from the unit line,
+/// and the array stays an exec test. It is not wrapped as a `CMD-SHELL` string,
+/// which would hand the array's own text to a shell.
+#[test]
+fn a_control_character_in_an_exec_argument_keeps_the_exec_form() {
+	let (body, _) =
+		render("image: x\nhealthcheck:\n  test: [\"CMD\", \"sh\", \"-c\", \"echo ok\\u007f\"]\n");
+	assert!(
+		body.contains("HealthCmd=[\"CMD\",\"sh\",\"-c\",\"echo ok\"]\n"),
+		"{body}"
+	);
+	assert!(!body.contains("CMD-SHELL"), "{body}");
+}
+
 #[test]
 fn a_quote_inside_an_exec_word_stays_in_its_word() {
 	let (body, _) = render("image: x\nhealthcheck:\n  test: [\"CMD\", \"echo\", \"it's\"]\n");
@@ -140,4 +166,49 @@ fn a_shell_test_is_not_reported() {
 		let (_, warnings) = render(&format!("image: x\nhealthcheck:\n  test: {test}\n"));
 		assert!(warnings.is_empty(), "{test}: {warnings:?}");
 	}
+}
+
+/// A plain string test with a line break is written as the `CMD-SHELL` JSON
+/// array, so the probe keeps both lines instead of joining them.
+#[test]
+fn a_plain_shell_test_with_a_line_break_keeps_its_line_break() {
+	let (body, _) = render("image: x\nhealthcheck:\n  test: \"wget -q x\\n|| exit 1\"\n");
+	assert!(
+		body.contains("HealthCmd=[\"CMD-SHELL\",\"wget -q x\\n|| exit 1\"]\n"),
+		"{body}"
+	);
+}
+
+/// A shell test that is only a line break is no command, so no probe is written:
+/// a probe of it would always pass.
+#[test]
+fn a_control_only_shell_test_gives_no_probe() {
+	let (body, _) = render("image: x\nhealthcheck:\n  test: \"\\n\"\n");
+	assert!(!body.contains("HealthCmd="), "{body}");
+}
+
+/// A healthcheck whose command is only spaces is no command: it gives no probe
+/// and no wait for the probe to pass, in either form.
+#[test]
+fn a_blank_healthcheck_gives_no_probe_and_no_wait() {
+	for test in ["\"   \"", "[\"CMD-SHELL\", \"   \"]"] {
+		let (body, _) = render(&format!("image: x\nhealthcheck:\n  test: {test}\n"));
+		assert!(!body.contains("HealthCmd"), "{test}: {body}");
+		assert!(!body.contains("Notify=healthy"), "{test}: {body}");
+	}
+}
+
+/// An exec-form test whose words hold a line break and no `CMD` sentinel is run
+/// through a shell as one string, JSON-encoded, so the unit line stays one line.
+#[test]
+fn an_exec_test_without_a_sentinel_holding_a_line_break_is_encoded_on_one_line() {
+	let (body, _) = render("image: x\nhealthcheck:\n  test: [\"pg_isready\", \"-q\\nx\"]\n");
+	assert!(
+		body.contains("HealthCmd=[\"CMD-SHELL\",\"pg_isready -q\\nx\"]\n"),
+		"{body}"
+	);
+	assert!(
+		body.lines().any(|line| line.starts_with("HealthCmd=")),
+		"{body}"
+	);
 }
