@@ -142,7 +142,7 @@ pub(super) fn override_for(base: &Path) -> Option<PathBuf> {
 /// meaningless. Falls back to the path as given when the filesystem cannot
 /// resolve it; a best-effort label must never fail the command that sets it.
 pub(crate) fn absolute(path: &Path) -> PathBuf {
-	std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+	podup::shown_path(path)
 }
 
 /// Anchor relative `--env-file` paths at `cwd`.

@@ -36,6 +36,7 @@ fn entry(root: &Path, ignore: &[&str], include: &[&str]) -> RuleEntry {
 		mounts: Arc::new(Vec::new()),
 		shape: RuleShape::Directory,
 		uploads: Default::default(),
+		refused_removals: Default::default(),
 	}
 }
 

@@ -2,6 +2,12 @@
 
 `podup autostart` keeps a compose stack running across reboots, rootless and user-scope: it writes only under `${XDG_CONFIG_HOME:-~/.config}` and drives everything through `systemctl --user`. Enable lingering so the unit starts at boot without a login.
 
+## Platforms
+
+Autostart is for Linux only, because it needs systemd. `install` and `rebuild` stop before they write anything, with exit code 1, on Windows and macOS, and on a Linux host where `systemctl` is not on `PATH`. `install --dry-run` stops only on Windows and macOS: on a Linux host without `systemctl` it prints the units without calling `systemctl`, so the units can be reviewed there. `status` says that autostart is not supported on the host and lists any files an earlier version left. `uninstall` removes those files on every platform; where there is no systemd, no service has to be stopped. `generate quadlet` works everywhere: its output can be copied to a Linux server.
+
+Where there is no systemd, the alternative is to start the machine at sign-in and give the services `restart: always`, then run `podup up -d` once.
+
 ## Prerequisite: lingering
 
 Lingering starts the user manager and `/run/user/<uid>` at boot, independent of any login. Enable it once as root, then verify:

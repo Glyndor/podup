@@ -1,13 +1,16 @@
 //! A watch rule acts on every replica of its service, not only the first.
 
+use std::collections::HashSet;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::engine::fake_podman;
 use crate::engine::Engine;
 
+use super::super::filtering::events::INITIAL_SYNC;
 use super::super::placement::RuleShape;
-use super::super::RuleEntry;
+use super::super::{RuleEntry, WatchState};
 
 fn fake() -> fake_podman::FakePodman {
 	fake_podman::start(|method, target| {
@@ -41,6 +44,7 @@ fn template(file: &crate::compose::types::ComposeFile) -> RuleEntry {
 		mounts: Arc::new(vec![]),
 		shape: RuleShape::Directory,
 		uploads: Default::default(),
+		refused_removals: Default::default(),
 	}
 }
 
@@ -217,7 +221,9 @@ async fn a_stopped_entry_acts_on_the_replica_that_runs_when_the_change_is_made()
 	let mut stopped = template(&file);
 	stopped.container_name = "proj-web-1".into();
 	stopped.running = false;
-	let entries = engine(&fake).running_entries(&file, &stopped).await;
+	let engine = engine(&fake);
+	let listing = engine.project_listing().await;
+	let entries = engine.running_entries(&file, &stopped, &listing);
 	let names: Vec<_> = entries.iter().map(|e| e.container_name.as_str()).collect();
 	assert_eq!(names, ["proj-web-1"]);
 	assert!(entries.iter().all(|e| e.running));
@@ -339,28 +345,144 @@ async fn a_failed_listing_falls_back_to_the_declared_replicas() {
 	assert_eq!(names, ["proj-web-1", "proj-web-2"]);
 }
 
-/// No running replica, and then a failed listing of all of them: the rule still
-/// has the declared replicas, not an empty list.
+/// A fake whose container listing is `[]`, so no replica of any service runs.
+fn fake_without_replicas() -> fake_podman::FakePodman {
+	fake_podman::start(|method, target| {
+		if method == "GET" && target.contains("/containers/json") {
+			(200, "[]".to_string())
+		} else {
+			(404, r#"{"message":"not found"}"#.to_string())
+		}
+	})
+}
+
+/// A project with a `web` service that has two watch rules over `src`, each
+/// with `initial_sync`, and the base directory that holds `src`.
+fn two_initial_rules(dir: &tempfile::TempDir) -> (PathBuf, crate::compose::types::ComposeFile) {
+	let base = dir.path().canonicalize().unwrap();
+	fs::create_dir(base.join("src")).unwrap();
+	let file = crate::parse_str(
+		"services:\n  web:\n    image: alpine:latest\n    develop:\n      watch:\n        - path: src\n          action: sync\n          target: /app\n          initial_sync: true\n        - path: src\n          action: sync\n          target: /srv\n          initial_sync: true\n",
+	)
+	.unwrap();
+	(base, file)
+}
+
+/// A start with no running replica says once, for the service, that its initial
+/// sync reached no container: two rules of the service give one line.
 #[tokio::test]
-async fn an_empty_running_listing_then_a_failed_one_falls_back_to_the_declared_replicas() {
-	let listings = std::sync::atomic::AtomicUsize::new(0);
+async fn an_initial_sync_with_no_running_replica_is_named_once_per_service() {
+	let dir = tempfile::tempdir().unwrap();
+	let (base, file) = two_initial_rules(&dir);
+	let fake = fake_without_replicas();
+	let engine = Engine::with_base_dir(fake.client(), "proj".into(), base);
+	let listing = engine.project_listing().await;
+	let entries = engine.rule_entries_of(&file, &listing).await.unwrap();
+	let logs = Arc::new(std::sync::Mutex::new(Vec::new()));
+	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
+	tracing::callsite::rebuild_interest_cache();
+
+	engine
+		.sync_all_with(&entries, &mut HashSet::new(), INITIAL_SYNC, &listing)
+		.await;
+
+	let text = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+	assert_eq!(text.matches("no replica is running").count(), 1, "{text}");
+}
+
+/// A start reads the containers of the project once, for all of its rules.
+#[tokio::test]
+async fn a_start_reads_the_containers_once_for_all_its_rules() {
+	let dir = tempfile::tempdir().unwrap();
+	let (base, file) = two_initial_rules(&dir);
+	let fake = fake_without_replicas();
+	let engine = Engine::with_base_dir(fake.client(), "proj".into(), base);
+	let listing = engine.project_listing().await;
+	let entries = engine.rule_entries_of(&file, &listing).await.unwrap();
+	engine
+		.sync_all_with(&entries, &mut HashSet::new(), INITIAL_SYNC, &listing)
+		.await;
+
+	let seen = fake.requests.lock().unwrap().clone();
+	let reads = seen
+		.iter()
+		.filter(|r| r.contains("/containers/json"))
+		.count();
+	assert_eq!(reads, 1, "{seen:?}");
+}
+
+/// A batch of changes reads the containers once, not once for each changed path
+/// that reaches a service with no running replica.
+#[tokio::test]
+async fn a_batch_reads_the_containers_once_for_its_paths() {
+	let dir = tempfile::tempdir().unwrap();
+	let (base, _) = two_initial_rules(&dir);
+	let src = base.join("src");
+	fs::write(src.join("a.txt"), b"a").unwrap();
+	fs::write(src.join("b.txt"), b"b").unwrap();
+	let file = crate::parse_str(
+		"services:\n  web:\n    image: alpine:latest\n    develop:\n      watch:\n        - path: src\n          action: sync\n          target: /app\n",
+	)
+	.unwrap();
+	let fake = fake_without_replicas();
+	let engine = Engine::with_base_dir(fake.client(), "proj".into(), base);
+	let listing = engine.project_listing().await;
+	let rules = engine.rule_entries_of(&file, &listing).await.unwrap();
+	fake.requests.lock().unwrap().clear();
+
+	let paths = [src.join("a.txt"), src.join("b.txt")];
+	let mut state = WatchState {
+		ensured: HashSet::new(),
+		legacy_ignored_warned: HashSet::new(),
+		legacy_included_warned: HashSet::new(),
+		link_skip_warned: HashSet::new(),
+		lock_per_action: false,
+	};
+	let mut done = HashSet::new();
+	engine
+		.dispatch_batch(&file, &paths, &rules, &mut state, &mut done)
+		.await;
+
+	let seen = fake.requests.lock().unwrap().clone();
+	let reads = seen
+		.iter()
+		.filter(|r| r.contains("/containers/json"))
+		.count();
+	assert_eq!(reads, 1, "{seen:?}");
+}
+
+/// A rebuild that fails at one replica names that replica, and the replicas the
+/// walk did not reach, as left with the old image.
+#[tokio::test]
+async fn a_failed_rebuild_names_the_replica_that_failed_and_those_after_it() {
+	let listing = format!(
+		"[{},{},{}]",
+		container("proj-web-1", "proj", "running", ""),
+		container("proj-web-2", "proj", "running", ""),
+		container("proj-web-3", "proj", "running", ""),
+	);
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
-			if listings.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-				(200, "[]".to_string())
-			} else {
-				(500, r#"{"message":"boom"}"#.to_string())
-			}
+			(200, listing.clone())
+		} else if method == "POST" && target.ends_with("/containers/create") {
+			(500, r#"{"message":"create refused"}"#.to_string())
+		} else if method == "DELETE" {
+			(200, String::new())
 		} else {
 			(404, r#"{"message":"not found"}"#.to_string())
 		}
 	});
-	let file = file(2);
-	let names: Vec<String> = engine(&fake)
-		.per_replica(template(&file), &file.services["web"])
-		.await
-		.into_iter()
-		.map(|e| e.container_name)
-		.collect();
-	assert_eq!(names, ["proj-web-1", "proj-web-2"]);
+	let logs = Arc::new(std::sync::Mutex::new(Vec::new()));
+	let _guard = tracing::subscriber::set_default(crate::ui::log::capture(logs.clone()));
+	tracing::callsite::rebuild_interest_cache();
+
+	assert!(engine(&fake).watch_rebuild(&file(3), "web").await.is_err());
+
+	let text = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+	assert!(
+		text.contains(
+			"the rebuild of proj-web-1 failed; left with the old image: proj-web-1, proj-web-2, proj-web-3"
+		),
+		"{text}"
+	);
 }

@@ -5,13 +5,16 @@
 
 use crate::error::{ComposeError, Result};
 use crate::libpod::Client;
+#[cfg(any(windows, test))]
+mod machine;
 #[cfg(any(not(windows), test))]
 use std::path::Path;
 
 #[cfg(any(not(windows), test))]
 const ROOT_SOCKET: &str = "/run/podman/podman.sock";
 
-/// Named pipe `podman machine` exposes on Windows for its default machine.
+/// Named pipe `podman machine` exposes on Windows for a machine called
+/// `podman-machine-default`; used when podman names no machine.
 #[cfg(windows)]
 const DEFAULT_PIPE: &str = "//./pipe/podman-machine-default";
 
@@ -21,7 +24,8 @@ const DEFAULT_PIPE: &str = "//./pipe/podman-machine-default";
 /// 1. `socket_path` if provided.
 /// 2. The first existing platform default: on Linux the rootful or
 ///    per-user runtime socket, on macOS the host-side socket exposed by
-///    `podman machine`, on Windows the `podman machine` named pipe.
+///    `podman machine`, on Windows the named pipe of the machine behind
+///    podman's default connection (see `default_socket_path`).
 /// 3. The conventional path for this platform, so a failed connection
 ///    reports the location podup expected.
 ///
@@ -49,7 +53,17 @@ pub fn connect(socket_path: Option<&str>) -> Result<Client> {
 ///
 /// [`PodmanError::IncompatibleApiVersion`]: crate::libpod::PodmanError::IncompatibleApiVersion
 pub async fn connect_checked(socket_path: Option<&str>, pool_size: usize) -> Result<Client> {
-	let client = connect_with_pool_size(socket_path, pool_size)?;
+	// Finding the default socket runs podman and stats paths, so it runs on the
+	// blocking pool and not on the async caller.
+	let client = match socket_path {
+		Some(_) => connect_with_pool_size(socket_path, pool_size)?,
+		None => {
+			let default = tokio::task::spawn_blocking(default_socket_path)
+				.await
+				.map_err(|e| ComposeError::Io(std::io::Error::other(e)))??;
+			connect_with_pool_size(Some(&default), pool_size)?
+		}
+	};
 	client.ping().await?;
 	Ok(client)
 }
@@ -65,8 +79,14 @@ pub(crate) fn connect_with_pool_size(
 	socket_path: Option<&str>,
 	pool_size: usize,
 ) -> Result<Client> {
-	let default_path = default_socket_path();
-	let raw = socket_path.unwrap_or(&default_path);
+	let default_path;
+	let raw = match socket_path {
+		Some(path) => path,
+		None => {
+			default_path = default_socket_path()?;
+			&default_path
+		}
+	};
 	if let Some(scheme) = remote_scheme(raw) {
 		return Err(ComposeError::Unsupported(format!(
 			"remote Podman over `{scheme}` is not supported; podup talks to a local \
@@ -116,19 +136,21 @@ pub fn connect_from_env_with_pool_size(pool_size: usize) -> Result<Client> {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn default_socket_path() -> String {
+pub(crate) fn default_socket_path() -> Result<String> {
 	let candidates = candidate_socket_paths();
-	first_existing(&candidates)
+	Ok(first_existing(&candidates)
 		.or_else(machine_socket_path)
 		.or_else(|| candidates.into_iter().next())
-		.unwrap_or_else(|| ROOT_SOCKET.to_string())
+		.unwrap_or_else(|| ROOT_SOCKET.to_string()))
 }
 
 /// Windows: named pipes are not probeable through `Path::exists`, so ask
-/// `podman machine inspect` and fall back to the default machine's pipe.
+/// podman which machine its default connection uses and take that machine's
+/// pipe. Without an answer the default machine's pipe is tried. A default
+/// connection that is not a local machine is an error.
 #[cfg(windows)]
-pub(crate) fn default_socket_path() -> String {
-	machine_socket_path().unwrap_or_else(|| DEFAULT_PIPE.to_string())
+pub(crate) fn default_socket_path() -> Result<String> {
+	Ok(machine::default_pipe()?.unwrap_or_else(|| DEFAULT_PIPE.to_string()))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -230,27 +252,6 @@ fn machine_socket_path() -> Option<String> {
 	}
 	let path = String::from_utf8(output.stdout).ok()?.trim().to_string();
 	(!path.is_empty() && Path::new(&path).exists()).then_some(path)
-}
-
-/// Ask `podman machine inspect` for the named pipe of the default machine.
-/// The pipe path is reported by the machine config; `Path::exists` cannot
-/// probe named pipes, so the value is used as-is.
-#[cfg(windows)]
-fn machine_socket_path() -> Option<String> {
-	let output = std::process::Command::new("podman")
-		.args([
-			"machine",
-			"inspect",
-			"--format",
-			"{{ .ConnectionInfo.PodmanPipe.Path }}",
-		])
-		.output()
-		.ok()?;
-	if !output.status.success() {
-		return None;
-	}
-	let path = String::from_utf8(output.stdout).ok()?.trim().to_string();
-	(!path.is_empty() && path != "<nil>").then_some(path)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]

@@ -3,6 +3,7 @@ use std::os::unix::fs::{symlink, MetadataExt};
 
 use super::support::{chmod, mode, stderr, Workspace};
 
+#[cfg(target_os = "linux")]
 #[test]
 fn autostart_creates_private_directories_under_umask_zero() {
 	for (kind, relative, unit) in [
@@ -30,6 +31,7 @@ fn explicit_export_creates_private_directories_under_umask_zero() {
 	assert_eq!(mode(dir.parent().unwrap()), 0o700);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn autostart_rejects_other_writable_existing_directories_without_chmod() {
 	for kind in ["service", "quadlet"] {
@@ -94,6 +96,7 @@ fn explicit_export_warns_for_shared_directory_and_keeps_its_mode() {
 	}
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn autostart_rejects_a_directory_owned_by_another_uid() {
 	for (kind, relative) in [
@@ -131,6 +134,7 @@ fn autostart_rejects_a_directory_owned_by_another_uid() {
 	}
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn autostart_warns_but_installs_into_a_group_writable_directory() {
 	// Umask 002 makes this the ordinary mode of a home directory on Debian,
@@ -156,4 +160,22 @@ fn autostart_warns_but_installs_into_a_group_writable_directory() {
 			assert_eq!(mode(&dir), bits);
 		}
 	}
+}
+
+/// On a host that is not Linux, autostart refuses before it writes a directory
+/// or a unit, and says so in the same words as before.
+#[cfg(target_os = "macos")]
+#[test]
+fn autostart_refuses_on_macos_and_writes_nothing() {
+	let w = Workspace::new();
+	let out = w.install("service");
+	assert!(!out.status.success(), "{}", stderr(&out));
+	assert!(
+		stderr(&out).contains(
+			"autostart needs systemd and is available only on Linux; this host runs macos"
+		),
+		"{}",
+		stderr(&out)
+	);
+	assert!(!w.config.exists(), "nothing may be created on macOS");
 }

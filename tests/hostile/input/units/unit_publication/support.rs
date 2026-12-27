@@ -6,6 +6,9 @@ use std::process::{Command, Output};
 pub(super) struct Workspace {
 	pub root: tempfile::TempDir,
 	pub config: PathBuf,
+	/// The folder used as `PATH`: it holds a `systemctl` that always succeeds,
+	/// so autostart runs on any machine, with or without systemd.
+	bin: tempfile::TempDir,
 }
 
 impl Workspace {
@@ -17,12 +20,16 @@ impl Workspace {
 		)
 		.unwrap();
 		let config = root.path().join("config");
-		Self { root, config }
+		let bin = tempfile::tempdir().unwrap();
+		let systemctl = bin.path().join("systemctl");
+		fs::write(&systemctl, "#!/bin/sh\nexit 0\n").unwrap();
+		fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+		Self { root, config, bin }
 	}
 
 	pub fn run(&self, args: &[&str]) -> Output {
 		// Change umask only in the child; parallel tests keep their process state.
-		Command::new("sh")
+		Command::new("/bin/sh")
 			.args([
 				"-c",
 				"umask 000; exec \"$@\"",
@@ -30,6 +37,7 @@ impl Workspace {
 				env!("CARGO_BIN_EXE_podup"),
 			])
 			.current_dir(self.root.path())
+			.env("PATH", self.bin.path())
 			.env("XDG_CONFIG_HOME", &self.config)
 			.env("XDG_RUNTIME_DIR", self.root.path())
 			.env("HOME", self.root.path())

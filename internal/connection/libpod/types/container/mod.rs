@@ -10,8 +10,8 @@ pub use response::{
 	ContainerState, HealthState, HostBinding, NetworkSettings, TopResponse,
 };
 pub use spec::{
-	HealthCheckOnFailureAction, HealthConfig, LinuxBlockIO, LinuxCPU, LinuxDevice,
-	LinuxDeviceCgroup, LinuxMemory, LinuxPids, LinuxResources, LinuxThrottleDevice,
+	HealthCheckOnFailureAction, HealthConfig, IdMappingOptions, LinuxBlockIO, LinuxCPU,
+	LinuxDevice, LinuxDeviceCgroup, LinuxMemory, LinuxPids, LinuxResources, LinuxThrottleDevice,
 	LinuxWeightDevice, LogConfig, Mount, NamedVolume, Namespace, PerNetworkOptions, PortMapping,
 	Secret, SpecGenerator, Ulimit,
 };

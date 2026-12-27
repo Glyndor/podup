@@ -13,9 +13,7 @@ use crate::connection::libpod::client::{PodmanError, Result};
 mod socket;
 pub(in crate::connection::libpod::client) mod stream;
 
-#[cfg(all(test, unix))]
-#[path = "socket_tests.rs"]
-mod socket_tests;
+#[cfg(any(windows, test))]
+mod named_pipe;
 
-#[cfg(unix)]
 pub(crate) use socket::socket_error;

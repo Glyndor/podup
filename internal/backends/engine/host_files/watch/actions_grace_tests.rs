@@ -66,6 +66,7 @@ fn entry(file: &crate::compose::types::ComposeFile) -> super::super::RuleEntry {
 		mounts: std::sync::Arc::new(vec![]),
 		shape: super::super::placement::RuleShape::Directory,
 		uploads: Default::default(),
+		refused_removals: Default::default(),
 	}
 }
 

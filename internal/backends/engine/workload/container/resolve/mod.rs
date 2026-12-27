@@ -1,5 +1,6 @@
 //! Name, path, link, and config-hash resolution for container creation.
 
+mod bind_machine;
 mod environment;
 mod hash;
 mod label_files;
@@ -9,6 +10,7 @@ mod signals;
 mod volumes;
 mod volumes_from;
 
+pub(crate) use bind_machine::translate_bind_sources;
 pub(crate) use environment::{effective_env, unresolved_env_keys};
 pub(crate) use hash::config_hash;
 pub(super) use signals::resolve_stop_signal;

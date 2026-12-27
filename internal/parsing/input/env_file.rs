@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::compose::types::EnvFileEntry;
 use crate::error::{ComposeError, Result};
+use crate::substitute::names;
 
 /// Load all `env_file` paths relative to `base_dir`.
 ///
@@ -76,7 +77,9 @@ fn load_env_file_entries_with(
 	let mut scope = project_vars.clone();
 	for (key, value) in service_env {
 		if let Some(value) = value {
-			scope.entry(key.clone()).or_insert_with(|| value.clone());
+			if names::get(&scope, key, names::IGNORE_CASE).is_none() {
+				names::put(&mut scope, key, value.clone(), names::IGNORE_CASE);
+			}
 		}
 	}
 	// One budget and one set of warned names for every value of every file in
@@ -104,8 +107,13 @@ fn load_env_file_entries_with(
 		}
 
 		let abs = base_dir.join(entry.path());
-		let content = match crate::filesystem::read_to_string_capped(&abs) {
-			Ok(c) => c,
+		let content = match crate::filesystem::read_capped(&abs) {
+			Ok(bytes) => crate::text_encoding::decode_env(bytes).map_err(|problem| {
+				ComposeError::EnvFile(format!(
+					"env file {}: {problem}",
+					crate::error::sanitize_name(&abs.display().to_string())
+				))
+			})?,
 			Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
 				if entry.required() {
 					return Err(ComposeError::FileNotFound(abs.display().to_string()));
@@ -141,7 +149,9 @@ fn load_env_file_entries_with(
 			} else {
 				crate::substitute::substitute_budgeted(&value, &scope, &mut spent, &mut warned)?
 			};
-			scope.entry(key.clone()).or_insert_with(|| value.clone());
+			if names::get(&scope, &key, names::IGNORE_CASE).is_none() {
+				names::put(&mut scope, &key, value.clone(), names::IGNORE_CASE);
+			}
 			result.insert(key, value);
 		}
 	}

@@ -70,10 +70,17 @@ pre_start:
 	super::anchor::anchor_service(&mut service, source);
 	let value = serde_yaml::to_value(&service).unwrap();
 	let step = &value["pre_start"][0];
-	let build = source.join("./init").to_string_lossy().into_owned();
+	// Expected through the same join the anchor uses: `/source/./init` on Posix,
+	// `\source\init` on Windows.
+	let style = crate::parsing::input::host_path::PathStyle::host();
+	let dir = source.to_string_lossy().into_owned();
+	let build = crate::parsing::input::host_path::join_anchor(&dir, "./init", style);
 	assert_eq!(step["build"].as_str(), Some(build.as_str()));
-	let env = source.join("init.env").to_string_lossy().into_owned();
+	let env = crate::parsing::input::host_path::join_anchor(&dir, "init.env", style);
 	assert_eq!(step["env_file"].as_str(), Some(env.as_str()));
-	let volume = format!("{}:/seed", source.join("./seed").display());
+	let volume = format!(
+		"{}:/seed",
+		crate::parsing::input::host_path::join_anchor(&dir, "./seed", style)
+	);
 	assert_eq!(step["volumes"][0].as_str(), Some(volume.as_str()));
 }

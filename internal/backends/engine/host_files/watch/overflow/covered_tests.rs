@@ -9,11 +9,13 @@ use std::sync::{Arc, Mutex};
 
 use crate::engine::Engine;
 
+use super::super::RuleEntry;
 use super::overflow_tests::{
-	assert_one_upload_and_restart_each, dispatch_change, exec_argvs, exec_targets,
-	fake_with_listing, listing_of, requests_to, restart_rule, rule, scaled_file,
+	exec_argvs, exec_targets, fake_with_failing_exec, fake_with_listing, listing_of, rule,
 };
-use super::RuleEntry;
+use super::scaled_tests::{
+	assert_one_upload_and_restart_each, dispatch_change, requests_to, restart_rule, scaled_file,
+};
 
 /// Scale two, `web-2` stopped at the start: the running `web-1` is recreated
 /// under the same name with a new id. One change reaches it once.
@@ -136,7 +138,7 @@ async fn the_no_running_replica_warning_follows_the_placeholder_cover() {
 	// Nothing runs: the one placeholder covers nothing and warns once for both paths.
 	*listing.lock().unwrap() = "[]".to_string();
 	let rules = engine.per_replica(rule(&src), service).await;
-	let mut state = super::WatchState {
+	let mut state = super::super::WatchState {
 		ensured: HashSet::new(),
 		legacy_ignored_warned: HashSet::new(),
 		legacy_included_warned: HashSet::new(),
@@ -244,5 +246,45 @@ async fn a_replica_not_recreated_keeps_its_record_across_batches() {
 	assert!(
 		targets[0].contains("/containers/proj-web-1/exec"),
 		"{targets:?}"
+	);
+}
+
+/// An event for a path whose removal the container refused tries that removal
+/// again, and the overflow after it tries it once more.
+#[tokio::test]
+async fn a_change_to_a_refused_path_tries_its_removal_again() {
+	let dir = tempfile::tempdir().unwrap();
+	let src = dir.path().canonicalize().unwrap().join("src");
+	fs::create_dir(&src).unwrap();
+	fs::write(src.join("old.py"), b"print(1)").unwrap();
+	let fake = fake_with_failing_exec();
+	let engine = Engine::with_base_dir(fake.client(), "proj".into(), dir.path().to_path_buf());
+	let rules = vec![rule(&src)];
+	let mut ensured = HashSet::new();
+	engine.sync_all(&rules, &mut ensured, "initial sync").await;
+
+	fs::remove_file(src.join("old.py")).unwrap();
+	let first = AtomicBool::new(true);
+	engine
+		.recover_from_overflow(&first, &rules, &mut ensured)
+		.await;
+
+	let file = crate::parse_str("services:\n  web:\n    image: alpine:latest\n").unwrap();
+	let event = engine
+		.dispatch_action(&file, &src.join("old.py"), &rules[0], &mut ensured, false)
+		.await;
+	assert!(event.is_err(), "the container still refuses the removal");
+
+	let second = AtomicBool::new(true);
+	engine
+		.recover_from_overflow(&second, &rules, &mut ensured)
+		.await;
+	let removals = exec_argvs(&fake)
+		.into_iter()
+		.filter(|argv| argv.first().map(String::as_str) == Some("rm"))
+		.count();
+	assert_eq!(
+		removals, 3,
+		"the event and the overflow after it did not each try the removal"
 	);
 }

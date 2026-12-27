@@ -47,6 +47,7 @@ fn restart_entry(root: &std::path::Path) -> RuleEntry {
 		mounts: Arc::new(Vec::new()),
 		shape: RuleShape::Directory,
 		uploads: Default::default(),
+		refused_removals: Default::default(),
 	}
 }
 

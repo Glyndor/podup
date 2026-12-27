@@ -20,6 +20,7 @@ use super::super::is_remote_context;
 use super::super::names::fold_dockerfile_folder;
 use super::super::{BodyPlan, Engine};
 use super::stream::ContextSource;
+use crate::host_path::{dockerfile_name_in_context, PathStyle};
 
 /// What the request body carries, plus the companion values needed
 /// to build it: the resolved Dockerfile name and the in-tar build
@@ -127,7 +128,24 @@ pub(in crate::backends::engine) fn plan_build(
 				}
 				None => "Dockerfile".to_string(),
 			};
-			if dockerfile_leaves_context(&context_path, &df) {
+			// On Windows the name is read as a Windows path: backslash separators, `.` and
+			// `..` folded, an absolute name read from the context when it lies inside.
+			let windows_name = match PathStyle::host() {
+				PathStyle::Windows => Some(dockerfile_name_in_context(
+					&context_path.to_string_lossy(),
+					&df,
+				)),
+				PathStyle::Posix => None,
+			};
+			let (df, leaves) = match windows_name {
+				Some(Some(inside)) => (inside, false),
+				Some(None) => (df, true),
+				None => {
+					let leaves = dockerfile_leaves_context(&context_path, &df);
+					(df, leaves)
+				}
+			};
+			if leaves {
 				// A Dockerfile outside the context never reaches the daemon
 				// on its own: the `dockerfile` parameter is resolved against
 				// the extracted context, where a path that leaves it is not
@@ -153,6 +171,17 @@ pub(in crate::backends::engine) fn plan_build(
 			} else {
 				// The name is taken relative to the context, as the tar holds
 				// the file, so the daemon finds the Dockerfile under that name.
+				let path = context_path.join(&df);
+				if !path.is_file() {
+					return Err(ComposeError::BuildContext {
+						service: service_name.to_string(),
+						path: path.display().to_string(),
+						source: std::io::Error::new(
+							std::io::ErrorKind::NotFound,
+							"no such Dockerfile in the build context",
+						),
+					});
+				}
 				let df = normalize_dockerfile_name(&context_path, &df);
 				(ContextSource::Dockerfile(df.clone()), df)
 			}

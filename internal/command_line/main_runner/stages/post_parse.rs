@@ -192,8 +192,7 @@ pub(crate) fn run_generate(
 	podup::retain_active_profiles(&mut filtered, &cli.profile);
 	// Absolute base dir so a `.build` unit's context resolves under the compose
 	// file, not the unit directory the systemd generator would otherwise use.
-	let canonical_base_dir =
-		std::fs::canonicalize(base_dir).unwrap_or_else(|_| base_dir.to_path_buf());
+	let canonical_base_dir = podup::shown_path(base_dir);
 	crate::main_runner::generate::write_quadlet(
 		&filtered,
 		project,

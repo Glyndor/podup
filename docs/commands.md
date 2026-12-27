@@ -21,7 +21,7 @@ podup [GLOBAL OPTIONS] <COMMAND> [COMMAND OPTIONS] [SERVICE...]
 | `--ansi <WHEN>` | | Colour output: `auto`, `always` or `never`. `--ansi always` forces colour even into a pipe or file and overrides `NO_COLOR`; `--ansi auto` honours `NO_COLOR` and TTY detection. |
 | `--env-file <PATH>` | | Env file(s) for interpolation. External extends chains retain the root compose file's resolved env paths. Repeatable; later files win. A relative path is read from the working directory, not the compose file's. Replaces `.env` rather than adding to it. Process environment takes precedence. `COMPOSE_ENV_FILES` (comma-separated) is the same list. A value in an env file can refer to the process environment and to the keys before it (`B=${A} World`, `${X:-fallback}`); a single-quoted value stays literal. `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR`, `COMPOSE_PROJECT_NAME` and `COMPOSE_PROFILES` can be set in these files too: a flag wins over the process environment, and that over the file. The variables it defines interpolate the compose file and the `env_file:` entries of the services, and a bare `environment:` key takes its value from them; they are not added to the environment of a `run` container. |
 | `--no-warn` | | Suppress the advisory warnings: the client-address notice for published ports and the notes about what rootless Podman cannot honour. It does not silence the security warnings, which `up`, `create`, `run`, `exec`, `config`, `generate quadlet` and the rest print on every run: host namespaces and privilege (`network_mode: host`, `privileged: true`, `pid`/`ipc`/`uts`/`cgroup: host`, `userns_mode: host`, and a `container:` or `service:` namespace shared with another container) and a port published on every interface. `config` honours the switch like `up`. |
-| `--dry-run` | | Show what a command would do and change nothing: no request that is not a read reaches Podman, and nothing is written on the host. The commands that only read (`ps`, `config`, `ls`, `images`, `volumes`, `audit`, `version`, `port`, `logs`, `events`, `egress events`, `stats`, `generate quadlet` to stdout, `autostart status`) run as usual, and `autostart install` prints the unit and the actions it would run. Every other command refuses with an error that names it and exits 2, before it touches anything, rather than ignoring the flag. A `--dry-run` written after the command of `run` or `exec` belongs to that command, so podup refuses it instead of running; put the flag before the command name. |
+| `--dry-run` | | Show what a command would do and change nothing: no request that is not a read reaches Podman, and nothing is written on the host. The commands that only read (`ps`, `config`, `ls`, `images`, `volumes`, `audit`, `version`, `port`, `logs`, `events`, `egress events`, `stats`, `generate quadlet` to stdout, `autostart status`) run as usual, and `autostart install` prints the unit and the actions it would run, on Linux only (elsewhere it refuses, as `autostart` describes). Every other command refuses with an error that names it and exits 2, before it touches anything, rather than ignoring the flag. A `--dry-run` written after the command of `run` or `exec` belongs to that command, so podup refuses it instead of running; put the flag before the command name. |
 | `-h, --help` | | Per-command help, including inherited global options. `help [COMMAND]` shows command-specific help without those global options. |
 | `-V, --version` | | Print `podup version vX.Y.Z`. Same as `podup version`. |
 
@@ -167,6 +167,8 @@ Build or rebuild service images (optionally only the named services).
 | `--with-dependencies` | Also build the services the named ones depend on, transitively. | off |
 
 Build progress goes to stderr. A terminal board shows each image's step and recent output; failure prints the full stream. `up --build` shares that board. Other stderr sinks receive stream lines prefixed by image tag. Image IDs go to non-terminal stdout only.
+
+On Windows every file and folder of the build context is sent as executable (mode `0755`), because a Windows file has no executable bit to send; a script copied with `COPY` runs in the image without a `chmod`. `COPY --chmod=` sets an exact mode. On Linux and macOS the real mode is sent. A script saved with CRLF line endings still fails, with `not found`, because its first line ends in a carriage return: save it with LF line endings.
 
 podup writes no label of its own on the images it builds: a container started from such an image would inherit the label and could be taken for a container of the project. Images built by an earlier podup keep the labels they were built with. The intermediate stage images of a multi-stage build are untagged and unlabelled, so they are reclaimed as dangling images by `podman image prune`, and `podman image prune --filter label=podup.project=<project>` no longer reclaims them.
 
@@ -344,7 +346,7 @@ Execute a command in a running service container.
 | `-T, --no-tty` (alias `--no-TTY`) | Disable pseudo-TTY allocation. | off |
 | `--index <N>` | Target this replica (1-based) of a scaled service. | 1 |
 
-`podup exec db psql` is interactive when stdin and stdout are terminals. `-T` disables TTY allocation; there are no `-i`/`-t` flags. Pipes and redirects use ordinary streams.
+`podup exec db psql` is interactive when stdin and stdout are terminals. `-T` disables TTY allocation; there are no `-i`/`-t` flags. Pipes and redirects use ordinary streams. On Windows the end of a piped input is passed to the command as the end of its input, so `echo hello | podup exec -T app cat` ends when the input ends. This works when podup talks to `podman machine` through its named pipe in message mode, which is the default; on a pipe in byte mode podup logs at debug level that the end cannot be signalled, and a command that reads to the end then keeps waiting.
 
 Standard input is a separate matter from the pseudo-terminal: a pipe or a redirected file is sent to the command, which then sees the end of that input when the file is exhausted. A terminal is not sent on a non-interactive session, so a command started that way reads an empty input rather than waiting for the operator.
 
@@ -363,6 +365,8 @@ Copy files between a container and the host. Use `SERVICE:PATH` for the containe
 | `--index <N>` | Target this replica (1-based) of a scaled service. | 1 |
 | `-L, --follow-link` | Follow symlinks in the host source before copying into the container. | off |
 | `-a, --archive` | Accepted for compatibility (no effect under rootless Podman). | off |
+
+On Windows every file and folder copied into a container is sent as executable (mode `0755`), as in `build`. A container-to-host copy to Windows refuses names Windows cannot hold; see [`cp` names on Windows](commands-reference.md#cp-names-on-windows).
 
 ### `attach <SERVICE>`
 Attach to a service container's output (stdout/stderr), streaming it until the container exits or you detach. Output only; stdin is never attached.
@@ -412,7 +416,8 @@ Commit a service container's current state to a new image reference.
 | Flag | Description | Default |
 |---|---|---|
 | `--index <N>` | Select a replica (1-based) of a scaled service. | 1 |
-| `-m, --message <MSG>` | Commit message recorded on the image. | none |
+| `-m, --message <MSG>` | Commit message recorded on the image. The image is written in the docker format, the only one that records a message. An empty message counts as none. | none |
+| `--format <FORMAT>` | Image format, `oci` or `docker`. With `--message` it defaults to `docker`; `--format oci` with `--message` is refused before Podman is called. | Podman's default (`oci`) |
 | `-a, --author <AUTHOR>` | Author recorded on the image. | none |
 | `-c, --change <INSTRUCTION>` | Apply a Dockerfile instruction to the created image. Repeatable. | none |
 | `-p, --pause [<BOOL>]` | Pause the container during commit for a consistent snapshot. `--pause=false` snapshots it live. | **on** |

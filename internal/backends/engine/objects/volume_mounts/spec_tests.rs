@@ -130,3 +130,56 @@ fn unix_volume_split_is_unchanged() {
 	assert!(is_bind_source("./rel"));
 	assert!(is_bind_source("~/home"));
 }
+
+#[test]
+fn one_letter_volume_is_a_volume_when_no_drive_reading_fits() {
+	// Volume `v` on `/data`, on every platform: the same text as Linux reads it.
+	let (mount, named) = parse_volume_string("v:/data").unwrap();
+	assert!(mount.is_none());
+	let named = named.expect("a named volume");
+	assert_eq!((named.name.as_str(), named.dest.as_str()), ("v", "/data"));
+
+	let (mount, named) = parse_volume_string("v:/data:ro").unwrap();
+	assert!(mount.is_none());
+	let named = named.expect("a named volume");
+	assert_eq!(named.name, "v");
+	assert_eq!(named.dest, "/data");
+	assert_eq!(named.options, vec!["ro"]);
+}
+
+#[test]
+fn drive_with_a_backslash_is_a_bind_with_a_destination() {
+	let (mount, named) = parse_volume_string(r"C:\work:/data").unwrap();
+	assert!(named.is_none());
+	let mount = mount.expect("a bind mount");
+	assert_eq!(mount.source.as_deref(), Some(r"C:\work"));
+	assert_eq!(mount.destination, "/data");
+
+	let (mount, _) = parse_volume_string(r"C:\work:/data:ro").unwrap();
+	let mount = mount.expect("a bind mount");
+	assert_eq!(mount.source.as_deref(), Some(r"C:\work"));
+	assert_eq!(mount.options, vec!["ro"]);
+}
+
+#[test]
+fn drive_with_forward_slashes_is_a_bind_when_the_destination_is_absolute() {
+	let (mount, named) = parse_volume_string("C:/work:/data").unwrap();
+	assert!(named.is_none());
+	assert_eq!(mount.unwrap().source.as_deref(), Some("C:/work"));
+	// A one-letter name with an absolute destination is read as the drive.
+	let (mount, _) = parse_volume_string("c:/x:/y").unwrap();
+	assert_eq!(mount.unwrap().source.as_deref(), Some("c:/x"));
+}
+
+#[test]
+fn verbatim_drive_prefix_is_a_drive_too() {
+	let (mount, named) = parse_volume_string(r"\\?\C:\work:/data").unwrap();
+	assert!(named.is_none());
+	assert_eq!(mount.unwrap().source.as_deref(), Some(r"\\?\C:\work"));
+}
+
+#[test]
+fn longer_volume_names_parse_as_before() {
+	let (_, named) = parse_volume_string("vol:/data").unwrap();
+	assert_eq!(named.unwrap().name, "vol");
+}

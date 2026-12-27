@@ -44,6 +44,7 @@ fn entry(
 		mounts: Arc::new(Vec::new()),
 		shape: RuleShape::Directory,
 		uploads: Default::default(),
+		refused_removals: Default::default(),
 	}
 }
 

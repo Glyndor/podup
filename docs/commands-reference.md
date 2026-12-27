@@ -91,6 +91,15 @@ Removing a `schedule` entry and generating again does not delete the old `<proje
 
 Each entry that is not exported gets a warning that names the job, the position and the reason, and no unit. With `x-podman-pod: true` no job is exported, because a job is not part of the pod.
 
+### `cp` names on Windows
+A container-to-host `cp` on Windows refuses an archive entry it cannot write under its own name, names it in the error and writes nothing for it, so no data is hidden in another file. The copy then exits with an error. A name is refused when a part of its path:
+
+- contains one of `: < > " | ? * \` or a control character, so `app.log:notes` and `C:x` are refused;
+- ends in a dot or a space;
+- is a reserved device name, `CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9` or `LPT0` to `LPT9`, with or without an extension.
+
+Two names that differ only in case are one file on Windows, so the second one is refused. Nothing is renamed. A single file copied to a name you choose (`podup cp app:/dir/a:b out.txt`) is not affected, because the name in the container is not used. Linux and macOS copy all of these names as before.
+
 ## Watch
 
 ### `watch`
@@ -270,7 +279,7 @@ Replace the running binary with the latest signed release. Available on direct-b
 The signed manifest and selected digest are verified before replacement. The post-install version test attempts rollback on mismatch. See [self-update.md](self-update.md) for freshness limits and verification.
 
 ### `autostart` (alias `boot`)
-Manage a boot-time autostart unit for this compose project: rootless, user-scope `systemctl --user` (enable lingering with `loginctl enable-linger`). The subcommand is `install`, `uninstall`, `status`, or `rebuild`; `--mode` and `--auto-update` belong to `install`. See the autostart guide for setup details.
+Manage a boot-time autostart unit for this compose project: rootless, user-scope `systemctl --user` (enable lingering with `loginctl enable-linger`). The subcommand is `install`, `uninstall`, `status`, or `rebuild`; `--mode` and `--auto-update` belong to `install`. It needs systemd, so `install` and `rebuild` run on Linux only: on Windows, macOS, or a Linux host without `systemctl`, they exit 1 before writing anything. `install --dry-run` prints the units without systemd on a Linux host without `systemctl`; it is refused on Windows and macOS. `status` reports that autostart is not supported there and lists the files an earlier version left; `uninstall` removes them. See the autostart guide for setup details.
 
 | Subcommand | Description |
 |---|---|
@@ -284,7 +293,7 @@ Manage a boot-time autostart unit for this compose project: rootless, user-scope
 | `--mode <MODE>` | Backend: `service`, `quadlet` or `start`; see the autostart guide for prerequisites. | `service` |
 | `--no-start` | Service/start: do not enable or start. Quadlet: still build and write boot wiring, but do not start containers. | off |
 | `--auto-update <FREQ>` | Service-only timer running `podup up -d` hourly, daily or weekly. | none |
-| `--dry-run` | Print what would be written and run; change nothing. | off |
+| `--dry-run` | Print what would be written and run; change nothing. Linux only, like `install`. | off |
 
 ### `version`
 Print version information. `podup --version` prints the same.
@@ -343,6 +352,8 @@ A container's `post_start` hooks run in order and share one budget: its effectiv
 A container's `pre_stop` hooks share one budget before it is stopped, restarted or torn down: the stop deadline (the effective stop grace plus 30 seconds) for `stop` and `down`, and the restart deadline (the same, but never less than `PODUP_SOCKET_TIMEOUT`) for `restart` and the cascade of `up`. Each hook receives the remaining budget; a hook reached after exhaustion is skipped with a warning. A running hook that exceeds the budget is abandoned with a warning. The following stop or restart request receives its own full deadline, and removal still proceeds after a failed teardown stop. A grace of `-1` leaves the hooks and request uncapped.
 
 ## Environment
+
+Env files (`.env` and `--env-file`) must be UTF-8. A `.env` that is not, such as a UTF-16 file that Windows PowerShell 5.1 writes with `>`, stops the command with an error that names the file and the line of the first bad byte; a missing `.env` is not an error. Save the file as UTF-8. A UTF-16 compose file with a byte order mark is read as it is, and a compose file that is in another encoding is refused with the same advice. To write a resolved file that podup reads back from Windows PowerShell 5.1, use `podup config | Out-File -Encoding utf8 resolved.yaml`.
 
 ### Compose and connection
 
@@ -456,7 +467,7 @@ These flags parse and are validated, so a script written against docker compose 
 | `143` | SIGTERM ended the command. |
 | other | `run` and attached `exec` propagate the command's own exit code verbatim; `wait` waits concurrently and returns the code of the last container to finish, including zero (Docker Compose v2.40.3 policy). `up --abort-on-container-exit` does the same with the first container to exit, and `up --abort-on-container-failure` with the first one to exit non-zero; `up --exit-code-from SERVICE` does the same with the named service. |
 
-Attached `up` with named services follows only those services unless `--attach-dependencies` is given; abort conditions apply to the followed services. Attached `up` returns 1 if logs end while a container still runs. Abort/exit-code-from returns 1 with the service name if the exit status cannot be read, after attempting to stop the project. Abort/exit-code-from/abort-on-container-failure stops other containers and leaves them available for later up/down. SIGINT and SIGTERM both return 130 after stopping the project. `up --watch` ended with Ctrl-C returns 0, as `watch` does: the watch loop handles the interrupt itself and leaves the project running.
+Attached `up` with named services follows only those services unless `--attach-dependencies` is given; abort conditions apply to the followed services. Attached `up` returns 1 if logs end while a container still runs. Abort/exit-code-from returns 1 with the service name if the exit status cannot be read, after attempting to stop the project. Abort/exit-code-from/abort-on-container-failure stops other containers and leaves them available for later up/down. SIGINT and SIGTERM both return 130 after stopping the project. `up --watch` ended with Ctrl-C returns 0, as `watch` does: the watch loop handles the interrupt itself and leaves the project running. On Windows Ctrl-C and Ctrl-Break stop an attached `up` the same way, and so do closing the console window, logging off and shutting down: Windows gives podup only a few seconds after a close, logoff or shutdown event, so a container with a long grace period may not finish stopping before Windows ends the process.
 
 `stats --format json` differs from docker on purpose. JSON uses numeric CPU fields and separate I/O counters; Docker-formatted string consumers need adapting.
 

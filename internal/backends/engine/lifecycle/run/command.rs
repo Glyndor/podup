@@ -48,8 +48,10 @@ impl Engine {
 	/// the output, and the run ends with the container's own result. A signal
 	/// still not delivered when the container's result is known ends the run with
 	/// 130 for SIGINT or 143 for SIGTERM, unless the run itself failed, which keeps
-	/// its own error. A signal that arrives during the cleanup is not passed on
-	/// and does not change the result.
+	/// its own error. A signal that arrives during the cleanup is not passed on.
+	/// It is not read before the run releases its claim on signals, so it ends the
+	/// process with 130 or 143 after the cleanup has been done, in place of the
+	/// run's result.
 	///
 	/// A signal that arrives while the container is being created, and the create
 	/// fails, prints the create's error and ends the run with the signal's status,

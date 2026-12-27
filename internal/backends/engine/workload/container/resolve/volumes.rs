@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use crate::host_path::{windows_bind_source, PathStyle};
+
 use crate::compose::types::ComposeFile;
 use crate::error::{ComposeError, Result};
 
@@ -55,6 +57,20 @@ pub(in crate::backends::engine::workload::container) fn default_volume_name(
 /// path absolute against the project base directory. Absolute paths (including
 /// staged secret/config files) are returned unchanged.
 pub(crate) fn resolve_bind_source(src: &str, base_dir: &Path) -> String {
+	match PathStyle::host() {
+		PathStyle::Windows => windows_bind_source(
+			src,
+			&base_dir.to_string_lossy(),
+			home_dir()
+				.map(|h| h.to_string_lossy().into_owned())
+				.as_deref(),
+		),
+		PathStyle::Posix => posix_bind_source(src, base_dir),
+	}
+}
+
+/// [`resolve_bind_source`] for Linux and macOS paths.
+fn posix_bind_source(src: &str, base_dir: &Path) -> String {
 	if src.is_empty() {
 		return src.to_string();
 	}

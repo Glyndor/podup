@@ -61,6 +61,26 @@ pub(in crate::backends::engine) fn append_pinned_file<W: std::io::Write>(
 	append_exact(tar, name, &metadata, file)
 }
 
+/// Whether the host gives files Unix permission bits.
+pub(in crate::backends::engine) const HOST_HAS_UNIX_MODES: bool = cfg!(unix);
+
+/// Fill `header` from the metadata of a host file or folder.
+///
+/// A host with Unix modes sends the real mode. A host without them (Windows)
+/// has no executable bit to send, and `tar` would write 0644: a script copied
+/// into an image would then fail with "Permission denied". Such a host sends
+/// 0755 for every file and folder.
+pub(in crate::backends::engine) fn set_host_metadata(
+	header: &mut tar::Header,
+	metadata: &std::fs::Metadata,
+	has_unix_modes: bool,
+) {
+	header.set_metadata(metadata);
+	if !has_unix_modes {
+		header.set_mode(0o755);
+	}
+}
+
 fn append_exact<W: std::io::Write, R: std::io::Read>(
 	tar: &mut tar::Builder<W>,
 	name: &std::path::Path,
@@ -69,7 +89,7 @@ fn append_exact<W: std::io::Write, R: std::io::Read>(
 ) -> std::io::Result<u64> {
 	let size = metadata.len();
 	let mut header = tar::Header::new_gnu();
-	header.set_metadata(metadata);
+	set_host_metadata(&mut header, metadata, HOST_HAS_UNIX_MODES);
 	header.set_size(size);
 	tar.append_data(&mut header, name, Exact(body.take(size)))?;
 	Ok(size)

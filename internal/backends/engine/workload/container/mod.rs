@@ -15,6 +15,7 @@ use crate::size;
 mod anon_volumes;
 mod fields;
 pub(in crate::backends::engine) mod host;
+mod id_range;
 mod image_healthcheck;
 mod inputs;
 mod oneoff;
@@ -24,6 +25,7 @@ mod slow_socket;
 mod spec;
 mod warnings;
 
+use resolve::translate_bind_sources;
 pub(crate) use resolve::{config_hash, effective_env, resolve_bind_source};
 use resolve::{resolve_stop_signal, resolve_volumes_from};
 pub(crate) use spec::{build_spec_generator, NamespaceInputs, SecurityInputs, SpecInputs};
@@ -214,16 +216,9 @@ impl Engine {
 		let native_secrets = self.build_native_secrets(service, file).await?;
 		ensure_required_bind_sources(service_name, service, &self.base_dir)?;
 		let (mut mounts, mut named_volumes) = build_mounts_all(service, &self.base_dir);
-		// Resolve relative bind sources against the project base directory (and
-		// expand a leading `~`) so they don't depend on Podman's working
-		// directory; absolute paths (incl. staged secrets/configs) are untouched.
-		for m in &mut mounts {
-			if m.mount_type == "bind" {
-				if let Some(src) = m.source.take() {
-					m.source = Some(resolve_bind_source(&src, &self.base_dir));
-				}
-			}
-		}
+		// Relative bind sources resolve against the project base directory and, on
+		// Windows, translate to the path inside the Podman machine.
+		translate_bind_sources(&mut mounts, service_name, &self.base_dir)?;
 		// Map each named-volume reference to the actual volume name created by
 		// create_volumes (project-prefixed, custom `name:`, or external).
 		for nv in &mut named_volumes {
@@ -531,7 +526,14 @@ impl Engine {
 			None
 		};
 		let created = self
-			.create_surviving_timeout(create_name, &spec, config_hash.as_deref(), image)
+			.create_with_id_range(
+				service_name,
+				service,
+				create_name,
+				&spec,
+				config_hash.as_deref(),
+				image,
+			)
 			.await
 			.map_err(ComposeError::Podman)?;
 		drop(keep_id_guard);

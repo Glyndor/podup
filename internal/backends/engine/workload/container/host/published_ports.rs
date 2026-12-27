@@ -23,7 +23,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Mutex;
 
 use crate::engine::Engine;
@@ -193,7 +193,7 @@ async fn pick(
 	explicit: &HashSet<(String, u16)>,
 	named: &HashSet<(String, u16)>,
 ) -> Result<u16> {
-	let addresses = probe_addresses(&port.host_ip)?;
+	let addresses = probe_addresses(&port.host_ip, ipv6_available().await)?;
 	let kept = previous.iter().find(|b| {
 		b.container_port == port.container_port
 			&& b.protocol == port.protocol
@@ -286,23 +286,50 @@ fn host_address(host_ip: &str) -> Result<IpAddr> {
 }
 
 /// The addresses a candidate port is probed on for an entry. An entry that names
-/// no host address is probed on the IPv4 wildcard and on the IPv4 loopback
-/// address: Windows and macOS let the wildcard bind while a loopback socket holds
-/// the same port, so a port taken on either one is taken.
-fn probe_addresses(host_ip: &str) -> Result<Vec<IpAddr>> {
-	let address = host_address(host_ip)?;
-	if host_ip.is_empty() {
-		return Ok(vec![address, IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+/// no host address, or the IPv4 wildcard, is probed on the wildcard and on the
+/// loopback address of each IP version: Windows and macOS let the wildcard bind
+/// while a loopback socket holds the same port, and a port held on `::1` alone is
+/// taken too. The IPv6 addresses are probed only when `ipv6` is set. An entry
+/// that names an address is probed on that address only.
+fn probe_addresses(host_ip: &str, ipv6: bool) -> Result<Vec<IpAddr>> {
+	if normalize_address(host_ip) != "0.0.0.0" {
+		return Ok(vec![host_address(host_ip)?]);
 	}
-	Ok(vec![address])
+	let mut addresses = vec![
+		IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+		IpAddr::V4(Ipv4Addr::LOCALHOST),
+	];
+	if ipv6 {
+		addresses.push(IpAddr::V6(Ipv6Addr::UNSPECIFIED));
+		addresses.push(IpAddr::V6(Ipv6Addr::LOCALHOST));
+	}
+	Ok(addresses)
 }
 
-/// Probe `port` on each of `addresses`. Busy on any of them makes the port busy;
-/// otherwise refused on any of them makes it refused.
+/// Whether this machine has IPv6: a socket can be bound on both the IPv6 wildcard
+/// and the IPv6 loopback address. A machine without it is probed on IPv4 only.
+async fn ipv6_available() -> bool {
+	for address in [Ipv6Addr::UNSPECIFIED, Ipv6Addr::LOCALHOST] {
+		let bound = tokio::net::TcpListener::bind(SocketAddr::new(IpAddr::V6(address), 0)).await;
+		if bound.is_err() {
+			return false;
+		}
+	}
+	true
+}
+
+/// Probe `port` of `protocol` on every one of `addresses`. A port taken on any of
+/// them is taken; a refusal on one is kept when none of them finds the port taken.
+/// An IPv6 address whose socket cannot be opened is not probed: a host without
+/// IPv6 does not hold the port.
 async fn probe_all(addresses: &[IpAddr], port: u16, protocol: &str) -> Result<Probe> {
 	let mut verdict = Probe::Free;
 	for address in addresses {
-		match probe_port(*address, port, protocol).await? {
+		let probed = match probe_port(*address, port, protocol).await {
+			Err(_) if address.is_ipv6() => continue,
+			other => other?,
+		};
+		match probed {
 			Probe::Busy => return Ok(Probe::Busy),
 			Probe::Refused => verdict = Probe::Refused,
 			Probe::Free => {}
@@ -367,5 +394,13 @@ pub(in crate::backends::engine::workload::container) mod tests;
 mod claims_tests;
 
 #[cfg(test)]
+#[path = "published_ports_range_tests.rs"]
+mod range_tests;
+
+#[cfg(test)]
 #[path = "published_ports_inspect_tests.rs"]
 mod inspect_tests;
+
+#[cfg(test)]
+#[path = "published_ports_probe_tests.rs"]
+mod probe_tests;

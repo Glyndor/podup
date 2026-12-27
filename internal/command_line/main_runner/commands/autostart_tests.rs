@@ -185,7 +185,7 @@ fn the_active_profiles_select_the_container_the_start_unit_names() {
 	assert_eq!(container, "proj-web-1");
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn uninstall_dispatch_recognises_a_lone_owned_pod_and_leaves_foreign_pods() {
 	use std::os::unix::fs::PermissionsExt;

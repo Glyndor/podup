@@ -169,6 +169,7 @@ pub(super) async fn dispatch_rest(
 			author,
 			pause,
 			change,
+			format,
 			index,
 		}) => {
 			engine
@@ -177,7 +178,8 @@ pub(super) async fn dispatch_rest(
 					&service,
 					&image,
 					index,
-					podup::CommitOptions::new(message, author, Some(pause), change),
+					podup::CommitOptions::new(message, author, Some(pause), change)
+						.with_format(format.map(CommitFormat::image)),
 				)
 				.await?
 		}

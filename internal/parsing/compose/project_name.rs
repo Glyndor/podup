@@ -149,7 +149,13 @@ pub(super) fn exposed_name(
 	let first = paths.first()?;
 	let vars_dir = project_dir.map_or_else(|| dir_of(first), Path::to_path_buf);
 	let vars = substitute::build_vars_with_env_files_strict(&vars_dir, env_files).ok()?;
-	if vars.get(PROJECT_NAME_VAR).is_some_and(|v| !v.is_empty()) {
+	if crate::substitute::names::get(
+		&vars,
+		PROJECT_NAME_VAR,
+		crate::substitute::names::IGNORE_CASE,
+	)
+	.is_some_and(|v| !v.is_empty())
+	{
 		return None;
 	}
 	// The load that follows reports the unset variables of `name:`; this read
@@ -161,7 +167,7 @@ pub(super) fn exposed_name(
 		let content = if is_stdin(path) {
 			stdin.map(str::to_string)
 		} else {
-			crate::filesystem::read_to_string_capped(path).ok()
+			crate::filesystem::read_document_capped(path).ok()
 		};
 		let raw = content
 			.and_then(|c| merge::interpolated_value(&c, None).ok())

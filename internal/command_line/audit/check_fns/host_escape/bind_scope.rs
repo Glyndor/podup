@@ -5,9 +5,7 @@ use std::path::Path;
 
 use podup::compose::types::{VolumeMount, VolumeType};
 
-use super::super::super::check_sensitive_bind::{
-	has_windows_drive_prefix, is_short_bind_source, split_short_volume_spec,
-};
+use super::super::super::check_sensitive_bind::{is_short_bind_source, split_short_volume_spec};
 use super::super::super::HostContext;
 use super::host_paths::{canonical_form, fold, resolve};
 use super::{finding, Finding};
@@ -114,7 +112,7 @@ fn relative_bind_source(mount: &VolumeMount) -> Option<&str> {
 		} => {
 			// A long-form bind names a host path, so a bare `data` is relative.
 			let absolute = src.starts_with(['/', '\\'])
-				|| has_windows_drive_prefix(src)
+				|| podup::has_drive_letter(src)
 				|| Path::new(src).is_absolute();
 			(!src.is_empty() && !absolute).then_some(src.as_str())
 		}

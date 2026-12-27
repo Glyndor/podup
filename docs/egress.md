@@ -208,6 +208,19 @@ the file does not resolve, is reported as `unknown`, not as safe. The generated
 proxies are not reported; their way out belongs to the service that declares
 them. `network_mode: none` is not reported.
 
+## The proxy's ID range
+
+The proxy runs as uid and gid 1000 and asks Podman for a block of 1024 IDs for
+its user namespace (`userns_mode: auto:size=1024`). When rootless Podman has no
+unused block left for it, podup creates the proxy with an explicit block of
+1024 IDs from your own range, picked by a stable hash of the container name, and
+prints a warning that names the service, the IDs it got and that another
+container may use the same IDs. A container that Podman has already given the
+whole range, such as one with `userns_mode: keep-id` and no size, is the usual
+cause. To stop the warning, give that container `keep-id:size=65536`, or remove
+it. A service you wrote with `userns_mode: auto…` gets no retry; its error names
+the same cause and the same fix.
+
 ## Image
 
 The proxy image reference is the constant `IMAGE` in

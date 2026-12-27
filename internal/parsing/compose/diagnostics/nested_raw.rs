@@ -169,7 +169,7 @@ fn dir_for_path(path: &Path) -> PathBuf {
 	if is_stdin(path) {
 		std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 	} else {
-		let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+		let abs = crate::host_path::shown_path(path);
 		abs.parent().unwrap_or(Path::new(".")).to_path_buf()
 	}
 }

@@ -184,3 +184,26 @@ fn anchors_secret_and_config_files() {
 		Some("/proj/sub/./conf.yml")
 	);
 }
+
+/// On Windows a short-form entry whose source starts with `.` is anchored to the
+/// folder with the Windows separator; a drive, a named volume and a parent
+/// reference are read the same way.
+#[test]
+fn a_windows_short_volume_source_is_anchored_with_backslashes() {
+	use super::anchor_short_volume_in;
+	use crate::host_path::PathStyle;
+	let win = PathStyle::Windows;
+	assert_eq!(
+		anchor_short_volume_in(r".\data:/data:ro", r"C:\app", win),
+		Some(r"C:\app\data:/data:ro".to_string())
+	);
+	assert_eq!(
+		anchor_short_volume_in(r"..\x:/y", r"C:\a\b", win),
+		Some(r"C:\a\x:/y".to_string())
+	);
+	assert_eq!(
+		anchor_short_volume_in(r"C:\work:/data", r"C:\app", win),
+		None
+	);
+	assert_eq!(anchor_short_volume_in("cache:/data", r"C:\app", win), None);
+}

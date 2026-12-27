@@ -12,8 +12,8 @@ pub(crate) use commands::{
 	PsArgs, PsFormat, RunArgs, UpArgs,
 };
 pub(crate) use types::{
-	AnsiMode, AuditFormat, AutostartCommands, AutostartMode, ConfigFormat, EgressCommands,
-	EventsFormat, GenerateCommands, OutputFormat, RmiScope,
+	AnsiMode, AuditFormat, AutostartCommands, AutostartMode, CommitFormat, ConfigFormat,
+	EgressCommands, EventsFormat, GenerateCommands, OutputFormat, RmiScope,
 };
 
 /// Help-screen colours.

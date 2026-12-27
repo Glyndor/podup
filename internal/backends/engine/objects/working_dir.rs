@@ -16,12 +16,19 @@ use crate::libpod::API_PREFIX;
 /// The label that records the directory a resource was created from.
 pub(in crate::backends::engine) const WORKING_DIR_LABEL: &str = "podup.working_dir";
 
+/// Whether two recorded directories name the same folder. A label written by an
+/// earlier version may carry the verbatim `\\?\` form; it compares equal to the
+/// plain one, so such a project is not taken for one created elsewhere.
+fn same_dir(recorded: &str, here: &str, style: crate::host_path::PathStyle) -> bool {
+	crate::host_path::plain_form(recorded, style) == crate::host_path::plain_form(here, style)
+}
+
 impl Engine {
 	/// The project directory as the label records it: canonical, so the same
 	/// directory reached through a symlink or with a trailing slash compares
 	/// equal, and lossless, so two directories never share one label.
 	pub(in crate::backends::engine) fn working_dir_label(&self) -> String {
-		let dir = std::fs::canonicalize(&self.base_dir).unwrap_or_else(|_| self.base_dir.clone());
+		let dir = crate::host_path::shown_path(&self.base_dir);
 		lossless(dir.as_os_str())
 	}
 
@@ -57,7 +64,7 @@ impl Engine {
 							== Some(self.project.as_str())
 					})
 					.find_map(|labels| labels.get(WORKING_DIR_LABEL).and_then(|v| v.as_str()))
-					.filter(|dir| *dir != here)
+					.filter(|dir| !same_dir(dir, &here, crate::host_path::PathStyle::host()))
 					.map(str::to_owned)
 			});
 			if elsewhere.is_some() {

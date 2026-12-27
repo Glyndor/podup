@@ -400,7 +400,7 @@ fn bind_source(mount: &VolumeMount) -> Option<(&str, bool)> {
 /// two agree on which colon is the separator. Duplicated here to keep
 /// the audit free of a dependency on the engine module.
 pub(super) fn split_short_volume_spec(s: &str) -> (&str, &str, &str) {
-	let scan_from = if has_windows_drive_prefix(s) { 2 } else { 0 };
+	let scan_from = podup::volume_drive_prefix_len(s);
 	let seps: Vec<usize> = s
 		.as_bytes()
 		.iter()
@@ -421,7 +421,7 @@ pub(super) fn split_short_volume_spec(s: &str) -> (&str, &str, &str) {
 /// Whether a short-form spec carries a `src:dst` separator. A spec with none
 /// is a single in-container path (an anonymous volume), not a host bind.
 fn spec_has_separator(s: &str) -> bool {
-	let scan_from = if has_windows_drive_prefix(s) { 2 } else { 0 };
+	let scan_from = podup::volume_drive_prefix_len(s);
 	s.bytes().skip(scan_from).any(|b| b == b':')
 }
 
@@ -433,14 +433,5 @@ pub(super) fn is_short_bind_source(src: &str) -> bool {
 	src.starts_with('/')
 		|| src.starts_with('.')
 		|| src.starts_with('~')
-		|| has_windows_drive_prefix(src)
-}
-
-/// Whether `s` begins with a Windows drive-letter prefix (`C:`), so the
-/// colon that follows is part of the path rather than a `src:dst`
-/// separator. Mirrors
-/// `internal/backends/engine/objects/volume_mounts/spec.rs::has_windows_drive_prefix`.
-pub(super) fn has_windows_drive_prefix(s: &str) -> bool {
-	let b = s.as_bytes();
-	b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+		|| podup::has_drive_letter(src)
 }

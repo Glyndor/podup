@@ -1,4 +1,5 @@
-use super::{commit_path, refuse_tar_to_tty, split_image_ref};
+use super::ImageFormat;
+use super::{commit_format, commit_path, present_message, refuse_tar_to_tty, split_image_ref};
 
 #[test]
 fn split_image_ref_defaults_tag() {
@@ -29,13 +30,13 @@ fn split_image_ref_rejects_empty_and_empty_repo() {
 #[test]
 fn commit_path_includes_pause_flag() {
 	// Pausing (docker default) yields a consistent snapshot.
-	let paused = commit_path("proj_web_1", "repo", "latest", true);
+	let paused = commit_path("proj_web_1", "repo", "latest", true, None);
 	assert!(paused.contains("container=proj_web_1"));
 	assert!(paused.contains("repo=repo"));
 	assert!(paused.contains("tag=latest"));
 	assert!(paused.contains("pause=true"));
 	// Opting out keeps the container live during commit.
-	let live = commit_path("proj_web_1", "repo", "latest", false);
+	let live = commit_path("proj_web_1", "repo", "latest", false, None);
 	assert!(live.contains("pause=false"));
 }
 
@@ -49,6 +50,7 @@ fn commit_remembers_the_credentials_of_the_repository() {
 		"usrQR1xx:pwG7xxxx@registry.example/team/img",
 		"1",
 		true,
+		None,
 	);
 	let shown =
 		crate::errors::redact::redact_urls_in_text("commit refused, the password was pwG7xxxx");
@@ -125,4 +127,78 @@ fn io_to_err_without_output_path_falls_back_to_plain_io() {
 		matches!(mapped, ComposeError::Io(_)),
 		"stdout sink must stay as ComposeError::Io, got {mapped:?}"
 	);
+}
+
+// Without a format the request names none, so Podman writes its own default.
+#[test]
+fn commit_path_sends_the_format_only_when_one_is_chosen() {
+	let none = commit_path("proj_web_1", "repo", "latest", true, None);
+	assert!(!none.contains("format="), "{none}");
+	let docker = commit_path(
+		"proj_web_1",
+		"repo",
+		"latest",
+		true,
+		Some(ImageFormat::Docker),
+	);
+	assert!(docker.ends_with("&format=docker"), "{docker}");
+	let oci = commit_path("proj_web_1", "repo", "latest", true, Some(ImageFormat::Oci));
+	assert!(oci.ends_with("&format=oci"), "{oci}");
+}
+
+// A message asks for docker; the other combinations send what was asked for.
+#[test]
+fn commit_format_asks_for_docker_when_there_is_a_message() {
+	assert_eq!(commit_format(false, None).unwrap(), None);
+	assert_eq!(
+		commit_format(true, None).unwrap(),
+		Some(ImageFormat::Docker)
+	);
+	assert_eq!(
+		commit_format(true, Some(ImageFormat::Docker)).unwrap(),
+		Some(ImageFormat::Docker)
+	);
+	assert_eq!(
+		commit_format(false, Some(ImageFormat::Oci)).unwrap(),
+		Some(ImageFormat::Oci)
+	);
+	assert_eq!(
+		commit_format(false, Some(ImageFormat::Docker)).unwrap(),
+		Some(ImageFormat::Docker)
+	);
+}
+
+// `oci` cannot record a message: the refusal names podup's own options.
+#[test]
+fn commit_format_refuses_oci_with_a_message() {
+	let err = commit_format(true, Some(ImageFormat::Oci)).expect_err("oci with a message");
+	let msg = err.to_string();
+	assert!(
+		msg.contains("--format oci") && msg.contains("--message"),
+		"{msg}"
+	);
+	assert!(!msg.contains("-f docker"), "{msg}");
+}
+
+// An empty message is no message: no comment, no forced docker format.
+#[test]
+fn an_empty_message_counts_as_none() {
+	assert_eq!(present_message(Some("")), None);
+	assert_eq!(present_message(None), None);
+	assert_eq!(
+		present_message(Some("before the migration")),
+		Some("before the migration")
+	);
+	assert_eq!(
+		commit_format(present_message(Some("")).is_some(), None).unwrap(),
+		None
+	);
+	assert!(commit_format(present_message(Some("")).is_some(), Some(ImageFormat::Oci)).is_ok());
+}
+
+// Spaces and non-ASCII letters reach Podman percent-encoded.
+#[test]
+fn a_message_is_percent_encoded() {
+	let encoded = crate::libpod::urlencoded("before the migration é");
+	assert_eq!(encoded, "before%20the%20migration%20%C3%A9");
 }

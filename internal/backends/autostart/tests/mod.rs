@@ -37,6 +37,10 @@ pub(super) struct FakeCtl {
 	/// that reads the code pass here and fail in production.
 	show_load_state: String,
 	fail: bool,
+	/// The OS the fake host reports. Linux by default, so the Linux tests run as before.
+	os: &'static str,
+	/// Whether the fake host has `systemctl` on its `PATH`.
+	systemctl_found: bool,
 }
 
 impl FakeCtl {
@@ -50,6 +54,8 @@ impl FakeCtl {
 			is_active_code: 0,
 			show_load_state: "LoadState=loaded\n".to_string(),
 			fail: false,
+			os: "linux",
+			systemctl_found: true,
 		}
 	}
 
@@ -103,6 +109,14 @@ impl SystemCtl for FakeCtl {
 			.push(args.iter().map(|s| s.to_string()).collect());
 		Ok(out(0, &self.linger))
 	}
+
+	fn os(&self) -> &str {
+		self.os
+	}
+
+	fn systemctl_found(&self) -> bool {
+		self.systemctl_found
+	}
 }
 
 pub(super) fn opts(dir: &Path, project: &str, dry_run: bool, no_start: bool) -> InstallOptions {
@@ -153,6 +167,7 @@ pub(super) fn with_env<R>(f: impl FnOnce(&Path) -> R) -> R {
 
 mod auto_update;
 mod install;
+mod platform;
 mod status;
 mod uninstall;
 mod unit_dir_pipe;

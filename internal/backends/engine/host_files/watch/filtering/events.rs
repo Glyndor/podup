@@ -9,7 +9,7 @@
 //! `Engine::sync_all` runs the initial sync, and the full resync after an
 //! overflow.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -18,13 +18,16 @@ use tokio::sync::Notify;
 use tracing::debug;
 
 use crate::backends::engine::host_files::watch::filtering::ignore_filter::RuleFilter;
+use crate::backends::engine::host_files::watch::filtering::replicas::{
+	running_replica_entries, running_replicas_in, template_covers_running,
+};
 use crate::backends::engine::host_files::watch::filtering::uploads::Uploads;
 use crate::backends::engine::host_files::watch::filtering::writeback::removal_guard;
 use crate::backends::engine::host_files::watch::placement::{
 	is_dispatch_event, plan_remove_placement, RuleShape,
 };
 use crate::backends::engine::host_files::watch::RuleEntry;
-use crate::compose::types::WatchAction;
+use crate::compose::types::{ComposeFile, WatchAction};
 use crate::engine::Engine;
 use tracing::{info, warn};
 
@@ -32,6 +35,15 @@ use tracing::{info, warn};
 /// [`should_enqueue`] filter has run. Matches the notify crate's own
 /// [`notify::Result`]; the watch loop just unwraps the same shape.
 pub(in crate::backends::engine::host_files::watch) type WatchEvent = notify::Result<notify::Event>;
+
+/// The containers of the project as one listing, or `None` when the listing
+/// failed.
+pub(in crate::backends::engine::host_files::watch) type ProjectListing =
+	Option<Vec<crate::libpod::types::container::ContainerListEntry>>;
+
+/// The `label` of the initial sync that a session runs at its start. A rule of
+/// that sync which reaches no container is named once for its service.
+pub(in crate::backends::engine::host_files::watch) const INITIAL_SYNC: &str = "initial sync";
 
 /// True when `res` should occupy a slot in the watch channel.
 ///
@@ -155,6 +167,28 @@ pub(in crate::backends::engine::host_files::watch) fn sync_op_for(
 	}
 }
 
+/// Forget the refused removals whose host path exists again. A recovery uploads
+/// every path it finds on the host, so a refusal of such a path no longer holds:
+/// a later deletion must be removed from the container. A path that cannot be
+/// checked keeps its refusal.
+fn forget_refusals_of_present_paths(rule_entries: &[RuleEntry]) {
+	for entry in rule_entries {
+		let refused: Vec<(String, PathBuf)> = match entry.refused_removals.lock() {
+			Ok(set) => set.iter().cloned().collect(),
+			Err(_) => continue,
+		};
+		let present: Vec<(String, PathBuf)> = refused
+			.into_iter()
+			.filter(|(_, path)| matches!(sync_op_for(path), Ok(SyncOp::Upload)))
+			.collect();
+		if let Ok(mut set) = entry.refused_removals.lock() {
+			for key in &present {
+				set.remove(key);
+			}
+		}
+	}
+}
+
 impl Engine {
 	/// Run the per-rule sync loop. Used both at startup and on an
 	/// overflow-driven resync; both paths run only the rules with
@@ -178,13 +212,15 @@ impl Engine {
 	/// unchanged. The overflow-recovery path appends these to its
 	/// not-recovered list so the summary can tell the operator which
 	/// rules were skipped silently by the earlier implementation.
-	pub(in crate::backends::engine::host_files::watch) async fn sync_all(
+	pub(in crate::backends::engine::host_files::watch) async fn sync_all_with(
 		&self,
 		rule_entries: &[RuleEntry],
 		ensured: &mut HashSet<(String, String)>,
 		label: &str,
+		listing: &ProjectListing,
 	) -> Vec<String> {
 		let mut failed: Vec<String> = Vec::new();
+		let mut unreached: HashSet<String> = HashSet::new();
 		for template in rule_entries {
 			if !template.rule.initial_sync {
 				continue;
@@ -206,8 +242,30 @@ impl Engine {
 			let targets = if template.running {
 				vec![template.clone()]
 			} else {
-				self.running_replica_entries(template).await
+				running_replica_entries(template, listing)
 			};
+			// Without a listing the replicas are unknown: the rule is named as failed,
+			// and the start does not claim that no container was reached.
+			if targets.is_empty()
+				&& listing.is_none()
+				&& !template.running
+				&& !template_covers_running(template)
+			{
+				failed.push(id);
+				continue;
+			}
+			// Nothing is copied for a service with no running replica. The start names it
+			// once, unless its own replicas are covered by other entries.
+			if targets.is_empty()
+				&& label == INITIAL_SYNC
+				&& !template_covers_running(template)
+				&& unreached.insert(template.service_name.clone())
+			{
+				warn!(
+					"{service}: no replica is running, so the initial sync reached no container; only changes made while one runs are synced",
+					service = template.service_name
+				);
+			}
 			// A placeholder that leaves out the replicas running at the start is covered by
 			// their own entries, which name a failure themselves.
 			let mut covered = !targets.is_empty() || template_covers_running(template);
@@ -217,7 +275,7 @@ impl Engine {
 				};
 				info!("{label} {} -> {target}", entry.abs_path.display());
 				match self
-					.sync_to_container(
+					.sync_to_container_with_refusals(
 						&entry.container_name,
 						&entry.abs_path,
 						&entry.abs_path,
@@ -227,6 +285,7 @@ impl Engine {
 						&entry.abs_path,
 						Some(&RuleFilter::for_rule(entry, &self.base_dir)),
 						&entry.uploads,
+						Some(entry.refused_removals.as_ref()),
 					)
 					.await
 				{
@@ -242,6 +301,19 @@ impl Engine {
 			}
 		}
 		failed
+	}
+
+	/// [`Self::sync_all_with`] with a listing of its own, for the tests.
+	#[cfg(all(test, unix))]
+	pub(in crate::backends::engine::host_files::watch) async fn sync_all(
+		&self,
+		rule_entries: &[RuleEntry],
+		ensured: &mut HashSet<(String, String)>,
+		label: &str,
+	) -> Vec<String> {
+		let listing = self.project_listing().await;
+		self.sync_all_with(rule_entries, ensured, label, &listing)
+			.await
 	}
 
 	/// Remember what one upload of `path` put into the container: `path` itself
@@ -299,8 +371,11 @@ impl Engine {
 		if !overflow.swap(false, std::sync::atomic::Ordering::SeqCst) {
 			return;
 		}
-		self.refresh_owners(rule_entries).await;
-		let failed = self.sync_all(rule_entries, ensured, "resync").await;
+		forget_refusals_of_present_paths(rule_entries);
+		let listing = self.refresh_owners(rule_entries).await;
+		let failed = self
+			.sync_all_with(rule_entries, ensured, "resync", &listing)
+			.await;
 		self.mirror_removals(rule_entries, ensured).await;
 		let unrecovered = Self::rules_not_recovered(rule_entries, &failed);
 		if unrecovered.is_empty() {
@@ -377,6 +452,15 @@ impl Engine {
 					if accepted.as_ref().is_some_and(|root| path.starts_with(root)) {
 						continue;
 					}
+					// A removal the container refused is not tried again until an event names the path.
+					let refused = (container.clone(), path.clone());
+					if entry
+						.refused_removals
+						.lock()
+						.is_ok_and(|set| set.contains(&refused))
+					{
+						continue;
+					}
 					let placement =
 						plan_remove_placement(entry.shape, &entry.abs_path, path, target);
 					let container_path = match removal_guard(
@@ -405,103 +489,37 @@ impl Engine {
 						&& (batch.len() >= RM_BATCH_PATHS
 							|| bytes + container_path.len() > RM_BATCH_BYTES)
 					{
-						self.flush_removals(&container, &uploads, std::mem::take(&mut batch))
-							.await;
+						self.flush_removals(
+							&container,
+							&uploads,
+							&entry.refused_removals,
+							std::mem::take(&mut batch),
+						)
+						.await;
 						bytes = 0;
 					}
 					bytes += container_path.len();
 					batch.push((path.clone(), container_path));
 				}
-				self.flush_removals(&container, &uploads, batch).await;
+				self.flush_removals(&container, &uploads, &entry.refused_removals, batch)
+					.await;
 			}
 		}
-	}
-
-	/// Remove one batch of container paths with one `rm`; when that fails, each
-	/// path is tried alone once. A path the host has again by now is left out.
-	async fn flush_removals(
-		&self,
-		container: &str,
-		uploads: &Mutex<Uploads>,
-		batch: Vec<(PathBuf, String)>,
-	) {
-		let batch: Vec<(PathBuf, String)> = batch
-			.into_iter()
-			.filter(|(host, _)| matches!(sync_op_for(host), Ok(SyncOp::Remove)))
-			.collect();
-		if batch.is_empty() {
-			return;
-		}
-		let names: Vec<&str> = batch.iter().map(|(_, cpath)| cpath.as_str()).collect();
-		if self.watch_exec(container, rm_argv(&names)).await.is_ok() {
-			for (host, _) in &batch {
-				forget(uploads, host);
-			}
-			return;
-		}
-		for (host, cpath) in &batch {
-			if !matches!(sync_op_for(host), Ok(SyncOp::Remove)) {
-				continue;
-			}
-			match self.watch_exec(container, rm_argv(&[cpath.as_str()])).await {
-				Ok(()) => forget(uploads, host),
-				Err(e) => warn!("resync: remove {cpath}: {e}"),
-			}
-		}
-	}
-
-	/// The running replicas of `service_name` as (container name, container id),
-	/// in replica order. `None` when the listing fails.
-	pub(in crate::backends::engine::host_files::watch) async fn live_replica_ids(
-		&self,
-		service_name: &str,
-	) -> Option<Vec<(String, String)>> {
-		let entries = match self.project_container_entries().await {
-			Ok(entries) => entries,
-			Err(e) => {
-				debug!("watch: listing the replicas of {service_name} failed: {e}");
-				return None;
-			}
-		};
-		let mut live: Vec<(String, String)> = entries
-			.into_iter()
-			.filter(|entry| {
-				let one_off = entry
-					.labels
-					.get("podup.oneoff")
-					.is_some_and(|v| v == "true");
-				let service = entry.labels.get("podup.service").map(String::as_str);
-				entry.state.eq_ignore_ascii_case("running")
-					&& !one_off
-					&& service == Some(service_name)
-			})
-			.filter_map(|entry| {
-				let name = entry.names.first()?.trim_start_matches('/').to_string();
-				Some((name, entry.id))
-			})
-			.collect();
-		// The same replica order as `watched_replica_names`.
-		live.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
-		Some(live)
 	}
 
 	/// Give each running entry the record of the container that has its name now.
 	/// A record belongs to one container id: when the replica was recreated under
 	/// the same name, or the record has no known owner, the entry's record is
 	/// emptied and owned by the new id, so nothing is ever removed from a container
-	/// for a file it did not receive. One listing per service; a container that is
+	/// for a file it did not receive. One listing of the project per call; a container that is
 	/// not running keeps the record it had, and a failed listing changes nothing.
 	pub(in crate::backends::engine::host_files::watch) async fn refresh_owners(
 		&self,
 		rule_entries: &[RuleEntry],
-	) {
-		let mut listings: HashMap<String, Option<Vec<(String, String)>>> = HashMap::new();
+	) -> ProjectListing {
+		let listing = self.project_listing().await;
 		for entry in rule_entries.iter().filter(|entry| entry.running) {
-			if !listings.contains_key(&entry.service_name) {
-				let live = self.live_replica_ids(&entry.service_name).await;
-				listings.insert(entry.service_name.clone(), live);
-			}
-			let Some(Some(live)) = listings.get(&entry.service_name) else {
+			let Some(live) = running_replicas_in(&listing, &entry.service_name) else {
 				continue;
 			};
 			let Some((_, id)) = live.iter().find(|(name, _)| name == &entry.container_name) else {
@@ -513,6 +531,50 @@ impl Engine {
 				}
 			}
 		}
+		listing
+	}
+
+	/// The containers of the project, read with one listing. `None` when the
+	/// listing fails.
+	pub(in crate::backends::engine::host_files::watch) async fn project_listing(
+		&self,
+	) -> ProjectListing {
+		match self.project_container_entries().await {
+			Ok(entries) => Some(entries),
+			Err(e) => {
+				debug!("watch: listing the containers of the project failed: {e}");
+				None
+			}
+		}
+	}
+
+	/// The running replicas of `service_name` as (container name, container id),
+	/// in replica order, from a fresh listing. `None` when the listing fails.
+	pub(in crate::backends::engine::host_files::watch) async fn live_replica_ids(
+		&self,
+		service_name: &str,
+	) -> Option<Vec<(String, String)>> {
+		let listing = self.project_listing().await;
+		running_replicas_in(&listing, service_name)
+	}
+
+	/// The entries a rule of a service with no running replica acts on, as the
+	/// project lists the running replicas in `listing` when the change is made: one
+	/// entry for each, in replica order. Each entry carries the session's upload
+	/// record for its container, found by the container id, so what it uploads is
+	/// remembered for the session. A replica that was replaced has a new id and
+	/// starts with an empty record. Empty when none runs, and when the listing
+	/// failed.
+	pub(in crate::backends::engine::host_files::watch) fn running_entries(
+		&self,
+		file: &ComposeFile,
+		entry: &RuleEntry,
+		listing: &ProjectListing,
+	) -> Vec<RuleEntry> {
+		if file.services.get(&entry.service_name).is_none() {
+			return Vec::new();
+		}
+		running_replica_entries(entry, listing)
 	}
 
 	/// The containers a rule's remembered uploads may sit in, each with the record
@@ -572,27 +634,10 @@ impl Engine {
 	}
 }
 
-/// True when the rule's placeholder leaves out replicas that have their own entry.
-fn template_covers_running(template: &RuleEntry) -> bool {
-	template
-		.uploads
-		.lock()
-		.is_ok_and(|uploads| uploads.covers_running())
-}
-
 /// Largest number of paths one removal `rm` carries.
 pub(super) const RM_BATCH_PATHS: usize = 128;
 /// Largest number of bytes of paths one removal `rm` carries.
 pub(super) const RM_BATCH_BYTES: usize = 16 * 1024;
-
-/// The argv of one removal of `paths`: `rm -rf -- path...`. Each path is one
-/// argument, so a name with a space, a newline, a leading dash or `$(...)` stays
-/// what it is.
-pub(super) fn rm_argv(paths: &[&str]) -> Vec<String> {
-	let mut argv = vec!["rm".to_string(), "-rf".to_string(), "--".to_string()];
-	argv.extend(paths.iter().map(|path| (*path).to_string()));
-	argv
-}
 
 /// Forget only `path` itself in `uploads`: the paths under it stay remembered.
 fn forget_exact(uploads: &Mutex<Uploads>, path: &Path) {
@@ -602,7 +647,7 @@ fn forget_exact(uploads: &Mutex<Uploads>, path: &Path) {
 }
 
 /// Forget `path` in `uploads`, once its removal reached the container.
-fn forget(uploads: &Mutex<Uploads>, path: &Path) {
+pub(super) fn forget(uploads: &Mutex<Uploads>, path: &Path) {
 	if let Ok(mut uploads) = uploads.lock() {
 		uploads.forget(path);
 	}
@@ -611,3 +656,7 @@ fn forget(uploads: &Mutex<Uploads>, path: &Path) {
 #[cfg(test)]
 #[path = "events_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "events_refusal_tests.rs"]
+mod refusal_tests;

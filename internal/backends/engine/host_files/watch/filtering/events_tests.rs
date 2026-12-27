@@ -4,6 +4,10 @@
 //! slots, and a full bounded channel leaves the overflow flag set when a
 //! real event is dropped.
 
+// The fake Podman of these tests is a Unix socket, so the module is
+// empty on Windows.
+#![cfg(unix)]
+
 use std::sync::atomic::AtomicBool;
 
 use notify::event::{
@@ -16,6 +20,10 @@ use tokio::sync::Notify;
 use crate::compose::types::{WatchAction, WatchRule};
 
 use super::{enqueue, should_enqueue, sync_op_for, touches_rules, RuleEntry, SyncOp};
+use crate::backends::engine::host_files::watch::filtering::removals::holds_refused_removal;
+use crate::backends::engine::host_files::watch::filtering::uploads::Uploads;
+use crate::backends::engine::host_files::watch::placement::RuleShape;
+use std::path::{Path, PathBuf};
 
 fn ok_event(kind: EventKind) -> notify::Result<notify::Event> {
 	Ok(notify::Event::new(kind))
@@ -235,6 +243,7 @@ fn make_entry(service: &str, path: &str, action: WatchAction, initial_sync: bool
 		mounts: std::sync::Arc::new(Vec::new()),
 		shape: crate::backends::engine::host_files::watch::RuleShape::Directory,
 		uploads: Default::default(),
+		refused_removals: Default::default(),
 	}
 }
 
@@ -489,4 +498,55 @@ fn a_watcher_error_touches_the_rules() {
 	let roots = vec![(std::path::PathBuf::from("/p/src"), RuleShape::Directory)];
 	let failure: notify::Result<notify::Event> = Err(notify::Error::generic("x"));
 	assert!(touches_rules(&failure, &roots));
+}
+
+/// A removal the container refused (`rm` ran and exited non-zero) is held until
+/// its path changes: trying it again changes nothing.
+#[test]
+fn a_removal_refused_by_rm_is_held_until_its_path_changes() {
+	let refused = crate::error::ComposeError::WatchExit(
+		"sync: remove /app/x: `rm -f -- /app/x` exited with status 1".into(),
+	);
+	assert!(holds_refused_removal(&refused));
+}
+
+/// A removal whose exec failed (the container was stopping, or the request ran
+/// out of time) is not held: it is tried again at the next overflow.
+#[test]
+fn a_removal_whose_exec_failed_is_tried_again_at_the_next_overflow() {
+	let failed = crate::error::ComposeError::Watch(
+		"sync: remove /app/x: podman error: request timed out".into(),
+	);
+	assert!(!holds_refused_removal(&failed));
+}
+
+/// The upload record keeps what the packer sent: a directory rule's entries
+/// below its root, never the root itself, and a single-file rule's one entry
+/// is the file. Ported from the 8.1.0 `record_upload` checks, now against
+/// `Uploads::remember_sent`.
+#[test]
+fn an_uploaded_directory_is_remembered_below_the_rule_root() {
+	let root = Path::new("/p/src");
+	let mut uploads = Uploads::default();
+	uploads.remember_sent(
+		root,
+		RuleShape::Directory,
+		&["d".to_string(), "d/a".to_string()],
+	);
+	assert_eq!(
+		uploads.snapshot(),
+		vec![PathBuf::from("/p/src/d"), PathBuf::from("/p/src/d/a")]
+	);
+
+	let mut root_only = Uploads::default();
+	root_only.remember_sent(
+		root,
+		RuleShape::Directory,
+		&["".to_string(), "a".to_string()],
+	);
+	assert_eq!(root_only.snapshot(), vec![PathBuf::from("/p/src/a")]);
+
+	let mut file_rule = Uploads::default();
+	file_rule.remember_sent(root, RuleShape::File, &["".to_string()]);
+	assert_eq!(file_rule.snapshot(), vec![PathBuf::from("/p/src")]);
 }

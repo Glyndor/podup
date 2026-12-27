@@ -45,6 +45,8 @@ mod command_clear_tests;
 #[cfg(test)]
 mod diagnostics_budget_tests;
 #[cfg(test)]
+mod document_encoding_tests;
+#[cfg(test)]
 mod entry_reset_tests;
 #[cfg(test)]
 mod nested_reset_tests;

@@ -45,7 +45,7 @@ use workload::pod;
 pub use build::{BuildOptions, PullOptions, PushOptions};
 pub use copy::CpOptions;
 pub use events::EventsOptions;
-pub use image::{resolve_image_digests, CommitOptions};
+pub use image::{resolve_image_digests, CommitOptions, ImageFormat};
 pub use lifecycle::{validate_stop_timeout, ContainerSnapshot, RunOptions, RunOverrides};
 pub(crate) use project::lock::reject_dangerous_secret_mode;
 pub use project::ProjectLock;

@@ -18,6 +18,7 @@ on:
       - "internal/lib.rs"
       - "internal/parsing/input/**"
       - "internal/backends/engine/host_files/copy/extract/archive.rs"
+      - "internal/backends/engine/host_files/copy/extract/windows_names.rs"
       - "internal/backends/engine/images/context/**"
       - "Cargo.toml"
       - "Cargo.lock"
