@@ -1,3 +1,24 @@
+podup (8.1.0) unstable; urgency=medium
+
+  * Host port ranges: a range bound of 0 (0-0) is refused when the file loads; leave the host port out to get a random one.
+  * Host port ranges: a port held on the IPv6 loopback address counts as busy, so up no longer chooses it and stops with an error that does not name the cause.
+  * Volume names: a one-letter volume name is no longer read as a Windows drive, on any platform.
+  * Environment files: a .env that is not valid UTF-8 stops the command with the file and the line; it used to be ignored without a message.
+  * Egress proxy: it asks for 1024 IDs instead of 65535 and starts next to a keep-id container; the first up recreates each proxy once.
+  * Windows signals: Ctrl+C in an attached up stops the containers.
+  * Windows input: exec and run end when their piped input ends.
+  * Windows cp: a name that Windows cannot hold, such as one with a colon, is refused.
+  * Windows bind mounts: the host path of a folder is translated to the form the Podman machine uses before it is created.
+  * Windows build contexts: a file without Unix modes is sent with mode 0755, folders too, so scripts keep their executable bit.
+  * Windows variables and Dockerfile names: variable names are matched without regard to case, and build.dockerfile accepts backslashes.
+  * Windows files: a file saved as UTF-16 is read; a file that is not valid UTF-16 is refused by name.
+  * Windows machines: podup finds the Podman machine that is marked as default, not only podman-machine-default.
+  * Windows autostart: autostart reports that it is not supported, and no longer writes systemd units.
+  * Windows paths: paths are shown without the \\?\ prefix.
+  * commit: --format chooses the image format, and --message records its message in the docker format.
+
+ -- Glyndor <packages@glyndor.net>  Sun, 27 Dec 2026 16:31:52 -0500
+
 podup (8.0.0) unstable; urgency=medium
 
   * Build contexts: a pattern without a slash in .dockerignore or .containerignore matches the context root only, as Docker does, so a build may now pack files it used to leave out.
