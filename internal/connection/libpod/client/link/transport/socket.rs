@@ -8,8 +8,24 @@
 
 use std::io::ErrorKind;
 
-/// `ERROR_PIPE_BUSY`: every instance of the named pipe is in use.
+/// `ERROR_PIPE_BUSY`: every instance of the named pipe is in use. A Windows
+/// number: on macOS the same raw code means something else.
 const ERROR_PIPE_BUSY: i32 = 231;
+
+/// What the machine advice is about: a Unix socket (macOS) or a named pipe
+/// (Windows). They fail differently, so the advice differs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Endpoint {
+	Socket,
+	NamedPipe,
+}
+
+/// The hint for a socket that exists but cannot be opened. Shared by Linux and
+/// macOS, which both reach a socket.
+const SOCKET_DENIED_HINT: &str =
+	": the socket exists but cannot be opened. Check that it is owned by \
+	 the user running podup; a socket created by another account is not \
+	 shared";
 
 /// Attach the socket path and a way forward to a connection failure.
 ///
@@ -22,17 +38,21 @@ const ERROR_PIPE_BUSY: i32 = 231;
 /// error variant so `PodmanError` keeps its shape: it is public API, frozen
 /// since 2.0.0. `kind()` survives, which is what tells the two cases apart.
 ///
-/// Linux keeps its `systemctl` advice. macOS and Windows reach a `podman
-/// machine`, so their advice names `podman machine`, and a named pipe on
-/// Windows gets the same treatment as a socket.
+/// Linux keeps its `systemctl` advice. macOS reaches a `podman machine` through
+/// a socket, and Windows through a named pipe; each gets the advice for what it
+/// reaches.
 pub(crate) fn socket_error(path: &str, e: std::io::Error) -> super::PodmanError {
-	if cfg!(any(windows, target_os = "macos")) {
-		let podman_socket = std::env::var("PODMAN_SOCKET").ok();
-		let docker_host = std::env::var("DOCKER_HOST").ok();
-		let setting = configured_setting(path, podman_socket.as_deref(), docker_host.as_deref());
-		return machine_error(path, e, setting);
-	}
-	unix_error(path, e)
+	let endpoint = if cfg!(windows) {
+		Endpoint::NamedPipe
+	} else if cfg!(target_os = "macos") {
+		Endpoint::Socket
+	} else {
+		return unix_error(path, e);
+	};
+	let podman_socket = std::env::var("PODMAN_SOCKET").ok();
+	let docker_host = std::env::var("DOCKER_HOST").ok();
+	let setting = configured_setting(path, podman_socket.as_deref(), docker_host.as_deref());
+	machine_error(path, e, setting, endpoint)
 }
 
 /// The Linux advice: a socket that is not there, or one that cannot be opened.
@@ -45,11 +65,7 @@ fn unix_error(path: &str, e: std::io::Error) -> super::PodmanError {
 			 with no login shell: `sudo -u <user> env XDG_RUNTIME_DIR=/run/user/$(id \
 			 -u <user>) systemctl --user enable --now podman.socket`"
 		}
-		ErrorKind::PermissionDenied => {
-			": the socket exists but cannot be opened. Check that it is owned by \
-			 the user running podup; a socket created by another account is not \
-			 shared"
-		}
+		ErrorKind::PermissionDenied => SOCKET_DENIED_HINT,
 		_ => "",
 	};
 	super::PodmanError::Connect(std::io::Error::new(e.kind(), format!("{path}: {e}{hint}")))
@@ -57,15 +73,19 @@ fn unix_error(path: &str, e: std::io::Error) -> super::PodmanError {
 
 /// The machine advice, for a named pipe on Windows and a socket on macOS. A
 /// setting that chose the path is named first, because it is the first thing
-/// to check when nothing answers there.
+/// to check when nothing answers there. `endpoint` decides what the raw code
+/// and a denial mean: `ERROR_PIPE_BUSY` is a pipe's, and a denied named pipe
+/// belongs to another user or an elevated process.
 fn machine_error(
 	path: &str,
 	e: std::io::Error,
 	setting: Option<(&'static str, String)>,
+	endpoint: Endpoint,
 ) -> super::PodmanError {
-	let hint = if e.raw_os_error() == Some(ERROR_PIPE_BUSY) {
+	let busy = endpoint == Endpoint::NamedPipe && e.raw_os_error() == Some(ERROR_PIPE_BUSY);
+	let hint: std::borrow::Cow<'static, str> = if busy {
 		": the machine is not answering; try `podman machine stop` and then `podman machine start`"
-			.to_string()
+			.into()
 	} else {
 		match e.kind() {
 			ErrorKind::NotFound => match setting {
@@ -73,15 +93,19 @@ fn machine_error(
 					": {name} is set to \"{value}\", which is the first thing to check. \
 					 Podman is not running either: start it with `podman machine start`, \
 					 or create a machine with `podman machine init` if there is none"
-				),
+				)
+				.into(),
 				None => ": Podman is not running. Start it with `podman machine start`, \
 					 or create a machine with `podman machine init` if there is none"
-					.to_string(),
+					.into(),
 			},
-			ErrorKind::PermissionDenied => {
-				": it belongs to another user or to an elevated process".to_string()
-			}
-			_ => String::new(),
+			ErrorKind::PermissionDenied => match endpoint {
+				Endpoint::NamedPipe => {
+					": it belongs to another user or to an elevated process".into()
+				}
+				Endpoint::Socket => SOCKET_DENIED_HINT.into(),
+			},
+			_ => "".into(),
 		}
 	};
 	super::PodmanError::Connect(std::io::Error::new(e.kind(), format!("{path}: {e}{hint}")))

@@ -3,11 +3,21 @@
 //! apart, and point at the fix that applies to each (#1146).
 #[cfg(unix)]
 use super::socket_error;
-use super::{configured_setting, machine_error, ERROR_PIPE_BUSY};
+use super::{configured_setting, machine_error, Endpoint, ERROR_PIPE_BUSY};
 use std::io::{Error, ErrorKind};
 
-fn machine_msg(kind: ErrorKind, setting: Option<(&'static str, String)>) -> String {
-	machine_error("//./pipe/podman-dev", Error::from(kind), setting).to_string()
+/// The machine advice for `kind` on the given endpoint. Both systems are
+/// tested on every host: the endpoint is a parameter, not a `cfg`.
+fn machine_msg(
+	endpoint: Endpoint,
+	kind: ErrorKind,
+	setting: Option<(&'static str, String)>,
+) -> String {
+	let path = match endpoint {
+		Endpoint::NamedPipe => "//./pipe/podman-dev",
+		Endpoint::Socket => "/var/run/podman/podman.sock",
+	};
+	machine_error(path, Error::from(kind), setting, endpoint).to_string()
 }
 
 /// The operator's report (#1146): `podman socket connection error: No such
@@ -62,11 +72,21 @@ fn the_error_kind_is_preserved() {
 /// running, with the commands that start it or create a machine.
 #[test]
 fn a_missing_pipe_says_podman_is_not_running() {
-	let msg = machine_msg(ErrorKind::NotFound, None);
+	let msg = machine_msg(Endpoint::NamedPipe, ErrorKind::NotFound, None);
 	assert!(msg.contains("//./pipe/podman-dev"), "{msg}");
 	assert!(msg.contains("Podman is not running"), "{msg}");
 	assert!(msg.contains("podman machine start"), "{msg}");
 	assert!(msg.contains("podman machine init"), "{msg}");
+	assert!(!msg.contains("systemctl"), "{msg}");
+}
+
+/// On macOS a missing socket gets the same machine advice as a missing pipe.
+#[test]
+fn a_missing_socket_on_macos_says_podman_is_not_running() {
+	let msg = machine_msg(Endpoint::Socket, ErrorKind::NotFound, None);
+	assert!(msg.contains("/var/run/podman/podman.sock"), "{msg}");
+	assert!(msg.contains("Podman is not running"), "{msg}");
+	assert!(msg.contains("podman machine start"), "{msg}");
 	assert!(!msg.contains("systemctl"), "{msg}");
 }
 
@@ -75,6 +95,7 @@ fn a_missing_pipe_says_podman_is_not_running() {
 #[test]
 fn a_missing_pipe_named_by_a_setting_names_the_setting() {
 	let msg = machine_msg(
+		Endpoint::NamedPipe,
 		ErrorKind::NotFound,
 		Some(("PODMAN_SOCKET", "npipe:////./pipe/podman-dev".to_string())),
 	);
@@ -88,11 +109,21 @@ fn a_missing_pipe_named_by_a_setting_names_the_setting() {
 /// A pipe that belongs to someone else is not a stopped machine.
 #[test]
 fn a_denied_pipe_says_who_owns_it() {
-	let msg = machine_msg(ErrorKind::PermissionDenied, None);
+	let msg = machine_msg(Endpoint::NamedPipe, ErrorKind::PermissionDenied, None);
 	assert!(
 		msg.contains("belongs to another user or to an elevated process"),
 		"{msg}"
 	);
+	assert!(!msg.contains("podman machine start"), "{msg}");
+}
+
+/// A socket on macOS that the caller may not open gets the socket sentence,
+/// not the Windows one about elevated processes.
+#[test]
+fn a_denied_socket_on_macos_says_it_cannot_be_opened() {
+	let msg = machine_msg(Endpoint::Socket, ErrorKind::PermissionDenied, None);
+	assert!(msg.contains("cannot be opened"), "{msg}");
+	assert!(!msg.contains("elevated process"), "{msg}");
 	assert!(!msg.contains("podman machine start"), "{msg}");
 }
 
@@ -103,16 +134,48 @@ fn a_busy_pipe_says_the_machine_is_not_answering() {
 		"//./pipe/podman-dev",
 		Error::from_raw_os_error(ERROR_PIPE_BUSY),
 		None,
+		Endpoint::NamedPipe,
 	)
 	.to_string();
 	assert!(msg.contains("not answering"), "{msg}");
 	assert!(msg.contains("podman machine stop"), "{msg}");
 }
 
+/// Raw 231 is ERROR_PIPE_BUSY only for a pipe. On macOS the same number is
+/// some other error, so a socket never gets the busy advice.
+#[test]
+fn raw_231_on_a_macos_socket_is_not_a_busy_pipe() {
+	let msg = machine_error(
+		"/var/run/podman/podman.sock",
+		Error::from_raw_os_error(ERROR_PIPE_BUSY),
+		None,
+		Endpoint::Socket,
+	)
+	.to_string();
+	assert!(!msg.contains("not answering"), "{msg}");
+	assert!(!msg.contains("podman machine stop"), "{msg}");
+}
+
+/// A kind with no advice adds nothing beyond the path and the system text,
+/// on either endpoint.
+#[test]
+fn an_other_error_adds_no_advice_on_either_endpoint() {
+	for endpoint in [Endpoint::NamedPipe, Endpoint::Socket] {
+		let msg = machine_msg(endpoint, ErrorKind::TimedOut, None);
+		assert!(!msg.contains("podman machine"), "{msg}");
+		assert!(!msg.contains("not answering"), "{msg}");
+	}
+}
+
 /// The machine advice keeps the kind, which is what tells the cases apart.
 #[test]
 fn the_machine_advice_keeps_the_error_kind() {
-	let e = machine_error("//./pipe/x", Error::from(ErrorKind::NotFound), None);
+	let e = machine_error(
+		"//./pipe/x",
+		Error::from(ErrorKind::NotFound),
+		None,
+		Endpoint::NamedPipe,
+	);
 	assert!(
 		matches!(&e, crate::connection::libpod::client::PodmanError::Connect(io) if io.kind() == ErrorKind::NotFound)
 	);
