@@ -4,7 +4,7 @@
 
 ## Platforms
 
-Autostart is for Linux only, because it needs systemd. `install`, `install --dry-run` and `rebuild` stop before they write anything, with exit code 1, on Windows and macOS, and on a Linux host where `systemctl` is not on `PATH`. `status` says that autostart is not supported on the host and lists any files an earlier version left. `uninstall` removes those files on every platform; where there is no systemd, no service has to be stopped. `generate quadlet` works everywhere: its output can be copied to a Linux server.
+Autostart is for Linux only, because it needs systemd. `install` and `rebuild` stop before they write anything, with exit code 1, on Windows and macOS, and on a Linux host where `systemctl` is not on `PATH`. `install --dry-run` stops only on Windows and macOS: on a Linux host without `systemctl` it prints the units without calling `systemctl`, so the units can be reviewed there. `status` says that autostart is not supported on the host and lists any files an earlier version left. `uninstall` removes those files on every platform; where there is no systemd, no service has to be stopped. `generate quadlet` works everywhere: its output can be copied to a Linux server.
 
 Where there is no systemd, the alternative is to start the machine at sign-in and give the services `restart: always`, then run `podup up -d` once.
 

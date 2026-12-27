@@ -21,9 +21,12 @@ pub(crate) fn refusal(os: &str, systemctl_found: bool) -> Option<String> {
 		.then(|| "autostart needs systemd, but `systemctl` was not found on PATH".to_string())
 }
 
-/// Refuse, before anything is written, a host that cannot run the units.
-pub fn require_systemd<S: SystemCtl>(sc: &S) -> crate::Result<()> {
-	match refusal(sc.os(), sc.systemctl_found()) {
+/// Refuse, before anything is written, a host that cannot run the units. A dry
+/// run prints the units and calls no `systemctl`, so only the operating system
+/// is judged there; a real run also needs `systemctl` on `PATH`.
+pub fn require_systemd<S: SystemCtl>(sc: &S, dry_run: bool) -> crate::Result<()> {
+	let systemctl_found = dry_run || sc.systemctl_found();
+	match refusal(sc.os(), systemctl_found) {
 		Some(why) => Err(ComposeError::Autostart(why)),
 		None => Ok(()),
 	}

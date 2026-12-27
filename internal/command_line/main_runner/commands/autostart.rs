@@ -44,12 +44,17 @@ pub(crate) async fn dispatch(
 	kind: &AutostartCommands,
 ) -> podup::Result<()> {
 	// Install and rebuild need systemd: refuse a host without it before anything else,
-	// Podman included, is looked at. Uninstall and status run anywhere.
-	if matches!(
-		kind,
-		AutostartCommands::Install { .. } | AutostartCommands::Rebuild { .. }
-	) {
-		podup::autostart::require_systemd(&podup::autostart::RealSystemCtl)?;
+	// Podman included, is looked at. A dry-run install only judges the operating
+	// system. Rebuild has no dry run and always needs `systemctl`. Uninstall and
+	// status run anywhere.
+	match kind {
+		AutostartCommands::Install { .. } => {
+			podup::autostart::require_systemd(&podup::autostart::RealSystemCtl, env.dry_run)?;
+		}
+		AutostartCommands::Rebuild { .. } => {
+			podup::autostart::require_systemd(&podup::autostart::RealSystemCtl, false)?;
+		}
+		_ => {}
 	}
 	match kind {
 		AutostartCommands::Install {

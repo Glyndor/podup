@@ -279,7 +279,7 @@ Replace the running binary with the latest signed release. Available on direct-b
 The signed manifest and selected digest are verified before replacement. The post-install version test attempts rollback on mismatch. See [self-update.md](self-update.md) for freshness limits and verification.
 
 ### `autostart` (alias `boot`)
-Manage a boot-time autostart unit for this compose project: rootless, user-scope `systemctl --user` (enable lingering with `loginctl enable-linger`). The subcommand is `install`, `uninstall`, `status`, or `rebuild`; `--mode` and `--auto-update` belong to `install`. It needs systemd, so `install` and `rebuild` run on Linux only: on Windows, macOS, or a Linux host without `systemctl`, they exit 1 before writing anything. `status` reports that autostart is not supported there and lists the files an earlier version left; `uninstall` removes them. See the autostart guide for setup details.
+Manage a boot-time autostart unit for this compose project: rootless, user-scope `systemctl --user` (enable lingering with `loginctl enable-linger`). The subcommand is `install`, `uninstall`, `status`, or `rebuild`; `--mode` and `--auto-update` belong to `install`. It needs systemd, so `install` and `rebuild` run on Linux only: on Windows, macOS, or a Linux host without `systemctl`, they exit 1 before writing anything. `install --dry-run` prints the units without systemd on a Linux host without `systemctl`; it is refused on Windows and macOS. `status` reports that autostart is not supported there and lists the files an earlier version left; `uninstall` removes them. See the autostart guide for setup details.
 
 | Subcommand | Description |
 |---|---|

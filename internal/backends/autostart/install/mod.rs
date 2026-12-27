@@ -40,7 +40,7 @@ use options::InstallOptions;
 /// `<unit>.update.timer` (the schedule that fires it). Removal takes all
 /// three down together, see [`uninstall`].
 pub fn install<S: SystemCtl>(sc: &S, opts: &InstallOptions) -> crate::Result<()> {
-	require_systemd(sc)?;
+	require_systemd(sc, opts.dry_run)?;
 	let project = &opts.unit.project;
 	// The destinations are checked before anything is read or written: a unit
 	// at a symbolic link is refused here rather than read through, and a
@@ -95,7 +95,7 @@ pub fn install_start<S: SystemCtl>(
 	dry_run: bool,
 	no_start: bool,
 ) -> crate::Result<()> {
-	require_systemd(sc)?;
+	require_systemd(sc, dry_run)?;
 	let project = &opts.project;
 	// The destination is checked before anything is read or written: a unit
 	// at a symbolic link is refused here rather than read through.

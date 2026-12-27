@@ -185,7 +185,7 @@ pub fn install_quadlet<S: SystemCtl>(
 	no_start: bool,
 	dry_run: bool,
 ) -> crate::Result<()> {
-	require_systemd(sc)?;
+	require_systemd(sc, dry_run)?;
 	// Refuse to stack on top of a service-mode unit for the same project: both
 	// would bring the same stack up at boot.
 	let service = unit_path(project);
@@ -432,7 +432,7 @@ pub fn rebuild_quadlet<S: SystemCtl>(
 	project: &str,
 	service: Option<&str>,
 ) -> crate::Result<()> {
-	require_systemd(sc)?;
+	require_systemd(sc, false)?;
 	let prefix = format!("{project}-");
 	let builds: Vec<String> = installed_units(project)?
 		.iter()

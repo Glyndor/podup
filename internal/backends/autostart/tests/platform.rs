@@ -25,8 +25,6 @@ fn install_refuses_a_host_without_systemd_before_writing_anything() {
 		for (sc, expected) in &cases {
 			let err = install(sc, &opts(root, "proj", false, true)).expect_err("refused");
 			assert!(err.to_string().contains(expected), "{err}");
-			let err = install(sc, &opts(root, "proj", true, true)).expect_err("dry run refused");
-			assert!(err.to_string().contains(expected), "{err}");
 			let err = install_start(
 				sc,
 				&StartUnitOpts::new(
@@ -41,6 +39,31 @@ fn install_refuses_a_host_without_systemd_before_writing_anything() {
 			assert!(err.to_string().contains(expected), "{err}");
 			assert!(sc.systemctl_log().is_empty(), "{:?}", sc.systemctl_log());
 		}
+		for sc in [host("windows", true), host("macos", true)] {
+			let err = install(&sc, &opts(root, "proj", true, true)).expect_err("dry run refused");
+			assert!(err.to_string().contains("available only on Linux"), "{err}");
+		}
+		assert!(!root.join("systemd").exists(), "nothing was written");
+	});
+}
+
+#[test]
+fn a_dry_run_on_linux_without_systemctl_prints_and_writes_nothing() {
+	with_env(|root| {
+		let sc = host("linux", false);
+		install(&sc, &opts(root, "proj", true, true)).expect("dry run is allowed");
+		install_start(
+			&sc,
+			&StartUnitOpts::new(
+				PathBuf::from("/usr/bin/podman"),
+				"proj".to_string(),
+				"proj-web-1".to_string(),
+			),
+			true,
+			true,
+		)
+		.expect("dry run start is allowed");
+		assert!(sc.systemctl_log().is_empty(), "{:?}", sc.systemctl_log());
 		assert!(!root.join("systemd").exists(), "nothing was written");
 	});
 }

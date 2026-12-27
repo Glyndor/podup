@@ -27,6 +27,8 @@ const PLAIN: &str = "services:\n  web:\n    image: nginx\n";
 struct Workspace {
 	dir: tempfile::TempDir,
 	home: tempfile::TempDir,
+	/// An empty folder used as `PATH`: it holds no `systemctl`.
+	bin: tempfile::TempDir,
 }
 
 impl Workspace {
@@ -36,31 +38,53 @@ impl Workspace {
 		Self {
 			dir,
 			home: tempfile::tempdir().expect("tempdir"),
+			bin: tempfile::tempdir().expect("tempdir"),
 		}
 	}
 
 	/// Run `podup autostart install --dry-run` with the given extra
-	/// arguments, inside the workspace and with the temp home.
+	/// arguments, inside the workspace, with the temp home and a `PATH` that
+	/// has no `systemctl`.
 	fn install(&self, extra: &[&str]) -> Output {
+		self.run(extra, true)
+	}
+
+	/// Run `podup autostart install`, with `--dry-run` when asked, with the
+	/// given extra arguments, inside the workspace, with the temp home and a
+	/// `PATH` that has no `systemctl`.
+	fn run(&self, extra: &[&str], dry_run: bool) -> Output {
+		let mut args = vec!["-f", "compose.yml", "-p", "proj", "autostart", "install"];
+		if dry_run {
+			args.push("--dry-run");
+		}
 		let mut cmd = Command::new(env!("CARGO_BIN_EXE_podup"));
 		cmd.current_dir(self.dir.path())
 			.env("XDG_CONFIG_HOME", self.home.path())
 			.env("XDG_RUNTIME_DIR", self.home.path())
+			.env("PATH", self.bin.path())
 			.env_remove("PODMAN_SOCKET")
 			.env_remove("DOCKER_HOST")
 			.env_remove("COMPOSE_PROFILES")
-			.args([
-				"-f",
-				"compose.yml",
-				"-p",
-				"proj",
-				"autostart",
-				"install",
-				"--dry-run",
-			]);
+			.args(args);
 		cmd.args(extra);
 		cmd.output().expect("run podup")
 	}
+}
+
+/// Every file under `dir`, found recursively.
+fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+	let mut found = Vec::new();
+	if let Ok(entries) = fs::read_dir(dir) {
+		for entry in entries.flatten() {
+			let path = entry.path();
+			if path.is_dir() {
+				found.extend(files_under(&path));
+			} else {
+				found.push(path);
+			}
+		}
+	}
+	found
 }
 
 /// A `podman` on `PATH` for the start mode, which needs its absolute path and
@@ -84,6 +108,25 @@ fn resolved(dir: &Path) -> String {
 		.unwrap_or_else(|_| dir.to_path_buf())
 		.display()
 		.to_string()
+}
+
+/// Without `--dry-run`, a host whose `PATH` has no `systemctl` is refused, and
+/// nothing is written under the config home.
+#[test]
+fn a_real_install_without_systemctl_is_refused_and_writes_nothing() {
+	let ws = Workspace::new(PLAIN);
+	let out = ws.run(&["--mode", "service"], false);
+	let stderr = String::from_utf8_lossy(&out.stderr);
+	assert!(!out.status.success(), "the real install must fail");
+	assert!(
+		stderr.contains("autostart needs systemd"),
+		"the refusal must name systemd; stderr: {stderr}"
+	);
+	assert!(
+		files_under(ws.home.path()).is_empty(),
+		"no file may be written under XDG_CONFIG_HOME: {:?}",
+		files_under(ws.home.path())
+	);
 }
 
 /// The unit the service-mode dry run prints.
@@ -144,16 +187,11 @@ fn the_quadlet_units_cover_only_the_active_services() {
 fn the_start_unit_names_the_container_the_active_profiles_select() {
 	let ws = Workspace::new(PROFILED);
 	let podman = fake_podman();
-	let path = format!(
-		"{}:{}",
-		podman.path().display(),
-		std::env::var("PATH").unwrap_or_default()
-	);
 	let mut cmd = Command::new(env!("CARGO_BIN_EXE_podup"));
 	cmd.current_dir(ws.dir.path())
 		.env("XDG_CONFIG_HOME", ws.home.path())
 		.env("XDG_RUNTIME_DIR", ws.home.path())
-		.env("PATH", path)
+		.env("PATH", podman.path())
 		.env_remove("PODMAN_SOCKET")
 		.env_remove("DOCKER_HOST")
 		.env_remove("COMPOSE_PROFILES")
