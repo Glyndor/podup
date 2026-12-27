@@ -1,8 +1,8 @@
 //! Following one container's log across its restarts.
 //!
-//! A `logs -f` stream ends when its container stops. When the restart policy
-//! starts the container again, the follow goes on with it, as `up` attached
-//! does (see `attach/follow.rs`). The next stream asks for the lines from the
+//! A `logs -f` stream ends when its container stops. When the restart policy, or
+//! a start by hand, runs the container again, the follow goes on with it, as `up`
+//! attached does (see `attach/follow.rs`). The next stream asks for the lines from the
 //! time of the last line printed, and the lines at or before that time are
 //! dropped, so nothing is printed twice. A stream that ends while the container
 //! still runs, as at `--until`, ends the follow. The follow also ends when the
@@ -12,6 +12,7 @@ use std::io::{self, Write};
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use serde::Deserialize;
 
 use super::super::options::{LogsDisplay, LogsOptions};
 use super::super::Engine;
@@ -28,6 +29,79 @@ const RESTART_PAUSE: Duration = Duration::from_millis(200);
 /// How long a stopped container may take to start again before the follow treats
 /// it as stopped for good.
 const RESTART_WAIT: Duration = Duration::from_secs(5);
+
+/// What one inspect of a container says about its run, read from a single answer
+/// so that the count, the state and the start all come from the same moment.
+struct RunState {
+	/// Stable identity of the container, when the inspect provides it.
+	id: Option<String>,
+	/// How many times the restart policy has started the container again.
+	restarts: i64,
+	/// The container reads as running.
+	running: bool,
+	/// When the current run started, as the inspect spells it. Empty when it is absent.
+	started_at: String,
+	/// Whether the restart policy asks for a start after a stop.
+	policy_restarts: bool,
+}
+
+/// The fields of a container's inspect that a follow reads.
+#[derive(Deserialize)]
+struct RunInspect {
+	#[serde(rename = "Id")]
+	id: Option<String>,
+	#[serde(rename = "RestartCount")]
+	restart_count: Option<i64>,
+	#[serde(rename = "State")]
+	state: Option<RunInspectState>,
+	#[serde(rename = "HostConfig")]
+	host_config: Option<RunHostConfig>,
+}
+
+#[derive(Deserialize)]
+struct RunInspectState {
+	#[serde(rename = "Status")]
+	status: Option<String>,
+	#[serde(rename = "ExitCode")]
+	exit_code: Option<i64>,
+	#[serde(rename = "StartedAt")]
+	started_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RunHostConfig {
+	#[serde(rename = "RestartPolicy")]
+	restart_policy: Option<RunRestartPolicy>,
+}
+
+#[derive(Deserialize)]
+struct RunRestartPolicy {
+	#[serde(rename = "Name")]
+	name: Option<String>,
+}
+
+impl RunInspect {
+	/// The run this inspect describes. The policy restarts a container that exited
+	/// with a status on `on-failure`, and any stopped one under `always` or
+	/// `unless-stopped`, as the attach follow reads it.
+	fn run(self) -> RunState {
+		let state = self.state.as_ref();
+		let policy = self
+			.host_config
+			.as_ref()
+			.and_then(|host| host.restart_policy.as_ref())
+			.and_then(|policy| policy.name.as_deref());
+		let policy_restarts =
+			super::super::restart::policy_restarts(policy, state.and_then(|s| s.exit_code));
+		RunState {
+			id: self.id.filter(|id| !id.is_empty()),
+			restarts: self.restart_count.unwrap_or(0),
+			running: state.and_then(|s| s.status.as_deref()) == Some("running"),
+			started_at: state.and_then(|s| s.started_at.clone()).unwrap_or_default(),
+			policy_restarts,
+		}
+	}
+}
 
 /// Where a followed log writes what it prints: `true` for stderr, `false` for
 /// stdout. The text it is given is whole lines, each with its prefix.
@@ -129,11 +203,13 @@ impl Engine {
 		// The restarts the container had when its stream was last read, or `None`
 		// when that read failed. A count that has risen since then means the
 		// restart policy started it again.
-		let mut restarts = self
-			.read_restart_state(container_name)
-			.await
-			.ok()
-			.map(|state| state.restarts);
+		// The count and the start of the run the stream was last read from. A start by
+		// hand does not raise the count, so a later start of the run is the restart it
+		// shows.
+		let first = self.read_run(container_name, None).await.ok().flatten();
+		let mut container_id = first.as_ref().and_then(|run| run.id.clone());
+		let mut restarts = first.as_ref().map(|run| run.restarts);
+		let mut started = first.map(|run| run.started_at);
 		let mut opened = false;
 		loop {
 			let query = match &timeline.last {
@@ -143,7 +219,7 @@ impl Engine {
 			timeline.resume_from_last();
 			let path = format!(
 				"{API_PREFIX}/containers/{}/logs?{query}",
-				urlencoded(container_name),
+				urlencoded(container_id.as_deref().unwrap_or(container_name)),
 			);
 			let resp = match self.client.get_stream(&path).await {
 				Ok(resp) => resp,
@@ -189,7 +265,11 @@ impl Engine {
 					// cannot separate the two, and the container is gone either way.
 					Err(e) => {
 						let kind = e.stream_end_kind();
-						let still_running = self.container_still_running(container_name).await;
+						let still_running = self
+							.container_still_running(
+								container_id.as_deref().unwrap_or(container_name),
+							)
+							.await;
 						if stream_lost_output(&e, false, still_running) {
 							tracing::warn!(
 								"logs {container_name}: the stream ended before the output \
@@ -223,7 +303,13 @@ impl Engine {
 				return ConcurrentOutcome::Streamed;
 			}
 			match self
-				.restarted_since(container_name, &mut restarts, opts.until.is_none())
+				.restarted_since(
+					container_name,
+					&mut container_id,
+					&mut restarts,
+					&mut started,
+					opts.until.is_none(),
+				)
 				.await
 			{
 				Ok(true) => {}
@@ -242,38 +328,67 @@ impl Engine {
 		}
 	}
 
-	/// Whether the container started again since `restarts` was read, and sets
-	/// `restarts` to the count it reads now. A count that was never read is set by
-	/// the first reading, which is not a restart. A container that still runs with
-	/// no new start ended its stream at a bound such as `--until`, so the follow
-	/// ends. Without a count to compare with (`resume_unbaselined`, when the
-	/// follow has no `--until`), a running container may have started again
-	/// unseen, so the follow goes on from the last line printed; the count read
-	/// now is the baseline for the next stream. A container that has stopped is
-	/// read again for up to `RESTART_WAIT`, while its policy is due to start it.
+	/// What the container's inspect says about its run, or `None` when the container
+	/// is gone. One request answers all of it.
+	async fn read_run(
+		&self,
+		container: &str,
+		container_id: Option<&str>,
+	) -> Result<Option<RunState>, PodmanError> {
+		let container = container_id.unwrap_or(container);
+		let path = format!("{API_PREFIX}/containers/{}/json", urlencoded(container));
+		match self.client.get_json::<RunInspect>(&path).await {
+			Ok(info) => Ok(Some(info.run())),
+			Err(e) if e.is_status(404) => Ok(None),
+			Err(e) => Err(e),
+		}
+	}
+
+	/// Whether the container started again since `restarts` and `started` were read,
+	/// and sets them to what it reads now. A count that was never read is set by the
+	/// first reading, which is not a restart. A run that starts later than `started`
+	/// is a start by hand, which the count does not show: a running container with
+	/// such a start is followed again. A container that still runs with no new start
+	/// ended its stream at a bound such as `--until`, so the follow ends. Without a
+	/// count to compare with (`resume_unbaselined`, when the follow has no `--until`),
+	/// a running container may have started again unseen, so the follow goes on from
+	/// the last line printed; the count read now is the baseline for the next stream.
+	/// A container that has stopped is read again for up to `RESTART_WAIT`, while its
+	/// policy is due to start it.
 	async fn restarted_since(
 		&self,
 		container: &str,
+		container_id: &mut Option<String>,
 		restarts: &mut Option<i64>,
+		started: &mut Option<String>,
 		resume_unbaselined: bool,
 	) -> Result<bool, PodmanError> {
 		let deadline = tokio::time::Instant::now() + RESTART_WAIT;
 		loop {
-			let Some(state) = self.restart_state_if_present(container).await? else {
+			let Some(run) = self.read_run(container, container_id.as_deref()).await? else {
 				return Ok(false);
 			};
+			if container_id.is_none() {
+				*container_id = run.id.clone();
+			}
 			let had_baseline = restarts.is_some();
-			let risen = restarts.is_some_and(|seen| state.restarts > seen);
+			let risen = restarts.is_some_and(|seen| run.restarts > seen);
+			let started_again = container_id.is_some()
+				&& run.running
+				&& started.as_ref().is_some_and(|seen| *seen != run.started_at);
 			if risen || !had_baseline {
-				*restarts = Some(state.restarts);
+				*restarts = Some(run.restarts);
 			}
-			if risen {
+			if risen || started_again || started.is_none() {
+				*started = Some(run.started_at.clone());
+			}
+			if risen || started_again {
 				return Ok(true);
 			}
-			if !had_baseline && resume_unbaselined && state.running {
+			if !had_baseline && resume_unbaselined && run.running {
 				return Ok(true);
 			}
-			if state.running || !state.policy_restarts || tokio::time::Instant::now() >= deadline {
+			if run.running || !run.policy_restarts || tokio::time::Instant::now() >= deadline {
 				return Ok(false);
 			}
 			tokio::time::sleep(RESTART_PAUSE).await;

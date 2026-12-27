@@ -38,6 +38,11 @@ impl Drop for Scope {
 /// Add the exposed name to `vars`, if a scope has one.
 pub(super) fn apply(vars: &mut HashMap<String, String>) {
 	if let Some(name) = EXPOSED.with(|c| c.borrow().clone()) {
-		vars.insert("COMPOSE_PROJECT_NAME".to_string(), name);
+		super::names::put(
+			vars,
+			"COMPOSE_PROJECT_NAME",
+			name,
+			super::names::IGNORE_CASE,
+		);
 	}
 }

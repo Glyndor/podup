@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
-use super::{linked_directories, watch_targets, watcher_config, RuleShape};
+use super::links::{finish, link_lines, linked_directories};
+use super::{watch_targets, watcher_config, RuleShape};
 
 /// Wait until an event names `path`, for at most `wait`.
 fn event_names(
@@ -203,4 +204,89 @@ fn a_file_rule_in_a_subdirectory_keeps_the_directory_rule_working() {
 			);
 		}
 	}
+}
+
+/// A link to a file in the tree is not named: the file is synced as a link, so
+/// only a link to a directory is named by the startup warning.
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_a_file_is_not_named() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let tree = base.join("tree");
+	let outside = base.join("outside");
+	fs::create_dir(&tree).unwrap();
+	fs::create_dir(&outside).unwrap();
+	fs::write(outside.join("conf.yml"), b"a: 1\n").unwrap();
+	std::os::unix::fs::symlink(outside.join("conf.yml"), tree.join("conf.yml")).unwrap();
+
+	assert!(linked_directories(&tree).is_empty());
+}
+
+/// A scan that never ends (no sender ever answers) is given up on within the
+/// wait, with one line that says so, and the session goes on.
+#[tokio::test]
+async fn a_scan_that_never_ends_is_given_up_on_within_the_wait() {
+	let (_tx, rx) = tokio::sync::oneshot::channel::<Vec<PathBuf>>();
+	let started = Instant::now();
+	let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
+	let lines = link_lines(
+		"web",
+		Path::new("/srv/web"),
+		async move { rx.await.map_err(|e| e.to_string()) },
+		deadline,
+	)
+	.await;
+	assert!(started.elapsed() < Duration::from_secs(1));
+	assert_eq!(lines.len(), 1, "{lines:?}");
+	assert!(
+		lines[0].contains("could not be checked in time"),
+		"{lines:?}"
+	);
+}
+
+/// A scan that ends in time names its links, one line each.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_scan_that_ends_in_time_names_its_links() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let tree = base.join("tree");
+	let outside = base.join("outside");
+	fs::create_dir(&tree).unwrap();
+	fs::create_dir(&outside).unwrap();
+	std::os::unix::fs::symlink(&outside, tree.join("linked")).unwrap();
+	let scan_root = tree.clone();
+	let scan = tokio::task::spawn_blocking(move || linked_directories(&scan_root));
+	let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+	let lines = link_lines("web", &tree, finish(scan), deadline).await;
+	assert_eq!(lines.len(), 1, "{lines:?}");
+	assert!(lines[0].starts_with("web: "), "{lines:?}");
+	assert!(lines[0].contains("linked is a link"), "{lines:?}");
+}
+
+/// A rule whose root is a link to a folder is resolved to the real folder and
+/// watched as a directory, so a file written inside it is reported.
+#[cfg(unix)]
+#[test]
+fn a_rule_through_a_link_to_a_folder_reports_writes_inside_it() {
+	let dir = tempfile::tempdir().unwrap();
+	let base = dir.path().canonicalize().unwrap();
+	let real = base.join("real");
+	fs::create_dir(&real).unwrap();
+	let link = base.join("rule_link");
+	std::os::unix::fs::symlink(&real, &link).unwrap();
+
+	let abs = crate::host_path::shown_path(&link);
+	assert_eq!(abs, real);
+	let shape = super::placement::rule_shape(&abs);
+	assert!(matches!(shape, RuleShape::Directory));
+
+	let (_watcher, rx) = watching(&[(abs.as_path(), shape)]);
+	let written = real.join("new.txt");
+	fs::write(&written, b"new").unwrap();
+	assert!(
+		event_names(&rx, &written, Duration::from_secs(5)),
+		"a write inside the folder behind the rule was not reported"
+	);
 }

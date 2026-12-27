@@ -429,7 +429,8 @@ pub(crate) enum Commands {
 		kind: GenerateCommands,
 	},
 	/// Manage a boot-time autostart unit for this compose project (rootless,
-	/// user-scope `systemctl --user`).
+	/// user-scope `systemctl --user`). Needs systemd, so install and rebuild run on
+	/// Linux only; status and uninstall also run elsewhere.
 	#[command(
 		alias = "boot",
 		subcommand_required = true,

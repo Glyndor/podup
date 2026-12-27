@@ -210,3 +210,69 @@ fn a_file_that_shrank_is_padded_to_its_stated_size() {
 	assert_eq!(entries[0], ("log".to_string(), expected));
 	assert_eq!(entries[1], ("next".to_string(), b"ok".to_vec()));
 }
+
+/// The mode a header carries after `set_host_metadata` for `metadata`.
+fn header_mode(metadata: &std::fs::Metadata, has_unix_modes: bool) -> u32 {
+	let mut header = tar::Header::new_gnu();
+	super::set_host_metadata(&mut header, metadata, has_unix_modes);
+	header.mode().expect("mode")
+}
+
+/// Without Unix modes every file and folder is sent as 0755, the real mode
+/// being unknown: a file copied from Windows must be executable in the image.
+#[test]
+fn a_host_without_unix_modes_sends_0755_for_a_file_and_a_folder() {
+	let dir = tempfile::tempdir().unwrap();
+	let file = dir.path().join("entrypoint.sh");
+	std::fs::write(&file, b"#!/bin/sh\n").unwrap();
+	let folder = dir.path().join("bin");
+	std::fs::create_dir(&folder).unwrap();
+	assert_eq!(
+		header_mode(&std::fs::metadata(&file).unwrap(), false),
+		0o755
+	);
+	assert_eq!(
+		header_mode(&std::fs::metadata(&folder).unwrap(), false),
+		0o755
+	);
+}
+
+/// A host with Unix modes sends the mode the file has on disk.
+#[cfg(unix)]
+#[test]
+fn a_host_with_unix_modes_sends_the_real_mode() {
+	use std::os::unix::fs::PermissionsExt;
+	let dir = tempfile::tempdir().unwrap();
+	let file = dir.path().join("secret");
+	std::fs::write(&file, b"x").unwrap();
+	std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+	let folder = dir.path().join("private");
+	std::fs::create_dir(&folder).unwrap();
+	std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+	// `tar` stores the whole st_mode, file type bits included; the permission
+	// bits are what must match the disk.
+	assert_eq!(
+		header_mode(&std::fs::metadata(&file).unwrap(), true) & 0o7777,
+		0o640
+	);
+	assert_eq!(
+		header_mode(&std::fs::metadata(&folder).unwrap(), true) & 0o7777,
+		0o700
+	);
+}
+
+/// On Windows the file packed from disk reads back as 0755 in the archive.
+#[cfg(windows)]
+#[test]
+fn a_file_packed_on_windows_reads_back_as_0755() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("entrypoint.sh");
+	std::fs::write(&path, b"#!/bin/sh\n").unwrap();
+	let mut file = File::open(&path).unwrap();
+	let mut tar = builder(Vec::new());
+	super::append_pinned_file(&mut tar, Path::new("entrypoint.sh"), &mut file).unwrap();
+	let bytes = tar.into_inner().unwrap();
+	let mut archive = tar::Archive::new(&bytes[..]);
+	let entry = archive.entries().unwrap().next().unwrap().unwrap();
+	assert_eq!(entry.header().mode().unwrap(), 0o755);
+}

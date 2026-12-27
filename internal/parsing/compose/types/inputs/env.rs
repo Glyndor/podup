@@ -7,6 +7,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use crate::substitute::names;
+
 /// Environment variables as a list (`["KEY=VAL"]`) or map (`{KEY: VAL}`).
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(untagged)]
@@ -89,7 +91,7 @@ impl EnvVars {
 			EnvVars::Empty => {}
 			EnvVars::List(list) => {
 				for entry in list.iter_mut().filter(|e| !e.contains('=')) {
-					if let Some(value) = vars.get(entry.as_str()) {
+					if let Some(value) = names::get(vars, entry.as_str(), names::IGNORE_CASE) {
 						*entry = format!("{entry}={value}");
 					}
 				}
@@ -97,7 +99,7 @@ impl EnvVars {
 			EnvVars::Map(map) => {
 				for (key, slot) in map.iter_mut() {
 					if matches!(slot, None | Some(serde_yaml::Value::Null)) {
-						if let Some(value) = vars.get(key) {
+						if let Some(value) = names::get(vars, key, names::IGNORE_CASE) {
 							*slot = Some(serde_yaml::Value::String(value.clone()));
 						}
 					}

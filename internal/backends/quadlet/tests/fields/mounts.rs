@@ -145,12 +145,13 @@ fn a_relative_long_form_bind_is_anchored_to_the_project() {
 	let file = parse_str(yaml).unwrap();
 	let out = generate_at(&file, "p", std::path::Path::new("/srv/app"));
 	let c = &unit_named(&out, "p-s.container").contents;
-	// Built with `join` so the separator matches the host; `Volume=` is not a
-	// word-split key, so the value is never quoted.
-	let shown = std::path::Path::new("/srv/app")
-		.join("data")
-		.display()
-		.to_string();
+	// The separator is the host's: `/srv/app/data` on Posix, `\srv\app\data` on
+	// Windows. `Volume=` is not a word-split key, so the value is never quoted.
+	let shown = if cfg!(windows) {
+		r"\srv\app\data"
+	} else {
+		"/srv/app/data"
+	};
 	let value = format!("{shown}:/data");
 	assert!(c.contains(&format!("Volume={value}")), "{c}");
 }

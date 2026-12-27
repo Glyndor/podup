@@ -40,7 +40,14 @@ impl Engine {
 		// value. One that the environment does not define is not sent, so the
 		// Dockerfile's own `ARG` default applies, as in Docker Compose.
 		for (k, v) in arg_map {
-			let Some(value) = v.or_else(|| project_vars.get(&k).cloned()) else {
+			let Some(value) = v.or_else(|| {
+				crate::substitute::names::get(
+					&project_vars,
+					&k,
+					crate::substitute::names::IGNORE_CASE,
+				)
+				.cloned()
+			}) else {
 				continue;
 			};
 			build_args.insert(k, value);
@@ -52,7 +59,15 @@ impl Engine {
 		for entry in &opts.build_args {
 			let (k, v) = match entry.split_once('=') {
 				Some((k, v)) => (k.to_string(), Some(v.to_string())),
-				None => (entry.clone(), project_vars.get(entry).cloned()),
+				None => (
+					entry.clone(),
+					crate::substitute::names::get(
+						&project_vars,
+						entry,
+						crate::substitute::names::IGNORE_CASE,
+					)
+					.cloned(),
+				),
 			};
 			// A bare `=value` (empty key) is a user typo Podman would silently
 			// ignore; reject it with a clear diagnostic instead.

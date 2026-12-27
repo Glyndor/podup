@@ -28,7 +28,7 @@ pub(crate) enum SocketStream {
 	#[cfg(unix)]
 	Unix(tokio::net::UnixStream),
 	#[cfg(windows)]
-	NamedPipe(tokio::net::windows::named_pipe::NamedPipeClient),
+	NamedPipe(super::named_pipe::PipeStream),
 }
 
 impl SocketStream {
@@ -54,25 +54,24 @@ impl SocketStream {
 	/// up rather than failing on a transient.
 	#[cfg(windows)]
 	pub(crate) async fn connect(socket_path: &str) -> Result<Self> {
-		use super::PodmanError;
-
 		let mut last_err = None;
 		for _ in 0..20 {
 			match tokio::net::windows::named_pipe::ClientOptions::new().open(socket_path) {
-				Ok(p) => return Ok(Self::NamedPipe(p)),
+				Ok(p) => return Ok(Self::NamedPipe(super::named_pipe::PipeStream::new(p))),
 				Err(e) if e.raw_os_error() == Some(231) => {
 					last_err = Some(e);
 					tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 				}
-				Err(e) => return Err(PodmanError::Connect(e)),
+				Err(e) => return Err(super::socket_error(socket_path, e)),
 			}
 		}
-		Err(PodmanError::Connect(last_err.unwrap_or_else(|| {
+		let busy = last_err.unwrap_or_else(|| {
 			std::io::Error::new(
 				std::io::ErrorKind::TimedOut,
 				"named pipe busy after 20 retries",
 			)
-		})))
+		});
+		Err(super::socket_error(socket_path, busy))
 	}
 }
 

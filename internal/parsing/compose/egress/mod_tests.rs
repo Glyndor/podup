@@ -81,14 +81,18 @@ fn one_service_gets_its_proxy_networks_and_config() {
 	assert_eq!(proxy.mem_limit.as_deref(), Some("64m"));
 	assert_eq!(proxy.pids_limit, Some(64));
 	assert_eq!(proxy.memswap_limit.as_deref(), Some("64m"));
-	assert_eq!(proxy.userns_mode.as_deref(), Some("auto"));
+	assert_eq!(proxy.user.as_deref(), Some("1000:1000"));
+	assert_eq!(proxy.userns_mode.as_deref(), Some("auto:size=1024"));
 	assert_eq!(proxy.init, Some(true));
 	assert!(matches!(&proxy.sysctls, Sysctls::Empty));
 	assert_eq!(proxy.unknown[MARK], serde_yaml::Value::String("app".into()));
 	assert!(matches!(
 		&proxy.configs[0],
-		ServiceConfigRef::Long { source, target: Some(target), mode: Some(0o444), .. }
-			if source == "egress-app" && target == "/rules"
+		ServiceConfigRef::Long { source, target: Some(target), uid, gid, mode: Some(0o444), .. }
+			if source == "egress-app"
+				&& target == "/rules"
+				&& uid.as_deref() == Some("1000")
+				&& gid.as_deref() == Some("1000")
 	));
 
 	let app = &file.services["app"];

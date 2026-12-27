@@ -21,6 +21,7 @@ use crate::compose::order::resolve_order;
 use crate::compose::types::{ComposeFile, PortMapping, StringOrU16, VolumeMount, VolumeType};
 use crate::error::{ComposeError, Result};
 use crate::ports::parse_ports;
+use drive::check_drive_entry;
 
 /// Validate a parsed compose file the way `docker compose config` does.
 ///
@@ -61,6 +62,10 @@ fn validate_model(file: &ComposeFile, uninterpolated: bool) -> Result<()> {
 		crate::engine::build::validate_pull_fields_uninterpolated(everything)?;
 	} else {
 		crate::engine::build::validate_pull_fields(everything)?;
+	}
+	// `validate` runs these on the interpolated file; a literal file runs them too.
+	if uninterpolated {
+		validate_literal::validate_literal(file, true)?;
 	}
 	// An empty file, a missing `services:` key, or `services: {}` is not a valid
 	// project; `docker compose config` errors with "no service selected". A file
@@ -208,7 +213,10 @@ fn validate_volume_refs(
 ) -> Result<()> {
 	for mount in &svc.volumes {
 		let named = match mount {
-			VolumeMount::Short(s) => short_named_volume(s),
+			VolumeMount::Short(s) => {
+				check_drive_entry(service, file, s)?;
+				short_named_volume(s)
+			}
 			VolumeMount::Long {
 				volume_type: VolumeType::Volume,
 				source: Some(src),
@@ -271,26 +279,20 @@ fn undefined_object(service: &str, kind: &str, name: &str) -> ComposeError {
 /// mount, or `None` when it is a host-path bind or an anonymous volume.
 ///
 /// Mirrors the engine's own classification: a source starting with `/`, `.` or
-/// `~`, or a Windows drive prefix (`C:`), is a bind, not a named volume; a
-/// single token with no target is an anonymous volume.
+/// `~`, or a Windows drive (see [`crate::host_path::volume_drive_len`]), is a
+/// bind, not a named volume; a single token with no target is an anonymous
+/// volume.
 fn short_named_volume(spec: &str) -> Option<&str> {
 	let (src, _rest) = spec.split_once(':')?;
 	if src.is_empty()
 		|| src.starts_with('/')
 		|| src.starts_with('.')
 		|| src.starts_with('~')
-		|| is_windows_drive(src)
+		|| crate::host_path::volume_drive_len(spec) > 0
 	{
 		return None;
 	}
 	Some(src)
-}
-
-/// Whether `src` is exactly a Windows drive letter (e.g. `C`), meaning the colon
-/// after it is part of a host path rather than the `source:target` separator.
-fn is_windows_drive(src: &str) -> bool {
-	let b = src.as_bytes();
-	b.len() == 1 && b[0].is_ascii_alphabetic()
 }
 
 /// Whether `text` holds a `${VAR}` or `$VAR` reference, which interpolation
@@ -390,7 +392,6 @@ fn validate_services(file: &ComposeFile) -> Result<()> {
 	let jobs = file.jobs.iter().map(|(name, job)| (name, &job.service));
 	for (name, service) in file.services.iter().chain(jobs) {
 		validate_service_consistency(name, file, service)?;
-		validate_volume_targets(name, service)?;
 		// An init step is a container of its own, so the same consistency
 		// rules apply to the step the operator wrote.
 		for (step_name, step) in crate::parsing::compose::pre_start::declared_steps(name, service) {
@@ -402,125 +403,9 @@ fn validate_services(file: &ComposeFile) -> Result<()> {
 			validate_egress_containers(name, file, service)?;
 		}
 	}
-	for (name, service) in &file.services {
-		validate_depends_on_defined(name, file, service)?;
-	}
-	validate_pod_host_ranges(file)?;
+	validate_literal::validate_literal(file, false)?;
 	// The same for a job, in every command and not only in `config`.
 	crate::compose::jobs::check_job_dependencies(file)?;
-	Ok(())
-}
-
-/// A short-form mount with an empty container path or an empty host path is
-/// refused before anything is created, and so is a long-form volume whose source
-/// is empty. Both usually come from an unset variable (`./data:${DEST}`,
-/// `${DATA_DIR}:/var/lib/app`), and the engine's own error for them names
-/// neither the service nor the mount. An empty host path would otherwise become
-/// an anonymous volume.
-fn validate_volume_targets(service: &str, svc: &crate::compose::types::Service) -> Result<()> {
-	for (index, mount) in svc.volumes.iter().enumerate() {
-		let Some((side, entry)) = empty_side(mount) else {
-			continue;
-		};
-		let shown = crate::error::sanitize_name(&entry);
-		return Err(ComposeError::Invalid(format!(
-			"service '{service}' has an empty {side} in services.{service}.volumes[{index}] \
-			 ('{shown}'); check that the variable it uses is set"
-		)));
-	}
-	Ok(())
-}
-
-/// The side of a `volumes:` entry that is empty, with the entry as written. A
-/// long-form mount has no single text, so it is named by its type and target.
-fn empty_side(mount: &VolumeMount) -> Option<(&'static str, String)> {
-	match mount {
-		VolumeMount::Short(spec) => {
-			let mut parts = spec.split(':');
-			let source = parts.next().unwrap_or("");
-			match parts.next() {
-				Some("") => Some(("target", spec.clone())),
-				Some(_) if source.is_empty() => Some(("source", spec.clone())),
-				_ => None,
-			}
-		}
-		VolumeMount::Long {
-			volume_type: VolumeType::Volume,
-			source: Some(source),
-			target,
-			..
-		} if source.is_empty() => Some(("source", format!("type: volume, target: {target}"))),
-		VolumeMount::Long {
-			volume_type: VolumeType::Bind,
-			source: Some(source),
-			target,
-			..
-		} if source.is_empty() => Some(("source", format!("type: bind, target: {target}"))),
-		_ => None,
-	}
-}
-
-/// A host range on one container port is refused in a pod. The pod is created
-/// once for all its services and publishes every port of such a range, where a
-/// container outside a pod publishes one port of it. A value of `x-podman-pod`
-/// that is not a boolean is reported when the project is brought up.
-fn validate_pod_host_ranges(file: &ComposeFile) -> Result<()> {
-	if !matches!(file.podman_pod(), Ok(true)) {
-		return Ok(());
-	}
-	// Jobs and init steps are created in the project pod too, so their ranges are
-	// checked as a service's are.
-	let containers = file
-		.services
-		.iter()
-		.chain(file.jobs.iter().map(|(name, job)| (name, &job.service)));
-	for (name, service) in containers {
-		let steps = crate::parsing::compose::pre_start::declared_steps(name, service);
-		for (who, container) in std::iter::once((name.clone(), service)).chain(steps) {
-			for mapping in &container.ports {
-				let Ok(parsed) = parse_ports(std::slice::from_ref(mapping)) else {
-					continue;
-				};
-				if parsed.iter().all(|p| p.host_range.is_none()) {
-					continue;
-				}
-				let entry = match mapping {
-					PortMapping::Short(text) => crate::error::sanitize_name(text).into_owned(),
-					PortMapping::Long { .. } => "the long form".to_string(),
-				};
-				return Err(ComposeError::Invalid(format!(
-					"service '{who}' publishes the host range of '{entry}' on one container port, \
-					 which x-podman-pod cannot honour: a pod publishes every port of the range; \
-					 list one host port, or drop x-podman-pod"
-				)));
-			}
-		}
-	}
-	Ok(())
-}
-
-/// Every service a service `depends_on` must be defined in the file, whether the
-/// dependency is required or not. Docker Compose refuses the project when it is
-/// not (`service "app" depends on undefined service "nope": invalid compose
-/// project`), and a name that is defined nowhere cannot be "not available": it is
-/// a typo, which `required: false` would otherwise hide. A service that is defined
-/// but left out of the run by an inactive profile is defined, and is not touched
-/// here. (A service cannot depend on a job: that is refused when the file is read.)
-fn validate_depends_on_defined(
-	name: &str,
-	file: &ComposeFile,
-	service: &crate::compose::types::Service,
-) -> Result<()> {
-	for dep in service.depends_on.service_names() {
-		if !file.services.contains_key(&dep) {
-			return Err(ComposeError::Invalid(format!(
-				"service '{}' depends on undefined service '{}'; define it, or remove \
-				 it from 'depends_on'",
-				crate::error::sanitize_name(name),
-				crate::error::sanitize_name(&dep)
-			)));
-		}
-	}
 	Ok(())
 }
 
@@ -531,36 +416,11 @@ fn validate_service_consistency(
 	file: &ComposeFile,
 	service: &crate::compose::types::Service,
 ) -> Result<()> {
-	// `service:<name>` joins that service's container, so the service has to be
-	// in the file; a name defined nowhere is a typo, not a container to look up.
-	for (field, mode) in [
-		("network_mode", &service.network_mode),
-		("pid", &service.pid),
-		("ipc", &service.ipc),
-	] {
-		let target = mode.as_deref().and_then(|m| m.strip_prefix("service:"));
-		if let Some(target) = target.filter(|t| !file.services.contains_key(*t)) {
-			return Err(ComposeError::Unsupported(format!(
-				"service '{}': {field}: service:{} refers to a service the file does not \
-				 define; define it, or name a container with `container:`",
-				crate::error::sanitize_name(name),
-				crate::error::sanitize_name(target)
-			)));
-		}
-	}
 	validate_object_refs(name, file, service, false)?;
 	let attached = service.networks.names();
-	if service.network_mode.is_some() {
-		// docker-compose: "network_mode" and "networks" cannot be combined.
-		// The live engine silently honours network_mode and drops the declared
-		// networks; Quadlet emits both, producing a contradictory unit.
-		if !attached.is_empty() {
-			return Err(ComposeError::Unsupported(format!(
-				"service '{name}' sets both 'network_mode' and 'networks', which are \
-				 mutually exclusive; keep one"
-			)));
-		}
-	} else {
+	// `network_mode` takes the place of the networks, so the declared ones are
+	// checked only when there is no `network_mode`.
+	if service.network_mode.is_none() {
 		// Every referenced network must be declared at the top level (or be the
 		// synthesized `default`). An undefined reference is a config error in
 		// docker-compose; podup otherwise prefixes it on the engine path while
@@ -579,10 +439,6 @@ fn validate_service_consistency(
 			}
 		}
 	}
-
-	super::rules::memory::validate_memory_amounts(name, service)?;
-	super::rules::cpus::validate_cpu_limits(name, service)?;
-	super::rules::replicas::validate_replica_counts(name, service)?;
 
 	// Surface a malformed/out-of-range port at config time rather than letting
 	// it slip through to a podman create error at run time.
@@ -647,6 +503,17 @@ fn validate_networks(file: &ComposeFile) -> Result<()> {
 	}
 	Ok(())
 }
+
+#[path = "validate_drive.rs"]
+mod drive;
+#[cfg(test)]
+#[path = "validate_drive_tests.rs"]
+mod drive_tests;
+#[path = "validate_literal.rs"]
+mod validate_literal;
+
+#[path = "validate_pod_networks.rs"]
+mod validate_pod_networks;
 
 #[cfg(test)]
 #[path = "validate_tests.rs"]

@@ -12,8 +12,28 @@ use crate::libpod::{image_urlencoded, urlencoded, API_PREFIX};
 
 use crate::engine::Engine;
 
+/// The image format `commit` writes (`--format`). Podman writes OCI unless it is
+/// asked for docker, and OCI has no place for a commit message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFormat {
+	/// The OCI image format, Podman's default.
+	Oci,
+	/// The docker image format, the only one that records a commit message.
+	Docker,
+}
+
+impl ImageFormat {
+	/// The name Podman's `format` query parameter takes.
+	pub fn as_str(self) -> &'static str {
+		match self {
+			ImageFormat::Oci => "oci",
+			ImageFormat::Docker => "docker",
+		}
+	}
+}
+
 /// Options for [`Engine::commit_with_options`], mirroring `docker compose commit`
-/// (`-m/--message`, `-a/--author`, `-p/--pause`, `-c/--change`).
+/// (`-m/--message`, `-a/--author`, `-p/--pause`, `-c/--change`, `--format`).
 ///
 /// `#[non_exhaustive]` since 4.0.0, so a new field can be added in a minor
 /// release without breaking every external caller that built the struct with
@@ -31,6 +51,9 @@ pub struct CommitOptions {
 	pub pause: Option<bool>,
 	/// Dockerfile instructions to apply to the committed image (`-c/--change`).
 	pub changes: Vec<String>,
+	/// Image format (`--format`). `None` leaves the choice to podup: docker when
+	/// there is a message, Podman's default otherwise.
+	pub format: Option<ImageFormat>,
 }
 
 impl CommitOptions {
@@ -48,7 +71,39 @@ impl CommitOptions {
 			author,
 			pause,
 			changes,
+			format: None,
 		}
+	}
+
+	/// Ask for an image format (`--format`). Set `None` to leave it to podup.
+	pub fn with_format(mut self, format: Option<ImageFormat>) -> Self {
+		self.format = format;
+		self
+	}
+}
+
+/// The message a commit records: an empty one counts as none.
+fn present_message(message: Option<&str>) -> Option<&str> {
+	message.filter(|m| !m.is_empty())
+}
+
+/// The format the commit request asks for. A message needs the docker format, which
+/// Podman refuses to record a message without, so docker is asked for unless the
+/// operator named one. `oci` with a message is refused here, before Podman is called,
+/// and the refusal names podup's own options. Without a message the requested format
+/// (if any) is sent as given.
+pub(super) fn commit_format(
+	has_message: bool,
+	requested: Option<ImageFormat>,
+) -> Result<Option<ImageFormat>> {
+	match (has_message, requested) {
+		(true, None | Some(ImageFormat::Docker)) => Ok(Some(ImageFormat::Docker)),
+		(true, Some(ImageFormat::Oci)) => Err(ComposeError::Unsupported(
+			"--format oci cannot be combined with --message: Podman records a commit message \
+			 only in the docker image format. Drop --format, or use --format docker."
+				.into(),
+		)),
+		(false, requested) => Ok(requested),
 	}
 }
 
@@ -78,14 +133,25 @@ pub(super) fn split_image_ref(image: &str) -> Result<(&str, &str)> {
 }
 
 /// Build the libpod `/commit` request path. `pause` quiesces the container
-/// during the snapshot (docker default) for a consistent filesystem.
-fn commit_path(container: &str, repo: &str, tag: &str, pause: bool) -> String {
-	format!(
+/// during the snapshot (docker default) for a consistent filesystem. `format`
+/// is sent only when set, so Podman keeps its own default otherwise.
+fn commit_path(
+	container: &str,
+	repo: &str,
+	tag: &str,
+	pause: bool,
+	format: Option<ImageFormat>,
+) -> String {
+	let mut path = format!(
 		"{API_PREFIX}/commit?container={}&repo={}&tag={}&pause={pause}",
 		urlencoded(container),
 		image_urlencoded(repo),
 		urlencoded(tag),
-	)
+	);
+	if let Some(format) = format {
+		path.push_str(&format!("&format={}", format.as_str()));
+	}
+	path
 }
 
 impl Engine {
@@ -140,6 +206,9 @@ impl Engine {
 		index: Option<u32>,
 		opts: CommitOptions,
 	) -> Result<()> {
+		// Refused before the service is looked up or Podman is called.
+		let message = present_message(opts.message.as_deref());
+		let format = commit_format(message.is_some(), opts.format)?;
 		let service = file
 			.services
 			.get(service_name)
@@ -152,8 +221,8 @@ impl Engine {
 		let (repo, tag) = split_image_ref(image)?;
 		// `None` leaves Podman's default (pause on), matching `docker commit`.
 		let pause = opts.pause.unwrap_or(true);
-		let mut path = commit_path(&container, repo, tag, pause);
-		if let Some(message) = &opts.message {
+		let mut path = commit_path(&container, repo, tag, pause, format);
+		if let Some(message) = message {
 			path.push_str(&format!("&comment={}", urlencoded(message)));
 		}
 		if let Some(author) = &opts.author {

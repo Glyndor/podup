@@ -161,6 +161,55 @@ fn range_too_large_is_error() {
 }
 
 #[test]
+fn a_zero_bound_of_a_range_is_refused() {
+	// `0` in a range is runtime-assigned, so `127.0.0.1:0-0:8080` would publish a
+	// random port: the range is refused instead.
+	for text in ["0-0:8080", "0-80:8080", "127.0.0.1:0-0:8080"] {
+		assert!(parse_ports(&[short(text)]).is_err(), "{text}");
+	}
+}
+
+#[test]
+fn a_zero_bound_refusal_names_the_entry_and_the_fix() {
+	let error = parse_ports(&[short("0-5:80")]).expect_err("0-5 must be refused");
+	let text = error.to_string();
+	assert!(text.contains("0-5"), "{text}");
+	assert!(text.contains("leave the host port out"), "{text}");
+}
+
+#[test]
+fn a_long_form_zero_bound_is_refused() {
+	let mapping = PortMapping::Long {
+		target: 80,
+		published: Some(StringOrU16::String("0-0".to_string())),
+		protocol: None,
+		host_ip: None,
+		mode: None,
+		app_protocol: None,
+		name: None,
+	};
+	let error = parse_ports(&[mapping]).expect_err("long-form 0-0 must be refused");
+	assert!(
+		error.to_string().contains("leave the host port out"),
+		"{error}"
+	);
+}
+
+#[test]
+fn a_single_host_port_range_of_one_is_accepted() {
+	let ports = parse_one_short("8000-8000:80");
+	assert_eq!(ports.len(), 1);
+	assert_eq!(ports[0].host_port, Some(8000));
+}
+
+#[test]
+fn a_single_zero_host_port_is_still_accepted() {
+	// The plain `0:80` and an entry without a host port keep what they did.
+	assert!(parse_ports(&[short("0:80")]).is_ok());
+	assert!(parse_ports(&[short("80")]).is_ok());
+}
+
+#[test]
 fn the_total_of_expanded_ports_is_capped() {
 	// 100 entries of 1024 ports each is 102 400 mappings, past the cap; ten
 	// thousand of them used to expand to ten million before anything checked.

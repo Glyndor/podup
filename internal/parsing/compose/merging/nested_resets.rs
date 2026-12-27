@@ -81,7 +81,7 @@ fn nested_tagged(raw: &Value, tag: &str) -> NestedResets {
 /// [`nested_resets`] and [`nested_overrides`] of a compose file on disk; both
 /// empty when it cannot be read.
 pub(crate) fn nested_tags_from_file(path: &std::path::Path) -> (NestedResets, NestedResets) {
-	let Ok(text) = std::fs::read_to_string(path) else {
+	let Ok(text) = crate::filesystem::read_document_capped(path) else {
 		return Default::default();
 	};
 	serde_yaml::from_str::<Value>(&text)

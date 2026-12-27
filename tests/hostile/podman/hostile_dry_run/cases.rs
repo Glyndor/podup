@@ -108,6 +108,7 @@ allows! {
 	audit: "audit" => "web";
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn autostart_install_still_prints_the_unit() {
 	let mut invocations = positions(&["autostart", "install"]).to_vec();

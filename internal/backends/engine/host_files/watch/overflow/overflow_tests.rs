@@ -11,10 +11,13 @@ use crate::compose::types::{WatchAction, WatchRule};
 use crate::engine::fake_podman;
 use crate::engine::Engine;
 
-use super::{RuleEntry, RuleShape};
+use super::super::{RuleEntry, RuleShape};
 
 /// The answer of the fake to every request but the replica listing.
-pub(super) fn answer(method: &str, target: &str) -> (u16, String) {
+pub(in crate::backends::engine::host_files::watch) fn answer(
+	method: &str,
+	target: &str,
+) -> (u16, String) {
 	if method == "PUT" {
 		(200, String::new())
 	} else if method == "POST" && target.ends_with("/exec") {
@@ -28,13 +31,15 @@ pub(super) fn answer(method: &str, target: &str) -> (u16, String) {
 	}
 }
 
-pub(super) fn fake() -> fake_podman::FakePodman {
+pub(in crate::backends::engine::host_files::watch) fn fake() -> fake_podman::FakePodman {
 	fake_podman::start(answer)
 }
 
 /// A fake whose replica listing is `listing`, read at each request, so a test
 /// can change which replicas run.
-pub(super) fn fake_with_listing(listing: Arc<Mutex<String>>) -> fake_podman::FakePodman {
+pub(in crate::backends::engine::host_files::watch) fn fake_with_listing(
+	listing: Arc<Mutex<String>>,
+) -> fake_podman::FakePodman {
 	fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
 			(200, listing.lock().unwrap().clone())
@@ -45,7 +50,10 @@ pub(super) fn fake_with_listing(listing: Arc<Mutex<String>>) -> fake_podman::Fak
 }
 
 /// The replica listing of the containers `replicas` (name, id) in `state`.
-pub(super) fn listing_in(replicas: &[(&str, &str)], state: &str) -> String {
+pub(in crate::backends::engine::host_files::watch) fn listing_in(
+	replicas: &[(&str, &str)],
+	state: &str,
+) -> String {
 	let items: Vec<String> = replicas
 		.iter()
 		.map(|(name, id)| {
@@ -58,12 +66,17 @@ pub(super) fn listing_in(replicas: &[(&str, &str)], state: &str) -> String {
 }
 
 /// The replica listing of the running containers `replicas`, as (name, id).
-pub(super) fn listing_of(replicas: &[(&str, &str)]) -> String {
+pub(in crate::backends::engine::host_files::watch) fn listing_of(
+	replicas: &[(&str, &str)],
+) -> String {
 	listing_in(replicas, "running")
 }
 
 /// The container each exec whose command is `argv` was created in.
-pub(super) fn exec_targets(fake: &fake_podman::FakePodman, argv: &[&str]) -> Vec<String> {
+pub(in crate::backends::engine::host_files::watch) fn exec_targets(
+	fake: &fake_podman::FakePodman,
+	argv: &[&str],
+) -> Vec<String> {
 	let requests = fake.requests.lock().unwrap().clone();
 	let bodies = fake.bodies.lock().unwrap().clone();
 	requests
@@ -82,7 +95,9 @@ pub(super) fn exec_targets(fake: &fake_podman::FakePodman, argv: &[&str]) -> Vec
 
 /// The rule of a service with no running replica at the start: the entry the
 /// session keeps for it, not running.
-pub(super) fn stopped_rule(root: &std::path::Path) -> RuleEntry {
+pub(in crate::backends::engine::host_files::watch) fn stopped_rule(
+	root: &std::path::Path,
+) -> RuleEntry {
 	RuleEntry {
 		running: false,
 		..rule(root)
@@ -91,18 +106,21 @@ pub(super) fn stopped_rule(root: &std::path::Path) -> RuleEntry {
 
 /// Upload the rule's tree to the replicas that run now, as a change of the rule
 /// does: the same entries the watch loop acts on.
-pub(super) async fn upload_to_running(
+pub(in crate::backends::engine::host_files::watch) async fn upload_to_running(
 	engine: &Engine,
 	template: &RuleEntry,
 	ensured: &mut HashSet<(String, String)>,
 ) {
 	let file = crate::parse_str("services:\n  web:\n    image: alpine:latest\n").unwrap();
-	let targets = engine.running_entries(&file, template).await;
+	let listing = engine.project_listing().await;
+	let targets = engine.running_entries(&file, template, &listing);
 	engine.sync_all(&targets, ensured, "watch").await;
 }
 
 /// The argv of every exec the fake was asked to run.
-pub(super) fn exec_argvs(fake: &fake_podman::FakePodman) -> Vec<Vec<String>> {
+pub(in crate::backends::engine::host_files::watch) fn exec_argvs(
+	fake: &fake_podman::FakePodman,
+) -> Vec<Vec<String>> {
 	fake.bodies
 		.lock()
 		.unwrap()
@@ -118,7 +136,7 @@ pub(super) fn exec_argvs(fake: &fake_podman::FakePodman) -> Vec<Vec<String>> {
 
 /// A sync rule over `root` that uploads its whole tree at startup, as the
 /// initial sync does.
-pub(super) fn rule(root: &std::path::Path) -> RuleEntry {
+pub(in crate::backends::engine::host_files::watch) fn rule(root: &std::path::Path) -> RuleEntry {
 	RuleEntry {
 		running: true,
 		service_name: "web".to_string(),
@@ -136,6 +154,7 @@ pub(super) fn rule(root: &std::path::Path) -> RuleEntry {
 		mounts: std::sync::Arc::new(Vec::new()),
 		shape: RuleShape::Directory,
 		uploads: Default::default(),
+		refused_removals: Default::default(),
 	}
 }
 
@@ -229,7 +248,7 @@ fn a_rule_whose_record_is_full_is_named_after_the_overflow() {
 	let rules = vec![rule(root)];
 	{
 		let mut uploads = rules[0].uploads.lock().unwrap();
-		for i in 0..=super::filtering::uploads::UPLOAD_RECORD_CAP {
+		for i in 0..=super::super::filtering::uploads::UPLOAD_RECORD_CAP {
 			uploads.remember(std::path::Path::new(&format!("/p/src/f{i}")));
 		}
 	}
@@ -248,7 +267,8 @@ fn a_rule_whose_record_has_room_is_not_named_after_the_overflow() {
 
 /// A fake whose uploads succeed and whose execs end with status 1, as a
 /// denied `rm -rf` does.
-fn fake_with_failing_exec() -> fake_podman::FakePodman {
+pub(in crate::backends::engine::host_files::watch) fn fake_with_failing_exec(
+) -> fake_podman::FakePodman {
 	fake_podman::start(|method, target| {
 		if method == "PUT" {
 			(200, String::new())
@@ -264,10 +284,10 @@ fn fake_with_failing_exec() -> fake_podman::FakePodman {
 	})
 }
 
-/// A removal the container refuses stays in the upload record, so the next
-/// overflow tries it again.
+/// A removal the container refuses stays in the upload record, and the next
+/// overflow does not try it again: only an event for the path does.
 #[tokio::test]
-async fn a_failed_removal_keeps_the_path_for_the_next_overflow() {
+async fn a_refused_removal_is_not_tried_again_by_the_next_overflow() {
 	let dir = tempfile::tempdir().unwrap();
 	let src = dir.path().canonicalize().unwrap().join("src");
 	fs::create_dir(&src).unwrap();
@@ -300,10 +320,11 @@ async fn a_failed_removal_keeps_the_path_for_the_next_overflow() {
 		.into_iter()
 		.filter(|argv| argv.first().map(String::as_str) == Some("rm"))
 		.count();
-	// Each overflow tries the batch, then the path alone once: two `rm`s each.
+	// The first overflow tries the one-path batch once: one `rm`. The second
+	// overflow tries none, because the refused path is held.
 	assert_eq!(
-		removals, 4,
-		"the second overflow did not try the removal again"
+		removals, 1,
+		"the second overflow tried the refused removal again"
 	);
 }
 
@@ -458,148 +479,4 @@ async fn a_recreated_replica_is_not_sent_removals_of_files_it_never_received() {
 		old_removals.is_empty(),
 		"the recreated replica was sent a removal of old.py it never received: {old_removals:?}"
 	);
-}
-
-/// A compose file whose service `web` is scaled to two replicas.
-pub(super) fn scaled_file() -> crate::compose::types::ComposeFile {
-	crate::parse_str("services:\n  web:\n    image: alpine:latest\n    scale: 2\n").unwrap()
-}
-
-/// A restart rule over `root`, the other action a change can take.
-pub(super) fn restart_rule(root: &std::path::Path) -> RuleEntry {
-	RuleEntry {
-		rule: WatchRule {
-			path: "./src".to_string(),
-			action: WatchAction::Restart,
-			..Default::default()
-		},
-		..rule(root)
-	}
-}
-
-/// Dispatch one change of `path` through `rules`, as the watch loop does.
-pub(super) async fn dispatch_change(
-	engine: &Engine,
-	file: &crate::compose::types::ComposeFile,
-	path: &std::path::Path,
-	rules: &[RuleEntry],
-) {
-	let mut state = super::WatchState {
-		ensured: HashSet::new(),
-		legacy_ignored_warned: HashSet::new(),
-		legacy_included_warned: HashSet::new(),
-		link_skip_warned: HashSet::new(),
-		lock_per_action: false,
-	};
-	let mut done = HashSet::new();
-	engine
-		.dispatch_batch(file, &[path.to_path_buf()], rules, &mut state, &mut done)
-		.await;
-}
-
-/// The requests the fake answered that start with `method` and mention `part`.
-pub(super) fn requests_to(fake: &fake_podman::FakePodman, method: &str, part: &str) -> usize {
-	fake.requests
-		.lock()
-		.unwrap()
-		.iter()
-		.filter(|r| r.starts_with(&format!("{method} ")) && r.contains(part))
-		.count()
-}
-
-/// Each named container got one upload and one restart.
-pub(super) fn assert_one_upload_and_restart_each(fake: &fake_podman::FakePodman, names: &[&str]) {
-	for name in names {
-		let uploads = requests_to(fake, "PUT", &format!("/containers/{name}/"));
-		let restarts = requests_to(fake, "POST", &format!("/containers/{name}/restart"));
-		assert_eq!(
-			(uploads, restarts),
-			(1, 1),
-			"{name} was not acted on once per kind"
-		);
-	}
-}
-
-/// A service scaled to two that is stopped when the session starts keeps one
-/// entry per rule, and a later change reaches each container once.
-#[tokio::test]
-async fn a_stopped_service_scaled_to_two_acts_once_on_each_replica() {
-	let dir = tempfile::tempdir().unwrap();
-	let src = dir.path().canonicalize().unwrap().join("src");
-	fs::create_dir(&src).unwrap();
-	fs::write(src.join("main.rs"), b"fn main() {}").unwrap();
-	let listing = Arc::new(Mutex::new(listing_in(
-		&[("proj-web-1", "id-1"), ("proj-web-2", "id-2")],
-		"exited",
-	)));
-	let fake = fake_with_listing(listing.clone());
-	let engine = Engine::with_base_dir(fake.client(), "proj".into(), dir.path().to_path_buf());
-	let file = scaled_file();
-	let service = &file.services["web"];
-	let sync = engine.per_replica(rule(&src), service).await;
-	let restart = engine.per_replica(restart_rule(&src), service).await;
-	assert_eq!(sync.len(), 1, "one entry per rule when nothing runs");
-	assert_eq!(restart.len(), 1, "one entry per rule when nothing runs");
-
-	*listing.lock().unwrap() = listing_of(&[("proj-web-1", "id-1"), ("proj-web-2", "id-2")]);
-	let rules: Vec<RuleEntry> = sync.into_iter().chain(restart).collect();
-	dispatch_change(&engine, &file, &src.join("main.rs"), &rules).await;
-
-	assert_one_upload_and_restart_each(&fake, &["proj-web-1", "proj-web-2"]);
-}
-
-/// With one of two replicas running at the start, the second started later gets
-/// one action of each kind, and the running one is not acted on twice.
-#[tokio::test]
-async fn a_replica_started_later_gets_one_action_beside_the_running_one() {
-	let dir = tempfile::tempdir().unwrap();
-	let src = dir.path().canonicalize().unwrap().join("src");
-	fs::create_dir(&src).unwrap();
-	fs::write(src.join("main.rs"), b"fn main() {}").unwrap();
-	let listing = Arc::new(Mutex::new(listing_of(&[("proj-web-1", "id-1")])));
-	let fake = fake_with_listing(listing.clone());
-	let engine = Engine::with_base_dir(fake.client(), "proj".into(), dir.path().to_path_buf());
-	let file = scaled_file();
-	let service = &file.services["web"];
-	let sync = engine.per_replica(rule(&src), service).await;
-	let restart = engine.per_replica(restart_rule(&src), service).await;
-	assert_eq!(
-		sync.len(),
-		2,
-		"a running entry and a placeholder for the other"
-	);
-
-	*listing.lock().unwrap() = listing_of(&[("proj-web-1", "id-1"), ("proj-web-2", "id-2")]);
-	let rules: Vec<RuleEntry> = sync.into_iter().chain(restart).collect();
-	dispatch_change(&engine, &file, &src.join("main.rs"), &rules).await;
-
-	assert_one_upload_and_restart_each(&fake, &["proj-web-1", "proj-web-2"]);
-}
-
-/// A rule whose upload fails on both running replicas is named once in the
-/// overflow warning, not once per replica.
-#[tokio::test]
-async fn a_rule_failing_on_two_replicas_is_named_once_after_the_overflow() {
-	let dir = tempfile::tempdir().unwrap();
-	let src = dir.path().canonicalize().unwrap().join("src");
-	fs::create_dir(&src).unwrap();
-	fs::write(src.join("main.rs"), b"fn main() {}").unwrap();
-	let listing = listing_of(&[("proj-web-1", "id-1"), ("proj-web-2", "id-2")]);
-	let fake = fake_podman::start(move |method, target| {
-		if method == "GET" && target.contains("/containers/json") {
-			(200, listing.clone())
-		} else if method == "PUT" {
-			(500, r#"{"message":"refused"}"#.to_string())
-		} else {
-			answer(method, target)
-		}
-	});
-	let engine = Engine::with_base_dir(fake.client(), "proj".into(), dir.path().to_path_buf());
-	let file = scaled_file();
-	let rules = engine.per_replica(rule(&src), &file.services["web"]).await;
-	let mut ensured = HashSet::new();
-
-	let failed = engine.sync_all(&rules, &mut ensured, "resync").await;
-
-	assert_eq!(Engine::rules_not_recovered(&rules, &failed), ["web:./src"]);
 }

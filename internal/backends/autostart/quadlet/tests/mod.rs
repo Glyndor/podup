@@ -189,6 +189,7 @@ mod environment_file;
 mod failed_cleanup;
 mod install;
 mod job_units;
+mod no_systemd;
 mod oversized;
 mod ownership;
 mod rebuild;

@@ -141,3 +141,50 @@ fn a_hard_link_to_a_file_outside_is_not_followed() {
 		assert_contained(&format!("hard link to {target}"), &bytes);
 	}
 }
+
+/// A single file copied to a name the person chose: the name the container
+/// gave it is never used, so a colon in it does no harm.
+#[test]
+fn a_single_file_with_a_colon_in_its_container_name_goes_to_the_chosen_name() {
+	let root = tempfile::tempdir().unwrap();
+	let dst = root.path().join("out.txt");
+	let bytes = archive(&[raw(b"a:b", EntryType::Regular, b"", b"payload")]);
+	super::archive::extract_archive(&bytes, &dst).expect("extract");
+	assert_eq!(std::fs::read(&dst).unwrap(), b"payload");
+}
+
+/// On Windows a folder holding a name with a colon is refused as a whole; the
+/// file that comes before it in the archive is not written either.
+#[cfg(windows)]
+#[test]
+fn a_colon_name_in_a_folder_is_refused_before_anything_is_written() {
+	let root = tempfile::tempdir().unwrap();
+	let dest = root.path().join("dest");
+	std::fs::create_dir(&dest).unwrap();
+	let bytes = archive(&[
+		raw(b"ok.txt", EntryType::Regular, b"", b"a"),
+		raw(b"f.txt:notes", EntryType::Regular, b"", b"hidden"),
+	]);
+	let err = super::archive::extract_archive(&bytes, &dest).expect_err("refused");
+	assert!(err.to_string().contains("f.txt:notes"), "{err}");
+	assert!(listing(&dest).is_empty(), "{:?}", listing(&dest));
+}
+
+/// A stream cannot be checked before it is read, so a refused entry comes after
+/// the ones before it were written. The copy takes those back out: nothing is
+/// left in the destination, not even the folder the copy made.
+#[cfg(windows)]
+#[test]
+fn a_refused_entry_in_a_stream_takes_back_what_the_copy_wrote() {
+	let root = tempfile::tempdir().unwrap();
+	let dest = root.path().join("dest");
+	std::fs::create_dir(&dest).unwrap();
+	let bytes = archive(&[
+		raw(b"sub", EntryType::Directory, b"", b""),
+		raw(b"sub/a.txt", EntryType::Regular, b"", b"a"),
+		raw(b"f.txt:notes", EntryType::Regular, b"", b"hidden"),
+	]);
+	let err = extract_tar_guarded(std::io::Cursor::new(bytes), &dest).expect_err("refused");
+	assert!(err.to_string().contains("f.txt:notes"), "{err}");
+	assert!(listing(&dest).is_empty(), "{:?}", listing(&dest));
+}

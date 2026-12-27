@@ -226,7 +226,7 @@ services:
 
 On a bridge network (the project network, `bridge`, or `x-podman-pod`), `rootlessport` forwards published ports, so the container sees every client as one internal address. `network_mode: pasta` keeps the client's address; options go after a colon, as in `network_mode: "pasta:-T,15432"`. A pod runs on pasta when every service declares the same `network_mode: pasta` (options allowed) and then keeps the client's address. podup warns on `up` and `config` when a service publishes ports through such a proxy.
 
-A host range on one container port, such as `"8000-9000:80"`, publishes one port of the range, as Docker Compose does. When a container is created, podup takes the port that a running container it replaces publishes, and otherwise the lowest free port of the range; a stopped container holds no port, so its port is taken only when it is free. Containers created in one run never share a port. A range never takes a host port that another service of the project names, and a port this user may not bind, such as 80 without privileges, is skipped like a busy one. It prints a warning that names the port it chose. A range paired with a container range of the same length still publishes one port per container port. A pod refuses such a range, because the pod is created once for all its services and would publish every port of it.
+A host range on one container port, such as `"8000-9000:80"`, publishes one port of the range, as Docker Compose does. When a container is created, podup takes the port that a running container it replaces publishes, and otherwise the lowest free port of the range; a stopped container holds no port, so its port is taken only when it is free. Containers created in one run never share a port. A range never takes a host port that another service of the project names, and a port this user may not bind, such as 80 without privileges, is skipped like a busy one. It prints a warning that names the port it chose. A range paired with a container range of the same length still publishes one port per container port. A pod refuses such a range, because the pod is created once for all its services and would publish every port of it. Port 0 is not valid in a range: a host range that contains 0, such as `"0-5:80"` or `"0-0:80"`, is refused at load, and the message says to leave the host port out to get a random one.
 
 ### Privileged ports (< 1024)
 
@@ -537,7 +537,7 @@ macOS uses a running rootless `podman machine`'s local Unix socket.
 
 ### Windows
 
-Windows uses a running rootless `podman machine`'s local named pipe. The release is not Authenticode-signed; Smart App Control enabled hosts were reported to block it (#1774, 2026-09-22). SmartScreen behavior was not measured. Release-key checks do not establish Windows signing/reputation. For the reported blocked case, run the Linux binary inside `podman-machine-default` using the README's non-apt installer.
+Windows uses a running rootless `podman machine`'s local named pipe. Without `--socket`, `PODMAN_SOCKET` or `DOCKER_HOST`, podup takes the pipe of the machine behind podman's default connection: it reads `podman system connection list`, then the pipe of that machine from `podman machine inspect <machine>`, where a connection `<name>-root` belongs to the machine `<name>`. Podman is asked at most twice, with a time limit of a few seconds each. When podman names no default connection, podup lists the machines instead: one running machine is used, its pipe being `//./pipe/podman-<name>` (or `//./pipe/<name>` when the name starts with `podman`); several running machines are reported with the request to set `PODMAN_SOCKET`; none, or a podman that cannot be asked, leaves the pipe `//./pipe/podman-machine-default` to be tried. A default connection that is not a local machine is reported as an unsupported remote connection; point `PODMAN_SOCKET` at the machine's `npipe://` pipe instead. When nothing answers on the pipe, podup says that Podman is not running and names `podman machine start`, and `podman machine init` when there is no machine; a busy pipe says to stop and start the machine. The release is not Authenticode-signed; Smart App Control enabled hosts were reported to block it (#1774, 2026-09-22). SmartScreen behavior was not measured. Release-key checks do not establish Windows signing/reputation. For the reported blocked case, run the Linux binary inside `podman-machine-default` using the README's non-apt installer.
 
 In the no-user-systemd WSL case reported on 2026-09-10 (#1778), build `RUN` steps failed until `cgroup_manager` was set to `cgroupfs`. Runtime error and Podman/WSL versions were not recorded. Set it in that user's `containers.conf`:
 
@@ -554,6 +554,19 @@ podman --remote info --format '{{.Host.CgroupManager}}'
 ```
 
 If the API still reports `systemd`, restart it. This workaround is for that WSL case, not ordinary Linux.
+
+### Volumes on Windows
+
+Podman runs in the Linux machine, so a bind source is read in one of four ways:
+
+| Source | Where podup looks for it |
+|---|---|
+| `./html`, `C:\work\app\html`, `C:/work/app/html`, `~/x` | A folder of this computer. podup gives Podman the same folder inside the machine, `/mnt/c/work/app/html`, and creates it if it is missing. |
+| `/mnt/c/work/app/html` | The same folder as `C:\work\app\html`, and treated as it. |
+| `/var/lib/app` | Inside the Podman machine. podup creates nothing on the Windows disk for it; Podman reports it missing if it is not there. |
+| `\\server\share`, `C:folder` | Refused before the container is created: a network share cannot be mounted, and a path relative to the current folder of a drive has no fixed meaning. |
+
+A one-letter name is a volume unless the entry reads as a drive: `v:/data` mounts the volume `v`, while `C:\work:/data` mounts the folder `C:\work`. The long form (`type: bind`) states the intent without any reading. These paths were measured on WSL 2; Hyper-V machines were not measured.
 
 ## File references and path confinement
 

@@ -22,6 +22,7 @@
 //!
 //! They skip when Podman or `systemd --user` is unreachable, which is every
 //! non-Linux runner and the main CI job; the nested-virt lane is where they run.
+#![cfg(target_os = "linux")]
 
 use std::path::PathBuf;
 use std::process::Command;

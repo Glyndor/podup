@@ -34,6 +34,10 @@ pub(crate) fn ensure_required_bind_sources(
 			continue;
 		}
 		let abs = crate::engine::container::resolve_bind_source(src, base_dir);
+		if !crate::host_path::is_host_path(&abs, crate::host_path::PathStyle::host()) {
+			// Inside the Podman machine: this computer's disk cannot be checked.
+			continue;
+		}
 		// `./x` joined to the project directory reads as `<dir>/./x`; print it clean.
 		let shown: std::path::PathBuf = Path::new(&abs).components().collect();
 		let shown = shown.display();

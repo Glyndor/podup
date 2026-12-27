@@ -309,6 +309,11 @@ impl Engine {
 		// different host file.
 		let op = events::sync_op_for(path);
 		let removed = matches!(op, Ok(events::SyncOp::Remove));
+		// An event that names a path ends the hold a refused removal left on
+		// it: the next overflow may retry that removal again.
+		if let Ok(mut refused) = entry.refused_removals.lock() {
+			refused.remove(&(entry.container_name.clone(), path.to_path_buf()));
+		}
 		let result = self
 			.dispatch_sync(
 				&entry.container_name,

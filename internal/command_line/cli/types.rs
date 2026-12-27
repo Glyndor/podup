@@ -4,6 +4,27 @@ use clap::ValueEnum;
 
 use super::EgressEventsArgs;
 
+/// Image format `commit` writes (`--format`). Only docker records a commit message.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum CommitFormat {
+	/// The OCI image format, Podman's default.
+	Oci,
+	/// The format that records a commit message. Accepted, and not listed in the
+	/// help.
+	#[value(hide = true)]
+	Docker,
+}
+
+impl CommitFormat {
+	/// The library's image format for this choice.
+	pub(crate) fn image(self) -> podup::ImageFormat {
+		match self {
+			CommitFormat::Oci => podup::ImageFormat::Oci,
+			CommitFormat::Docker => podup::ImageFormat::Docker,
+		}
+	}
+}
+
 /// Output rendering for list commands (`images`, `volumes`, `top`, `wait`,
 /// `stats`). `ps` has its own, [`PsFormat`], which adds NDJSON.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, ValueEnum)]

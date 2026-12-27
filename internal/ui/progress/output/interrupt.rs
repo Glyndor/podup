@@ -1,7 +1,8 @@
 //! The process's answer to an interrupt or a terminate signal.
 //!
-//! One listener is the only receiver of SIGINT and SIGTERM (Ctrl-C on a Windows
-//! console) in the process. It starts with the first region or the first claim
+//! One listener is the only receiver of SIGINT and SIGTERM (on a Windows
+//! console, Ctrl-C, Ctrl-Break, and the close, logoff and shutdown events) in
+//! the process. It starts with the first region or the first claim
 //! and lives as long as the runtime it was started on. It is never released
 //! earlier: tokio keeps its OS-level handler installed after the last receiver
 //! is gone, so a released listener would leave the signals with nobody to act
@@ -26,9 +27,10 @@ use super::live;
 /// The signals this module answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-	/// SIGINT, or Ctrl-C on a console.
+	/// SIGINT, or Ctrl-C and Ctrl-Break on a Windows console.
 	Interrupt,
-	/// SIGTERM. A console never delivers it, so only unix receives it.
+	/// SIGTERM on unix. On a Windows console: the close, logoff and shutdown
+	/// events.
 	Terminate,
 }
 
@@ -321,14 +323,53 @@ fn register() -> io::Result<impl Future<Output = ()> + Send + 'static> {
 	})
 }
 
-/// Register for Ctrl-C now, and return the task that receives it. A console has
-/// no other of these signals.
+/// A console event that reaches the process on Windows.
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConsoleEvent {
+	CtrlC,
+	CtrlBreak,
+	Close,
+	Logoff,
+	Shutdown,
+}
+
+/// What a console event asks of the process. Ctrl-C and Ctrl-Break are an
+/// interrupt. Closing the console, logging off and shutting down end the
+/// session, so they are a terminate.
+#[cfg(any(windows, test))]
+const fn console_stop(event: ConsoleEvent) -> Stop {
+	match event {
+		ConsoleEvent::CtrlC | ConsoleEvent::CtrlBreak => Stop::Interrupt,
+		ConsoleEvent::Close | ConsoleEvent::Logoff | ConsoleEvent::Shutdown => Stop::Terminate,
+	}
+}
+
+/// Register for the console events now, and return the task that receives them.
+/// Windows ends the process a few seconds after a close, logoff or shutdown
+/// event, whatever the task has done by then.
 #[cfg(windows)]
 fn register() -> io::Result<impl Future<Output = ()> + Send + 'static> {
-	let mut ctrl_c = tokio::signal::windows::ctrl_c()?;
+	use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
+
+	let mut c = ctrl_c()?;
+	let mut brk = ctrl_break()?;
+	let mut close = ctrl_close()?;
+	let mut logoff = ctrl_logoff()?;
+	let mut shutdown = ctrl_shutdown()?;
 	Ok(async move {
-		while ctrl_c.recv().await.is_some() {
-			arrived(Stop::Interrupt);
+		loop {
+			let event = tokio::select! {
+				got = c.recv() => got.map(|()| ConsoleEvent::CtrlC),
+				got = brk.recv() => got.map(|()| ConsoleEvent::CtrlBreak),
+				got = close.recv() => got.map(|()| ConsoleEvent::Close),
+				got = logoff.recv() => got.map(|()| ConsoleEvent::Logoff),
+				got = shutdown.recv() => got.map(|()| ConsoleEvent::Shutdown),
+			};
+			match event {
+				Some(event) => arrived(console_stop(event)),
+				None => return,
+			}
 		}
 	})
 }

@@ -223,3 +223,28 @@ async fn the_daemon_is_asked_about_its_host_once_per_up() {
 	assert_eq!(bodies.len(), 2);
 	assert_eq!(infos, 1);
 }
+
+/// The unused range is the smaller of the UID and GID totals, each counted past
+/// its root entry: UID 1 + 65536 gives 65536, GID 1 + 1000 gives 1000.
+#[test]
+fn unused_ids_are_the_smaller_of_the_uid_and_gid_totals() {
+	let info = serde_json::from_value::<Info>(serde_json::json!({
+		"host": {
+			"idMappings": {
+				"uidmap": [{"container_id": 0, "host_id": 1000, "size": 1}, {"container_id": 1, "host_id": 100000, "size": 65536}],
+				"gidmap": [{"container_id": 0, "host_id": 1000, "size": 1}, {"container_id": 1, "host_id": 100000, "size": 1000}]
+			}
+		}
+	}))
+	.unwrap();
+	assert_eq!(info.unused_id_total(), 1000);
+}
+
+/// A `/info` with neither `idMappings` nor `security` is not rootless and has no
+/// unused IDs.
+#[test]
+fn an_info_without_mappings_or_security_is_not_rootless_and_has_no_ids() {
+	let info = serde_json::from_value::<Info>(serde_json::json!({ "host": {} })).unwrap();
+	assert!(!info.rootless());
+	assert_eq!(info.unused_id_total(), 0);
+}

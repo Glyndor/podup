@@ -255,7 +255,7 @@ pub(crate) fn entry_overrides_from_file(path: &std::path::Path) -> EntryResets {
 }
 
 fn entries_from_file(path: &std::path::Path, read: fn(&Value) -> EntryResets) -> EntryResets {
-	let Ok(text) = std::fs::read_to_string(path) else {
+	let Ok(text) = crate::filesystem::read_document_capped(path) else {
 		return EntryResets::new();
 	};
 	serde_yaml::from_str::<Value>(&text)
@@ -271,7 +271,7 @@ fn entries_from_file(path: &std::path::Path, read: fn(&Value) -> EntryResets) ->
 /// duplicate that, and returning empty simply means "no tags", which is the
 /// behaviour every file without them already gets.
 pub(crate) fn collect_from_file(path: &std::path::Path) -> Directives {
-	let Ok(text) = std::fs::read_to_string(path) else {
+	let Ok(text) = crate::filesystem::read_document_capped(path) else {
 		return Directives::new();
 	};
 	match serde_yaml::from_str::<Value>(&text) {

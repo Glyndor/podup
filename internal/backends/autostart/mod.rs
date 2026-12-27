@@ -13,7 +13,7 @@ mod systemd;
 mod unit_files;
 
 use install::{conflict, detect, options};
-use systemd::{guards, status, systemctl};
+use systemd::{guards, status, support, systemctl};
 use unit_files::{paths, service, start};
 
 #[cfg(test)]
@@ -39,6 +39,7 @@ pub use start::{
 	render_start_unit, sole_container, validate_start_unit_opts, StartModeRefusal, StartUnitOpts,
 };
 pub use status::{collect_status, status, NetworkWait, StatusReport};
+pub use support::require_systemd;
 pub use systemctl::{RealSystemCtl, SystemCtl};
 
 #[cfg(all(test, unix))]

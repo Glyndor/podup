@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use super::{process_vars, substitute_budgeted};
+use super::{names, process_vars, substitute_budgeted};
 use crate::error::{ComposeError, Result};
 
 /// A `(key, value, literal)` pair as the dotenv parser returns it: `literal`
@@ -46,8 +46,8 @@ fn expand(
 				Err(_) => value,
 			}
 		};
-		if !process.contains_key(&key) {
-			scope.insert(key.clone(), value.clone());
+		if names::get(process, &key, names::IGNORE_CASE).is_none() {
+			names::put(scope, &key, value.clone(), names::IGNORE_CASE);
 		}
 		out.push((key, value));
 	}
@@ -106,8 +106,8 @@ pub(super) fn default_layer(dir: &Path, strict: bool) -> Result<HashMap<String, 
 		.symlink_metadata()
 		.is_ok_and(|m| m.file_type().is_symlink())
 		&& !path.exists();
-	let content = match crate::filesystem::read_to_string_capped(&path) {
-		Ok(content) => content,
+	let bytes = match crate::filesystem::read_capped(&path) {
+		Ok(bytes) => bytes,
 		Err(_) if strict && dangling => {
 			return Err(ComposeError::EnvFile(format!(
 				"cannot read env file {source}: the file does not exist"
@@ -118,7 +118,26 @@ pub(super) fn default_layer(dir: &Path, strict: bool) -> Result<HashMap<String, 
 				"cannot read env file {source}: {e}"
 			)));
 		}
-		Err(_) => return Ok(layer),
+		Err(e) => {
+			// Lenient callers have no project to report to: the layer is left
+			// empty, and the reason is kept for a debug trace.
+			if e.kind() != std::io::ErrorKind::NotFound {
+				tracing::debug!("{source} is not read: {e}");
+			}
+			return Ok(layer);
+		}
+	};
+	let content = match crate::text_encoding::decode_env(bytes) {
+		Ok(content) => content,
+		Err(problem) if !strict => {
+			tracing::debug!("{source} is not read: {problem}");
+			return Ok(layer);
+		}
+		Err(problem) => {
+			return Err(ComposeError::EnvFile(format!(
+				"env file {source}: {problem}"
+			)));
+		}
 	};
 	let pairs = if strict {
 		crate::dotenv::parse_strict_marked(&content)
@@ -126,7 +145,9 @@ pub(super) fn default_layer(dir: &Path, strict: bool) -> Result<HashMap<String, 
 	} else {
 		crate::dotenv::parse_marked(&content)
 	};
-	layer.extend(expand(pairs, &process, &mut scope, strict, &source)?);
+	for (key, value) in expand(pairs, &process, &mut scope, strict, &source)? {
+		names::put(&mut layer, &key, value, names::IGNORE_CASE);
+	}
 	Ok(layer)
 }
 
@@ -148,15 +169,17 @@ pub fn dotenv_layer(dir: &Path, extra: &[String]) -> Result<HashMap<String, Stri
 		} else {
 			dir.join(path)
 		};
-		let content = crate::filesystem::read_to_string_capped(&abs).map_err(|e| {
+		let name = abs.display().to_string();
+		let source = crate::error::sanitize_name(&name);
+		let bytes = crate::filesystem::read_capped(&abs).map_err(|e| {
 			ComposeError::EnvFile(format!(
 				"env file not found: {} ({e})",
 				crate::error::sanitize_name(&abs.display().to_string())
 			))
 		})?;
+		let content = crate::text_encoding::decode_env(bytes)
+			.map_err(|problem| ComposeError::EnvFile(format!("env file {source}: {problem}")))?;
 		let pairs = crate::dotenv::parse_strict_marked(&content)?;
-		let name = abs.display().to_string();
-		let source = crate::error::sanitize_name(&name);
 		for (key, value, _) in &pairs {
 			// A disallowed control character (e.g. NUL) in a value would be
 			// interpolated verbatim into a compose scalar, where it is meaningless
@@ -173,7 +196,9 @@ pub fn dotenv_layer(dir: &Path, extra: &[String]) -> Result<HashMap<String, Stri
 				)));
 			}
 		}
-		layer.extend(expand(pairs, &process, &mut scope, true, &source)?);
+		for (key, value) in expand(pairs, &process, &mut scope, true, &source)? {
+			names::put(&mut layer, &key, value, names::IGNORE_CASE);
+		}
 	}
 	Ok(layer)
 }

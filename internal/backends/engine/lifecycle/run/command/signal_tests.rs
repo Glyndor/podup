@@ -171,3 +171,23 @@ async fn an_undelivered_signal_replaces_only_a_run_exit_status() {
 		assert!(expected(&error), "{error:?}");
 	}
 }
+
+/// A SIGTERM that arrives after the session, while the cleanup runs, is not passed
+/// on, and the run does not read it: it stays on the claim, which answers it when
+/// the claim is released.
+#[tokio::test(start_paused = true)]
+async fn a_terminate_during_the_cleanup_is_left_unread_on_the_claim() {
+	let fake = fake_kill(204);
+	let (mut signals, deliver) = Delegation::local(&[Stop::Interrupt, Stop::Terminate]);
+	engine(&fake)
+		.forward_signals("one-off", &mut signals, async { Ok(()) })
+		.await
+		.unwrap();
+	assert!(deliver(Stop::Terminate));
+	assert_eq!(signals.pending(), Some(Stop::Terminate));
+	let requests = fake.requests.lock().unwrap();
+	assert!(
+		requests.iter().all(|r| !r.contains("/kill")),
+		"{requests:?}"
+	);
+}

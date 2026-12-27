@@ -56,6 +56,7 @@ fn display_covers_all_variants() {
 		("extends error: e", ComposeError::Extends("e".into())),
 		("include error: i", ComposeError::Include("i".into())),
 		("watch error: w", ComposeError::Watch("w".into())),
+		("watch error: x", ComposeError::WatchExit("x".into())),
 		(
 			"unsupported feature: u",
 			ComposeError::Unsupported("u".into()),

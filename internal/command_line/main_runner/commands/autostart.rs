@@ -43,6 +43,19 @@ pub(crate) async fn dispatch(
 	file: &ComposeFile,
 	kind: &AutostartCommands,
 ) -> podup::Result<()> {
+	// Install and rebuild need systemd: refuse a host without it before anything else,
+	// Podman included, is looked at. A dry-run install only judges the operating
+	// system. Rebuild has no dry run and always needs `systemctl`. Uninstall and
+	// status run anywhere.
+	match kind {
+		AutostartCommands::Install { .. } => {
+			podup::autostart::require_systemd(&podup::autostart::RealSystemCtl, env.dry_run)?;
+		}
+		AutostartCommands::Rebuild { .. } => {
+			podup::autostart::require_systemd(&podup::autostart::RealSystemCtl, false)?;
+		}
+		_ => {}
+	}
 	match kind {
 		AutostartCommands::Install {
 			mode: AutostartMode::Quadlet,
@@ -60,7 +73,7 @@ pub(crate) async fn dispatch(
 			// the compose file. It still needs the base directory absolute: a
 			// `.build` unit's context is resolved by the systemd generator with no
 			// cwd, so a relative context would look under the unit directory.
-			let base_dir = std::fs::canonicalize(&base_dir).unwrap_or(base_dir);
+			let base_dir = podup::shown_path(&base_dir);
 			// Only the services the active profiles select are part of the
 			// project: a unit for a service behind an inactive profile would
 			// start a container the operator's own run never starts.
@@ -214,14 +227,14 @@ fn service_unit_opts(
 	// file, and the working directory to absolute paths the unit can embed.
 	let exe = std::env::current_exe()
 		.map_err(|e| ComposeError::Autostart(format!("cannot locate the podup executable: {e}")))?;
-	let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+	let exe = podup::shown_path(&exe);
 	let mut abs_files = Vec::with_capacity(compose_files.len());
 	for f in compose_files {
-		abs_files.push(std::fs::canonicalize(f).map_err(|e| {
+		abs_files.push(podup::shown_canonical(f).map_err(|e| {
 			ComposeError::Autostart(format!("cannot resolve compose file {}: {e}", f.display()))
 		})?);
 	}
-	let working_dir = std::fs::canonicalize(base_dir).unwrap_or_else(|_| base_dir.to_path_buf());
+	let working_dir = podup::shown_path(base_dir);
 	// The project directory, absolute, when the operator selected one. The
 	// unit carries it as its working directory, and podup needs the flag too:
 	// it resolves relative paths against the compose file's own directory
@@ -229,7 +242,7 @@ fn service_unit_opts(
 	let project_directory = env
 		.project_directory
 		.as_ref()
-		.map(|dir| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
+		.map(|dir| podup::shown_path(dir));
 	// The longest stop_grace_period in the project. systemd bounds the whole
 	// ExecStop independently of what podup does inside it, and its default
 	// is 90s, so without this a stack whose slowest container needs longer
@@ -271,7 +284,7 @@ fn resolve_podman() -> podup::Result<PathBuf> {
 	for dir in std::env::split_paths(&path) {
 		let candidate = dir.join("podman");
 		if candidate.is_file() {
-			return Ok(std::fs::canonicalize(&candidate).unwrap_or(candidate));
+			return Ok(podup::shown_path(&candidate));
 		}
 	}
 	Err(ComposeError::Autostart(
