@@ -169,6 +169,14 @@ print(len(bad) + len(missing))
 PY
 )"
 
+# The queue workflow is held whole: a permission added to its job is a difference that the
+# snapshot names. A pin moved by hand is not one (the pins section above), because the
+# automatic update that moves it is allowed to pass.
+fresh
+edit dependabot-queue.yml 's.replace("      issues: write # the events", "      pull-requests: write\n      issues: write # the events", 1)'
+check "a pull-requests permission added to the queue job is a difference" 1 "$(verdict)"
+check "the failure names the job and the key" 1 "$(mentions 'jobs/queue/permissions/pull-requests')"
+
 echo
 echo "passed: $pass  failed: $fail"
 printf 'DONE %s %d %d\n' "${BASH_SOURCE[0]##*/}" "$pass" "$fail"

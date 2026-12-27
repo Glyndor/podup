@@ -65,6 +65,7 @@ fn audit_sensitive_bind_mount_does_not_fire_on_named_or_tmpfs_mounts() {
 	for spec in [
 		"data:/data",      // named volume
 		"/data",           // anonymous volume
+		"/etc",            // anonymous volume on a sensitive path
 		"/tmp/data:/data", // bind of /tmp: not sensitive
 	] {
 		let body =

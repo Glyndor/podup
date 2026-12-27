@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn finding_2_refuses_unowned_pod_reuse_recreate_and_remove() {
 	let file = crate::parse_str("services: {}\nx-podman-pod: true\n").unwrap();
-	let hash = crate::engine::pod::pod_config_hash(&[], &file);
+	let hash = crate::engine::pod::pod_config_hash(&[], &file, "proj");
 	for owner in [None, Some("other")] {
 		for recorded in [hash.as_str(), "stale"] {
 			let mut labels = serde_json::json!({"podup.pod-config-hash":recorded});

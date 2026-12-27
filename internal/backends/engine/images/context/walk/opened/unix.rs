@@ -51,6 +51,41 @@ fn open_root_pinned(root: &Path) -> io::Result<File> {
 	current.map_or_else(|| Ok(fs::open(".", DIRECTORY, Mode::empty())?.into()), Ok)
 }
 
+/// Open the leaf `path` with its parent pinned: the parent is opened one
+/// component at a time by [`open_root_pinned`], and the leaf is looked up in it
+/// with no link followed. A link is returned as its target text.
+pub(super) fn open_leaf(path: &Path) -> io::Result<Entry> {
+	let name = path.file_name().ok_or_else(changed_type)?;
+	let parent = path.parent().ok_or_else(changed_type)?;
+	let dir = open_root_pinned(parent)?;
+	let stat = fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+	let kind = fs::FileType::from_raw_mode(stat.st_mode);
+	if kind == fs::FileType::Symlink {
+		let target = fs::readlinkat(&dir, name, Vec::new())?;
+		return Ok(Entry::Symlink(
+			Path::new(OsStr::from_bytes(target.as_bytes())).to_path_buf(),
+		));
+	}
+	if kind != fs::FileType::RegularFile {
+		return Err(changed_type());
+	}
+	let file: File = fs::openat(
+		&dir,
+		name,
+		OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+		Mode::empty(),
+	)?
+	.into();
+	let opened = fs::fstat(&file)?;
+	if fs::FileType::from_raw_mode(opened.st_mode) != kind
+		|| opened.st_dev != stat.st_dev
+		|| opened.st_ino != stat.st_ino
+	{
+		return Err(changed_type());
+	}
+	Ok(Entry::File(file))
+}
+
 fn collect(
 	dir: &File,
 	path: &Path,

@@ -339,7 +339,8 @@ pub fn build_vars(dir: &Path) -> HashMap<String, String> {
 /// the default `.env` (which is therefore not loaded), and among several files
 /// the **last** one wins. With no explicit files the default `.env` is read, and
 /// one with an unterminated quoted value is an error that names the file and the
-/// key (a missing or unreadable `.env` is not). Process env always takes
+/// key (a missing `.env` is not, and an unreadable one is an error naming the
+/// file). Process env always takes
 /// precedence over file values.
 ///
 /// An explicitly-passed `--env-file` that is missing, unreadable, or malformed

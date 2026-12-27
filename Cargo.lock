@@ -723,7 +723,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "podup"
-version = "7.2.0"
+version = "8.0.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "podup-ingress"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "httparse",
  "podup-wire",
@@ -785,6 +785,7 @@ dependencies = [
 name = "podup-yaml"
 version = "0.1.0"
 dependencies = [
+ "indexmap",
  "ryu",
  "serde",
  "yaml_serde",

@@ -69,6 +69,10 @@ signed manifest and the digest, and installs it under
 irm https://glyndor.net/podup/install/windows | iex
 ```
 
+The installer checks the release signature with Python 3 and the `cryptography`
+package, so install that first. The Microsoft Store aliases named `python` and
+`python3` are not Python and do not count.
+
 The Windows binary is not Authenticode-signed, so a host with Smart App Control
 enabled can block it. [Migrating from Compose](docs/docker-migration.md#windows)
 describes running the Linux binary inside `podman-machine-default` instead.

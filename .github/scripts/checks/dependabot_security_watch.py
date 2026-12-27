@@ -41,11 +41,12 @@ RELEASE_BRANCH = "develop"
 # an open advisory, and whoever reads this at 3 a.m. should not have to work
 # out the branch flow from the workflow standard.
 RELAND_PROCEDURE = """\
-Re-land each one by hand off develop; main-guard is right to refuse it as is:
-  1. git switch -c deps/<name>-<version> origin/develop
-  2. apply the same bump the stuck pull request carries and commit it (-s -S)
-  3. open a pull request into develop; it ships to main with the next release
-  4. close the stuck pull request with a comment pointing at the new one
+The queue carries a security update to develop on its daily pass: it retargets the pull
+request and, once it is green and seven days have passed since the queue first saw what it
+proposes, puts it in the merge queue. Nothing needs to be done by hand.
+A pull request still against main after two days means the queue did not run or wrote down
+why it did not act; the issue it opens, Dependabot security updates are waiting for a person,
+says what waits.
 """
 
 

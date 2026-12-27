@@ -9,7 +9,8 @@
 //! resize events differ per platform, and all three live behind the one
 //! signature `query::terminal` exports.
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use futures_util::{Stream, StreamExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::error::{ComposeError, Result};
 use crate::libpod::client::Hijacked;
@@ -51,62 +52,23 @@ impl Engine {
 		// startup and is safe to drop.
 		drain_stdin();
 
-		let (mut server_read, mut server_write) = tokio::io::split(hijacked.stream);
-		let mut stdin = tokio::io::stdin();
-		let mut stdout = tokio::io::stdout();
-
 		// Follow the window. libpod has no way to learn the caller's terminal
 		// size on its own, so every change has to be forwarded or a resized
 		// window leaves the remote program drawing at the old geometry.
-		let mut resize = ResizeWatcher::new().map_err(ComposeError::Io)?;
+		let resize = ResizeWatcher::new().map_err(ComposeError::Io)?;
+		let resizes = futures_util::stream::unfold(resize, |mut watcher| async move {
+			let size = watcher.next().await;
+			Some((size, watcher))
+		});
 
-		let mut to_server = [0u8; 8 * 1024];
-		let mut from_server = [0u8; 32 * 1024];
-
-		loop {
-			tokio::select! {
-				// Output first: a biased select would starve it behind a caller
-				// holding the keyboard down, and seeing the command's output is
-				// the point of being attached.
-				read = server_read.read(&mut from_server) => {
-					match read {
-						Ok(0) => break,
-						Ok(n) => {
-							stdout.write_all(&from_server[..n]).await.map_err(ComposeError::Io)?;
-							stdout.flush().await.map_err(ComposeError::Io)?;
-						}
-						// The command exiting closes this side; that is the
-						// ordinary end of an interactive session, not a failure.
-						Err(_) => break,
-					}
-				}
-				read = stdin.read(&mut to_server) => {
-					match read {
-						// Ctrl-D / a closed stdin: stop writing but keep reading,
-						// so the command can finish and flush. Shutting the write
-						// half is what tells it EOF.
-						Ok(0) => {
-							let _ = server_write.shutdown().await;
-						}
-						Ok(n) => {
-							if server_write.write_all(&to_server[..n]).await.is_err() {
-								break;
-							}
-							if server_write.flush().await.is_err() {
-								break;
-							}
-						}
-						Err(_) => break,
-					}
-				}
-				size = resize.next() => {
-					let (rows, cols) = size;
-					self.resize_pty(resize_base, rows, cols).await;
-				}
-			}
-		}
-
-		Ok(())
+		pump_bytes(
+			hijacked.stream,
+			tokio::io::stdin(),
+			tokio::io::stdout(),
+			resizes,
+			move |rows, cols| self.resize_pty(resize_base, rows, cols),
+		)
+		.await
 	}
 
 	/// Tell libpod the pty's new size. Best-effort: a failed resize makes the
@@ -119,3 +81,82 @@ impl Engine {
 		}
 	}
 }
+
+/// The byte loop of an interactive session: the session's output goes to
+/// `stdout`, the caller's `stdin` goes to the session, and every size that
+/// `resizes` yields is handed to `on_resize`. Ends when the session's output
+/// ends.
+///
+/// Once the caller's stdin reports end of file it is no longer read. A hung-up
+/// terminal reports end of file on every read, and a loop that kept reading it
+/// would spin for as long as the command runs.
+pub(super) async fn pump_bytes<S, I, O, Z, R, F>(
+	session: S,
+	mut stdin: I,
+	mut stdout: O,
+	resizes: Z,
+	mut on_resize: R,
+) -> Result<()>
+where
+	S: AsyncRead + AsyncWrite + Unpin,
+	I: AsyncRead + Unpin,
+	O: AsyncWrite + Unpin,
+	Z: Stream<Item = (u16, u16)>,
+	R: FnMut(u16, u16) -> F,
+	F: std::future::Future<Output = ()>,
+{
+	let (mut server_read, mut server_write) = tokio::io::split(session);
+	let mut to_server = [0u8; 8 * 1024];
+	let mut from_server = [0u8; 32 * 1024];
+	let mut stdin_open = true;
+	tokio::pin!(resizes);
+
+	loop {
+		tokio::select! {
+			// Output first: a biased select would starve it behind a caller
+			// holding the keyboard down, and seeing the command's output is
+			// the point of being attached.
+			read = server_read.read(&mut from_server) => {
+				match read {
+					Ok(0) => break,
+					Ok(n) => {
+						stdout.write_all(&from_server[..n]).await.map_err(ComposeError::Io)?;
+						stdout.flush().await.map_err(ComposeError::Io)?;
+					}
+					// The command exiting closes this side; that is the
+					// ordinary end of an interactive session, not a failure.
+					Err(_) => break,
+				}
+			}
+			read = stdin.read(&mut to_server), if stdin_open => {
+				match read {
+					// Ctrl-D / a closed stdin: stop writing but keep reading,
+					// so the command can finish and flush. Shutting the write
+					// half is what tells it EOF.
+					Ok(0) => {
+						stdin_open = false;
+						let _ = server_write.shutdown().await;
+					}
+					Ok(n) => {
+						if server_write.write_all(&to_server[..n]).await.is_err() {
+							break;
+						}
+						if server_write.flush().await.is_err() {
+							break;
+						}
+					}
+					Err(_) => break,
+				}
+			}
+			Some((rows, cols)) = resizes.next() => {
+				on_resize(rows, cols).await;
+			}
+		}
+	}
+
+	Ok(())
+}
+
+#[cfg(test)]
+#[path = "pump_tests.rs"]
+mod tests;

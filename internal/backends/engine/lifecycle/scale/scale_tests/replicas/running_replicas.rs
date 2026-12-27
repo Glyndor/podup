@@ -11,11 +11,11 @@ use super::super::*;
 #[cfg(unix)]
 async fn live_project_running_replicas_sorted_drops_non_running_and_keeps_ascending_order() {
 	let containers = r#"[
-		{"Names":["/proj-web-3"],"State":"running","Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-4"],"State":"created","Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-5"],"State":"paused","Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-2"],"State":"exited","Labels":{"podup.service":"web"}}
+		{"Names":["/proj-web-3"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-4"],"State":"created","Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-5"],"State":"paused","Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-2"],"State":"exited","Labels":{"podup.service":"web","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {

@@ -206,6 +206,71 @@ check "the native lane job runs for a pull request and the queue (and on the sch
 	"$(awk '/^  podman-native:/{f=1} f&&/github.event_name == .pull_request. \|\| github.event_name == .merge_group./{c++;exit} END{print c+0}' "$workflow")"
 check "the VM job never runs for a pull request or the queue" 1 \
 	"$(awk '/^  podman-vm:/{f=1} f&&/github.event_name != .pull_request. && github.event_name != .merge_group./{c++;exit} END{print c+0}' "$workflow")"
+# The crates podup compiles: the library of the proxy and the crate both proxies share are linked into it, so the
+# lane boots for their sources. The proxy's own entry point, its integration tests and its container file are not.
+for path in wire/src/lib.rs wire/Cargo.toml egress/src/lib.rs egress/src/rules.rs egress/src/serve/mod.rs \
+	egress/src/rules_tests.rs egress/Cargo.toml egress/build.rs; do
+	run_case 1 "$path"
+done
+for path in egress/src/main.rs egress/tests/program.rs egress/Containerfile ingress/src/main.rs ingress/src/lib.rs \
+	ingress/Cargo.toml; do
+	run_case 0 "$path"
+done
+# The premise of the exemptions, read from the manifests with no cargo and no network: every source of every crate
+# the root package links, directly or through another path dependency, must boot the lane. A crate named here as
+# exempt is a crate whose code podup runs without the VM ever seeing it. The root package's own manifest and the
+# manifests it names are read; a dependency that is not a path dependency is not a file of this tree.
+linked="$(python3 - "$HERE" <<'PY'
+import os
+import sys
+import tomllib
+
+root = sys.argv[1]
+
+
+def path_deps(directory, sections):
+    with open(os.path.join(root, directory, "Cargo.toml"), "rb") as fh:
+        data = tomllib.load(fh)
+    tables = [data.get(name, {}) for name in sections]
+    for target in data.get("target", {}).values():
+        tables += [target.get(name, {}) for name in sections]
+    for table in tables:
+        for spec in table.values():
+            if isinstance(spec, dict) and "path" in spec:
+                yield os.path.normpath(os.path.join(directory, spec["path"]))
+
+
+linked = set()
+queue = list(path_deps(".", ("dependencies", "build-dependencies", "dev-dependencies")))
+while queue:
+    crate = queue.pop()
+    if crate in linked or crate == ".":
+        continue
+    linked.add(crate)
+    queue.extend(path_deps(crate, ("dependencies", "build-dependencies")))
+for crate in sorted(linked):
+    files = [os.path.join(crate, "Cargo.toml")]
+    if os.path.exists(os.path.join(root, crate, "build.rs")):
+        files.append(os.path.join(crate, "build.rs"))
+    # A dependency's binary targets are built into that crate's own package, never into podup: src/main.rs and src/bin/.
+    for dirpath, _dirs, names in os.walk(os.path.join(root, crate, "src")):
+        for name in names:
+            relative = os.path.relpath(os.path.join(dirpath, name), os.path.join(root, crate))
+            if relative == os.path.join("src", "main.rs") or relative.startswith(os.path.join("src", "bin") + os.sep):
+                continue
+            files.append(os.path.join(crate, relative))
+    for f in sorted(files):
+        print(f)
+PY
+)"
+check "the manifests name the library of podup-egress and the crate of podup-wire" 2 \
+	"$(grep -cx -e 'egress/src/lib.rs' -e 'wire/src/lib.rs' <<<"$linked")"
+exempt=""
+while IFS= read -r f; do
+	[ -n "$f" ] || continue
+	bash "$script" "$f" >/dev/null 2>&1 && exempt="$exempt $f"
+done <<<"$linked"
+check "no source of a crate the root package links is exempt from the lane" "" "$exempt"
 
 echo
 echo "passed: $pass  failed: $fail"

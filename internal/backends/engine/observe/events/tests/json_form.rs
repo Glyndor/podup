@@ -53,3 +53,21 @@ fn json_mode_emits_both_exit_code_keys() {
 		"the compat handler rewrote `status` to `die` too: {parsed:?}"
 	);
 }
+
+/// A container name that holds the characters a terminal acts on reaches the
+/// `--format json` line as escapes only, and the line decodes back unchanged.
+#[test]
+fn json_mode_escapes_terminal_characters_and_reads_back() {
+	let name = "web\u{202e}\u{9b}\u{7f}\u{e0041}";
+	let ev = json!({
+		"Type": "container",
+		"Action": "start",
+		"Actor": { "Attributes": { "name": name } }
+	});
+	let out = format_event(&ev, true);
+	for raw in ['\u{202e}', '\u{9b}', '\u{7f}', '\u{e0041}'] {
+		assert!(!out.contains(raw), "raw U+{:04X} in {out:?}", raw as u32);
+	}
+	let parsed: Value = serde_json::from_str(out.trim()).expect("one JSON object per line");
+	assert_eq!(parsed.pointer("/Actor/Attributes/name"), Some(&json!(name)));
+}

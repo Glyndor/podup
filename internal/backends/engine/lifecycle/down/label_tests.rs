@@ -36,8 +36,8 @@ fn volume_owned_by_matches_project_label() {
 #[cfg(unix)]
 async fn down_by_label_propagates_a_real_removal_failure_after_completing_the_rest() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db"}}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-db-1"],"Labels":{"podup.service":"db","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {

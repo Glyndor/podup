@@ -20,8 +20,8 @@ use std::path::Path;
 use crate::error::{ComposeError, Result};
 
 use crate::engine::context::walk::walk_dir;
-use crate::engine::copy::pack_common::{append_pinned, record_one, walk, KindDispatch};
-use crate::engine::copy::verify::SentEntry;
+use crate::engine::copy::pack_common::{append_pinned, push_entry, record_one, walk, KindDispatch};
+use crate::engine::copy::verify::{SentEntry, SentKind};
 
 /// Pack `src` into a gzipped tar, storing its top-level entry under
 /// `entry_name`.
@@ -114,18 +114,68 @@ pub(in crate::backends::engine) fn build_sync_tar<W: Write>(
 		}
 		walked.map_err(watch_io)?;
 	} else if !skip(entry_name) {
-		record_one(
-			tar,
-			sent,
-			entry_name,
-			src,
-			KindDispatch::FileOrLink,
-			false,
-			watch_tar,
-		)?;
+		pack_leaf(tar, sent, src, entry_name)?;
 	}
 
 	Ok(())
+}
+
+/// Pack the file or link `src` under `entry_name`. `src` is opened with its
+/// parent chain pinned, none of the components followed, so a link in any
+/// parent component refuses the entry, and the parent is not listed. A link
+/// that is `src` itself is packed as a link.
+fn pack_leaf<W: Write>(
+	tar: &mut tar::Builder<W>,
+	sent: &mut Vec<SentEntry>,
+	src: &Path,
+	entry_name: &Path,
+) -> Result<()> {
+	let entry = crate::engine::context::walk::open_leaf_pinned(src).map_err(|e| {
+		match src.symlink_metadata() {
+			Ok(m) if !(m.is_file() || m.file_type().is_symlink()) => {
+				watch_err(format!("{} is not a regular file or link", src.display()))
+			}
+			_ if e.kind() == std::io::ErrorKind::NotFound => {
+				watch_err(format!("{} is no longer present", src.display()))
+			}
+			_ => watch_err(format!("{}: {e}", src.display())),
+		}
+	})?;
+	pack_leaf_entry(tar, sent, entry_name, entry, src)
+}
+
+/// Append one entry the pinned walk handed over for a single changed path, and
+/// record it under `name`.
+fn pack_leaf_entry<W: Write>(
+	tar: &mut tar::Builder<W>,
+	sent: &mut Vec<SentEntry>,
+	name: &Path,
+	entry: walk::Entry,
+	src: &Path,
+) -> Result<()> {
+	match entry {
+		walk::Entry::File(mut file) => {
+			let size = crate::engine::context::tar_stream::append_pinned_file(tar, name, &mut file)
+				.map_err(watch_io)?;
+			push_entry(sent, name, SentKind::File(size))
+		}
+		walk::Entry::Symlink(target) => {
+			let target_str = target
+				.to_str()
+				.ok_or_else(|| watch_err("symlink link name is not UTF-8".into()))?;
+			let mut header = tar::Header::new_gnu();
+			header.set_entry_type(tar::EntryType::Symlink);
+			header.set_size(0);
+			header.set_mode(0o777);
+			tar.append_link(&mut header, name, &target)
+				.map_err(watch_io)?;
+			push_entry(sent, name, SentKind::Link(target_str.to_string()))
+		}
+		walk::Entry::Directory(_) => Err(watch_err(format!(
+			"{} changed type while it was read",
+			src.display()
+		))),
+	}
 }
 
 /// True when the upload for `src` under `entry_name` would record at least

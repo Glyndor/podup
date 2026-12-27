@@ -91,6 +91,7 @@ fn interpolate_in(
 ) -> Result<()> {
 	match value {
 		serde_yaml::Value::String(s) if s.contains('$') => {
+			let volume = volume_source_form(path).map(|long| (long, s.clone()));
 			*value = if text {
 				serde_yaml::Value::String(
 					crate::substitute::substitute_budgeted(s, vars, spent, warned)
@@ -99,6 +100,9 @@ fn interpolate_in(
 			} else {
 				interpolate_scalar(s, vars, spent, warned, path)?
 			};
+			if let Some((long, entry)) = volume {
+				refuse_empty_volume_source(path, &entry, long, vars, value)?;
+			}
 		}
 		serde_yaml::Value::Tagged(tagged) => {
 			interpolate_in(
@@ -160,6 +164,86 @@ fn interpolate_in(
 		_ => {}
 	}
 	Ok(())
+}
+
+/// Whether `path` is a `volumes:` item in short form (`Some(false)`) or the
+/// `source:` of a long-form one (`Some(true)`).
+fn volume_source_form(path: &str) -> Option<bool> {
+	if path.ends_with(".volumes.[]") {
+		Some(false)
+	} else if path.ends_with(".volumes.[].source") {
+		Some(true)
+	} else {
+		None
+	}
+}
+
+/// Refuse a `volumes:` source that a variable left empty. The entry would then
+/// name no source and become an anonymous volume, so the refusal names the
+/// variable that is not set, next to the entry as written. `long` says whether
+/// `entry` is the source of a long-form mount, which is empty when its text is.
+/// `resolved` is the value the entry became.
+fn refuse_empty_volume_source(
+	path: &str,
+	entry: &str,
+	long: bool,
+	vars: &HashMap<String, String>,
+	resolved: &serde_yaml::Value,
+) -> Result<()> {
+	let serde_yaml::Value::String(text) = resolved else {
+		return Ok(());
+	};
+	let empty = if long {
+		text.is_empty()
+	} else {
+		text.starts_with(':')
+	};
+	if !empty {
+		return Ok(());
+	}
+	let unset = source_variable_names(entry)
+		.into_iter()
+		.find(|name| vars.get(*name).is_none_or(String::is_empty));
+	match unset {
+		Some(name) => Err(crate::error::ComposeError::Invalid(format!(
+			"{path}: the source of '{}' is empty because {name} is not set",
+			crate::error::sanitize_name(entry)
+		))),
+		None => Ok(()),
+	}
+}
+
+/// The names of the variables the source part of a short volume entry reads,
+/// in the order they appear: `DATA_DIR` in `${DATA_DIR}:/var/lib/app`. The
+/// source ends at the first `:` outside a `${...}` reference.
+fn source_variable_names(entry: &str) -> Vec<&str> {
+	let bytes = entry.as_bytes();
+	let mut names = Vec::new();
+	let mut depth = 0_usize;
+	let mut i = 0;
+	while i < bytes.len() {
+		match bytes[i] {
+			b'{' => depth += 1,
+			b'}' => depth = depth.saturating_sub(1),
+			b':' if depth == 0 => break,
+			b'$' => {
+				let start = if bytes.get(i + 1) == Some(&b'{') {
+					i + 2
+				} else {
+					i + 1
+				};
+				let end = entry[start..]
+					.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+					.map_or(entry.len(), |offset| start + offset);
+				if end > start {
+					names.push(&entry[start..end]);
+				}
+			}
+			_ => {}
+		}
+		i += 1;
+	}
+	names
 }
 
 /// Whether `path` is the `mode:` of a secret or config reference or of a tmpfs.

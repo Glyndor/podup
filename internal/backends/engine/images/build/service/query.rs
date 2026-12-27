@@ -17,7 +17,6 @@ use super::endpoint_values;
 impl Engine {
 	pub(super) async fn service_build_query(
 		&self,
-		service_name: &str,
 		service: &Service,
 		build: &BuildConfig,
 		opts: &BuildOptions,
@@ -37,20 +36,23 @@ impl Engine {
 		let arg_map = build.args().to_map();
 		let mut build_args: std::collections::HashMap<String, String> =
 			std::collections::HashMap::new();
+		// A `build.args` entry without a value takes the project environment's
+		// value. One that the environment does not define is not sent, so the
+		// Dockerfile's own `ARG` default applies, as in Docker Compose.
 		for (k, v) in arg_map {
-			let value = v.unwrap_or_else(|| project_vars.get(&k).cloned().unwrap_or_default());
+			let Some(value) = v.or_else(|| project_vars.get(&k).cloned()) else {
+				continue;
+			};
 			build_args.insert(k, value);
 		}
 		// CLI `--build-arg KEY=VAL` overrides the compose `build.args`. A bare
 		// `KEY` (no `=`) takes its value from the project environment, matching
-		// docker compose.
+		// docker compose; one the environment does not define leaves the compose
+		// value, or the Dockerfile default, in place.
 		for entry in &opts.build_args {
 			let (k, v) = match entry.split_once('=') {
-				Some((k, v)) => (k.to_string(), v.to_string()),
-				None => (
-					entry.clone(),
-					project_vars.get(entry).cloned().unwrap_or_default(),
-				),
+				Some((k, v)) => (k.to_string(), Some(v.to_string())),
+				None => (entry.clone(), project_vars.get(entry).cloned()),
 			};
 			// A bare `=value` (empty key) is a user typo Podman would silently
 			// ignore; reject it with a clear diagnostic instead.
@@ -59,6 +61,9 @@ impl Engine {
 					"invalid --build-arg '{entry}': empty argument name"
 				)));
 			}
+			let Some(v) = v else {
+				continue;
+			};
 			build_args.insert(k, v);
 		}
 
@@ -79,22 +84,16 @@ impl Engine {
 			);
 		}
 
+		// A `BTreeMap` keeps the label order deterministic across builds, so a
+		// second `podup build` of the same Containerfile hits the layer cache
+		// instead of producing a different `LABEL` step every time. podup writes
+		// no label of its own on an image: a container started from the image
+		// would inherit it, and podup would read that container as its own.
 		let mut labels: std::collections::BTreeMap<String, String> =
 			std::collections::BTreeMap::new();
 		if let BuildConfig::Config { labels: l, .. } = build {
 			labels.extend(l.to_map());
 		}
-		// Stamp podup's ownership labels AFTER the user's `build.labels` so a
-		// user label named `podup.project` cannot displace this project's
-		// value. Without this, `build.labels: {podup.project: other}` would
-		// make `podman image prune --filter label=podup.project=<self>`
-		// miss every image this build produced and reach for `other`'s
-		// instead. A `BTreeMap` (rather than the `HashMap` this used to be)
-		// keeps the label order deterministic across builds, so a second
-		// `podup build` of the same Containerfile hits the layer cache instead
-		// of producing a different `LABEL` step every time.
-		labels.insert("podup.project".to_string(), self.project.clone());
-		labels.insert("podup.service".to_string(), service_name.to_string());
 
 		// A refused `build.args` or `build.labels` key surfaces as a
 		// `PodmanError::Field` naming the compose-side field. Runs before
@@ -241,18 +240,6 @@ impl Engine {
 		if let Some(l) = &labels_json {
 			qs.push_str(&format!("&labels={}", urlencoded(l)));
 		}
-		// `layerLabel` is a repeated `key=value` query parameter that labels
-		// every image the build produced, including the intermediate stage
-		// images that `labels=` leaves unlabelled. Only podup's two keys go
-		// here; the user's `build.labels` keep going through `labels=` so
-		// their policy (label, not layer-label) is preserved. A multi-stage
-		// build otherwise leaves every intermediate image unclaimed on
-		// disk, untagged, and indistinguishable from another project's.
-		qs.push_str(&format!(
-			"&layerLabel={}&layerLabel={}",
-			urlencoded(&format!("podup.project={}", self.project)),
-			urlencoded(&format!("podup.service={}", service_name)),
-		));
 		if let Some(u) = &ulimits_json {
 			qs.push_str(&format!("&ulimits={}", urlencoded(u)));
 		}

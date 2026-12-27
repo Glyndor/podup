@@ -47,3 +47,44 @@ async fn up_refuses_when_every_service_is_behind_an_inactive_profile() {
 		"got {err:?}"
 	);
 }
+
+/// A failed `up` whose pod removal left a volume unattached keeps its error as it
+/// was: the notice about the volume is not part of the error, and it stays pending
+/// to be printed as a warning.
+#[tokio::test]
+async fn a_failed_up_keeps_its_error_and_names_the_pending_volume_once() {
+	let fake = fake_podman::start(|_, _| (404, r#"{"message":"not found"}"#.to_string()));
+	let engine = Engine::with_base_dir(fake.client(), "proj".into(), std::env::temp_dir());
+	let mount: crate::libpod::types::container::ContainerMount =
+		serde_json::from_str(r#"{"Type":"volume","Name":"abc","Destination":"/data","RW":true}"#)
+			.expect("a volume mount");
+	engine.pod_handover.lock().unwrap().insert(
+		"proj-web-1".to_string(),
+		(
+			"web".to_string(),
+			std::collections::HashMap::from([("/data".to_string(), mount)]),
+		),
+	);
+	let file = crate::parse_str("services: {}\n").unwrap();
+	let err = engine
+		.up_with_options(&file, false, &[], &[], false, false, false, false)
+		.await
+		.expect_err("a file with no services is refused");
+	let text = err.to_string();
+	assert!(text.contains("no service selected"), "{text}");
+	assert!(!text.contains("anonymous volumes"), "{text}");
+	let notice = engine
+		.pending_volumes_notice()
+		.expect("the volume is still left behind");
+	assert_eq!(
+		notice
+			.matches("the pod was removed before these anonymous volumes")
+			.count(),
+		1,
+		"{notice}"
+	);
+	assert!(
+		notice.contains("  web (proj-web-1): /data is in volume abc;"),
+		"{notice}"
+	);
+}

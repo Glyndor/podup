@@ -46,41 +46,6 @@ fn format_age(n: u64, unit: &str) -> String {
 	}
 }
 
-/// Pick a service's target replica container from its live container names.
-///
-/// Names are ordered by their trailing `-N` suffix (numerically, so `svc-10`
-/// sorts after `svc-2`); an unsuffixed single-replica name sorts first. `index`
-/// is the 1-based `--index`; `None` selects the first replica. Pure so the
-/// indexing is unit-tested without a live Podman socket.
-pub(super) fn select_replica(
-	mut names: Vec<String>,
-	service_name: &str,
-	index: Option<u32>,
-) -> Result<String> {
-	names.sort_by_key(|n| {
-		n.rsplit_once('-')
-			.and_then(|(_, suffix)| suffix.parse::<u64>().ok())
-			.unwrap_or(0)
-	});
-	match index {
-		Some(i) => {
-			// `--index` is 1-based; `0` is invalid, not "first replica".
-			let idx = (i as usize).checked_sub(1).ok_or_else(|| {
-				ComposeError::ServiceNotFound(format!(
-					"{service_name} (replica index {i}: indexes are 1-based)"
-				))
-			})?;
-			names.get(idx).cloned().ok_or_else(|| {
-				ComposeError::ServiceNotFound(format!("{service_name} (replica index {i})"))
-			})
-		}
-		None => names
-			.into_iter()
-			.next()
-			.ok_or_else(|| ComposeError::ServiceNotFound(service_name.into())),
-	}
-}
-
 /// Resolve the `(port, proto)` for `port` from a `PORT` or `PORT/proto` argument,
 /// the `/proto` suffix overriding the `--protocol` flag, matching
 /// `docker compose port`. Pure so the parsing is unit-tested.

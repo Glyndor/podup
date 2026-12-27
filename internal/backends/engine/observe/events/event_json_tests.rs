@@ -50,3 +50,25 @@ fn an_unserialisable_value_drops_the_row_and_logs_debug() {
 		"got {err}"
 	);
 }
+
+/// A name that carries a C1 or bidirectional character reaches the
+/// `events --format json` line escaped, and the line decodes to the same name.
+#[test]
+fn an_event_line_escapes_c1_and_bidi_characters_in_names() {
+	let v = serde_json::json!({
+		"Type": "container",
+		"Action": "start",
+		"Actor": { "Attributes": { "name": "web\u{9b}31m\u{202e}" } },
+	});
+	let out = format_event(&v, true);
+	assert!(
+		!out.contains('\u{9b}') && !out.contains('\u{202e}'),
+		"{out:?}"
+	);
+	assert!(
+		out.contains("\\u009b") && out.contains("\\u202e"),
+		"{out:?}"
+	);
+	let back: serde_json::Value = serde_json::from_str(&out).unwrap();
+	assert_eq!(back["Actor"]["Attributes"]["name"], "web\u{9b}31m\u{202e}");
+}

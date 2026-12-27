@@ -10,6 +10,7 @@ on:
     workflows:
       - "Security audit"
       - "benchmark"
+      - "Dependabot security queue"
       - "Dependabot security watch"
       - "Fuzz"
       - "pin-watch"
@@ -65,6 +66,7 @@ jobs:
           WATCHED: >-
             audit.yml:quiet
             benchmark.yml:rerun
+            dependabot-queue.yml:rerun
             dependabot-security-watch.yml:rerun
             fuzz.yml:rerun
             pin-watch.yml:rerun

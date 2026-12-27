@@ -6,7 +6,7 @@ name: pin-watch
 #     entries must agree, and disagreement is itself a drift)
 #   - `Standards-Version` in debian/control
 #   - `debhelper-compat` in debian/control
-#   - the Rust toolchain, which is written in fifteen places across eight
+#   - the Rust toolchain, which is written in fifteen places across twelve
 #     workflow files and carries the same agreement rule as python-version
 #
 # The tools CI installs at an exact version are watched here too, and their

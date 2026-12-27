@@ -117,7 +117,7 @@ impl AuditReport {
 #[cfg(test)]
 pub fn audit_file(file: &ComposeFile, opt_in: &[&'static str]) -> AuditReport {
 	let base_dir = std::path::Path::new(TEST_BASE_DIR);
-	audit_containers(file, base_dir, &audited_containers(file), opt_in)
+	audit_containers(file, file, base_dir, &audited_containers(file), opt_in)
 }
 
 /// The project directory [`audit_file`] resolves relative host paths against.
@@ -125,10 +125,15 @@ pub fn audit_file(file: &ComposeFile, opt_in: &[&'static str]) -> AuditReport {
 pub const TEST_BASE_DIR: &str = "/nonexistent/podup-audit-project";
 
 /// Check already prepared containers without repeating inheritance or file I/O.
-/// `base_dir` is the absolute project directory the host-path checks resolve
-/// relative paths against, the same one [`prepare_containers`] was given.
+/// `file` is the file the checks read, narrowed by the active profiles when
+/// that applies; `declared` is the file as written, which still holds the
+/// services the profiles left out. Pass the same file twice when no profile
+/// narrowed it. `base_dir` is the absolute project directory the host-path
+/// checks resolve relative paths against, the same one [`prepare_containers`]
+/// was given.
 pub fn audit_containers(
 	file: &ComposeFile,
+	declared: &ComposeFile,
 	base_dir: &std::path::Path,
 	containers: &[AuditedContainer],
 	opt_in: &[&'static str],
@@ -139,6 +144,7 @@ pub fn audit_containers(
 			file,
 			written: &container.written,
 			base_dir,
+			declared,
 		};
 		let findings = checks::run_checks(&container.name, &container.service, &host, opt_in);
 		report.findings.extend(findings);
@@ -178,13 +184,19 @@ pub fn audited_containers(file: &ComposeFile) -> Vec<AuditedContainer> {
 
 /// Expand effective containers before materializing env files or resolving binds.
 /// This preserves the runtime's file/environment precedence for init steps.
+/// `env_files` is the `--env-file` list the env files are read against.
 pub fn prepare_containers(
 	file: &ComposeFile,
 	base_dir: &std::path::Path,
+	env_files: &[String],
 ) -> podup::Result<Vec<AuditedContainer>> {
 	let mut containers = audited_containers(file);
 	for container in &mut containers {
-		podup::env_file::materialize_service_env_files(&mut container.service, base_dir)?;
+		podup::env_file::materialize_service_env_files(
+			&mut container.service,
+			base_dir,
+			env_files,
+		)?;
 		crate::startup::anchor_service_bind_sources(&mut container.service, base_dir);
 	}
 	Ok(containers)
@@ -284,12 +296,14 @@ pub fn render_json(report: &AuditReport) -> io::Result<()> {
 	out.flush()
 }
 
-/// [`render_json`] writing to `w`. JSON output is already safe from terminal
-/// injection: `serde_json` escapes every control character (`\x1b` becomes
-/// `\u001b`), so a malicious compose file's bytes round-trip as escape
-/// sequences inside a JSON string rather than as live escapes on the
-/// terminal. The sink is exposed so a test can compare the exact JSON it
-/// produces against the same input.
+/// [`render_json`] writing to `w`. JSON output is safe from terminal injection
+/// because the document is escaped before it is written: `serde_json` escapes
+/// only the control characters below U+0020 (`\x1b` becomes `\u001b`), so the
+/// rest of what a terminal acts on (DEL, the C1 controls, the bidirectional and
+/// invisible characters) is escaped by `podup::ui::escape_json`. A malicious
+/// compose file's bytes therefore round-trip as escape sequences inside a JSON
+/// string rather than as live characters on the terminal. The sink is exposed
+/// so a test can compare the exact JSON it produces against the same input.
 pub fn render_json_to<W: Write>(w: &mut W, report: &AuditReport) -> io::Result<()> {
 	let findings: Vec<serde_json::Value> = report
 		.findings
@@ -304,7 +318,7 @@ pub fn render_json_to<W: Write>(w: &mut W, report: &AuditReport) -> io::Result<(
 		})
 		.collect();
 	let out = serde_json::json!({ "findings": findings });
-	writeln!(w, "{out}")
+	writeln!(w, "{}", podup::ui::escape_json(&out.to_string()))
 }
 
 /// Render every check the audit carries as one `<id>\t<description>\t<severity>`

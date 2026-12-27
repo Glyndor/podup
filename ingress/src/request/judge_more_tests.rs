@@ -482,3 +482,16 @@ fn a_trailing_dot_on_an_allowed_host_is_the_same_host_in_the_default_mode() {
 	assert!(text.contains("\r\nHost: www.example.com\r\n"), "{text}");
 	assert!(!text.contains("www.example.com."), "{text}");
 }
+
+#[test]
+fn a_decoded_question_mark_or_hash_does_not_hide_a_script() {
+	let rule = "deny base.double-encoding form=double-encoding\nscript php.entry .php @scripts\nset scripts /index.php\n";
+	assert_eq!(get(rule, "/secret.php%3f"), refused(403, "php.entry"));
+	assert_eq!(get(rule, "/secret.php%23"), refused(403, "php.entry"));
+	assert_eq!(get(rule, "/index.php%3f"), refused(403, "php.entry"));
+	assert_eq!(get(rule, "/index.php"), passed());
+	assert_eq!(
+		get(rule, "/secret.php%253f"),
+		refused(403, "base.double-encoding")
+	);
+}

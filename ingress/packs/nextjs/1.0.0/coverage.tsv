@@ -1,0 +1,86 @@
+# Every published advisory of the npm package next, read on 2026-12-25 from the GitHub Advisory Database.
+# advisory	published	severity	class	rules	configuration	condition	trigger as the advisory states it
+GHSA-3f5c-4qxj-vmpf	2017-12-05	high	prevented-under-conditions	base.dot-segment	-	Baseline already refuses dot-segment traversal, so /_next and /static traversal is refused.	has directory traversal under the `/_next` and `/static` request namespace
+GHSA-m34x-wgrh-g897	2018-01-24	high	prevented-under-conditions	base.dot-segment	-	Baseline already refuses dot-segment traversal under /_next.	has Directory Traversal under the `/_next` request namespace
+GHSA-qw96-mm2g-c8m7	2018-10-15	medium	unsupported	-	-	Rendering flaw in the error page; no request property.	has XSS via the 404 or 500 /_error page
+GHSA-fq77-7p7r-83rj	2020-03-30	medium	insufficient-evidence	-	-	No trigger in the description; traversal appears only in the summary.	Users of Next.js below 9.3.2
+GHSA-5vj8-3v2h-h38v	2020-09-04	high	insufficient-evidence	-	-	The text names a route of versions before 5.1.0 and not the request that reaches it.	The `/path:` route fails to properly sanitize input
+GHSA-x56p-c8cg-q435	2020-10-08	medium	insufficient-evidence	-	-	No request trigger named, only affected versions.	Users of Next.js between 9.5.0 and 9.5.3
+GHSA-vxf5-wxwp-m7g9	2021-08-12	medium	unsupported	-	-	Open redirect from static rendering of pages/_error.js; the encoding is not named.	specially encoded paths could be used when `pages/_error.js` was statically generated
+GHSA-9gr3-7897-pp7m	2021-09-01	high	unsupported	-	-	SVG served by an allowed image host is a response flaw.	allows user-provided SVG
+GHSA-25mp-g6fv-mqxx	2021-12-07	high	insufficient-evidence	-	-	Malformed URLs are named, but no clause matches "malformed".	invalid or malformed URLs could lead to a server crash
+GHSA-wr66-vrwm-5g5x	2022-01-28	medium	prevented-under-conditions	next.no-locale-internal	needs-configuration	Refuse /<locale>/_next/ for each configured i18n locale.	ensure `/${locale}/_next/` is blocked from reaching the Next.js instance
+GHSA-fmvm-x8mv-47mj	2022-02-17	medium	unsupported	-	-	Image CSP and SVG rendering on the response side.	must allow user-provided SVG
+GHSA-wff4-fpwg-qqv3	2022-08-30	medium	insufficient-evidence	-	-	"Specific requests" are not named.	When specific requests are made to the Next.js server
+GHSA-c59h-r6p8-q9wc	2023-10-22	low	unsupported	-	-	Missing Cache-Control on the response; a cache flaw.	lacks a cache-control header and thus empty prefetch responses may sometimes be cached by a CDN
+GHSA-77r5-gw3j-2mpf	2024-05-09	high	insufficient-evidence	-	-	The crafted request's property is not named.	Inconsistent interpretation of a crafted HTTP request
+GHSA-fr5h-rqp8-mj6g	2024-05-09	high	prevented-under-conditions	setting:public-host	needs-configuration	Name the public hosts in the policy; a request for any other host is refused.	If the `Host` header is modified
+GHSA-fq54-2j52-jc42	2024-07-10	high	insufficient-evidence	-	-	No trigger named for the DoS.	Exploitation of the bug can trigger a crash
+GHSA-gp8f-8m3g-qvj9	2024-09-17	high	unsupported	-	-	Pages router cache poisoning; a cache-key flaw.	it is possible to poison the cache of a non-dynamic server-side rendered route
+GHSA-g77x-44xx-532m	2024-10-14	medium	unsupported	-	-	The fix is build configuration (images.unoptimized or loader); no request property.	Ensure that the `next.config.js` file has either `images.unoptimized`
+GHSA-7gfc-8cq8-jh5f	2024-12-17	high	unsupported	-	-	Middleware authorization bypass; no request property named.	performing authorization in middleware based on pathname
+GHSA-7m27-7ghc-44w9	2025-01-03	medium	mitigated	setting:limit	-	Time and size limits on request bodies shorten the hang window.	Deployments without any protection against long running Server Action invocations
+GHSA-f82v-jwr5-mffw	2025-03-21	critical	prevented-under-conditions	next.middleware-subrequest	-	Refuse external requests with x-middleware-subrequest; the advisory's own workaround for 11.x.	prevent external user requests which contain the `x-middleware-subrequest` header from reaching your Next.js application
+GHSA-223j-4rm8-mrmf	2025-04-02	low	insufficient-evidence	-	-	No inbound trigger in the text; the header leaks outward.	we looked at other possible exploits of Middleware
+GHSA-qpjv-v59x-3qc4	2025-05-15	low	unsupported	-	-	Pages router race in cache serving pageProps; a cache flaw.	causing normal endpoints to serve `pageProps` data instead of standard HTML
+GHSA-3h52-269p-cp9r	2025-05-28	low	unsupported	-	-	Dev-server origin check; the fix is allowedDevOrigins configuration.	requires the user to visit a malicious webpage while `npm run dev` is active
+GHSA-r2fc-ccr8-96c4	2025-07-03	low	unsupported	-	-	Missing Vary header on RSC payloads; a cache flaw.	may have allowed RSC payloads to be cached and served in place of HTML
+GHSA-67rr-84xm-4c7r	2025-07-03	high	unsupported	-	-	A 204 response cached for static pages; a cache flaw.	this issue may allow a HTTP 204 response to be cached for static pages
+GHSA-4342-x723-ch2f	2025-08-29	medium	unsupported	-	-	Application code passes request headers into the response.	when request headers were directly passed into `NextResponse.next()`
+GHSA-xv57-4mr9-wg8v	2025-08-29	medium	unsupported	-	-	External image sources serve attacker-chosen content; a response flaw.	attacker-controlled external image sources to trigger file downloads
+GHSA-g5qg-72qw-gw5v	2025-08-29	medium	unsupported	-	-	Image API route cache key ignores request headers; a cache flaw.	these responses could be incorrectly cached and served to unauthorized users
+GHSA-9qr9-h5gf-34mp	2025-12-03	critical	unsupported	-	-	The flaw is in React packages (dependency).	A vulnerability affects certain React packages
+GHSA-mwv6-3258-q52c	2025-12-11	high	unsupported	-	-	Deserialization DoS in React packages (dependency).	A malicious HTTP request can be crafted and sent to any App Router endpoint
+GHSA-w37m-7fhw-fmv9	2025-12-11	medium	unsupported	-	-	Source disclosure in React Server Components (dependency).	A malicious HTTP request can be crafted and sent to any App Router endpoint
+GHSA-5j59-xgg2-r9c4	2025-12-12	high	unsupported	-	-	React Server Components dependency; infinite loop on deserialization.	A malicious actor can send a specially crafted HTTP request to a Server Function endpoint
+GHSA-9g9p-9gw9-jx7f	2026-01-27	medium	prevented-under-conditions	next.no-image-optimizer	needs-configuration	The application does not use the image optimizer, or can do without it until it is upgraded.	The image optimization endpoint (`/_next/image`) loads external images entirely into memory
+GHSA-5f7q-jpqc-wp7h	2026-01-28	medium	prevented-under-conditions	next.resume	-	Refuse requests carrying next-resume; affected only with PPR or cacheComponents in minimal mode.	accepts unauthenticated POST requests with the `Next-Resume: 1` header
+GHSA-h25m-26qc-wcjf	2026-01-28	high	unsupported	-	-	React Server Components dependency; deserialization DoS.	A specially crafted HTTP request can be sent to any App Router Server Function endpoint
+GHSA-jcc7-9wpm-mj36	2026-03-17	low	prevented-under-conditions	next.dev-null-origin	needs-configuration	Refuse Origin: null, including websocket upgrades, while next dev runs.	reject requests and websocket upgrades with `Origin: null` for internal dev endpoints at your proxy
+GHSA-mq59-m269-xvcx	2026-03-17	medium	prevented-under-conditions	next.null-origin	needs-configuration	Refuse a POST with Origin: null unless pages of the site send one on purpose.	`origin: null` was treated as a
+GHSA-h27x-g6w4-24gq	2026-03-17	medium	prevented-under-conditions	next.resume	-	Refuse next-resume requests; the advisory says they are never valid from an untrusted client.	Block requests containing the `next-resume` header
+GHSA-3x4c-7xq6-9pq8	2026-03-17	medium	prevented-under-conditions	next.no-image-optimizer	needs-configuration	The application does not use the image optimizer, or can do without it until it is upgraded.	The default Next.js image optimization disk cache (`/_next/image`) did not have a configurable upper bound
+GHSA-ggv3-7p47-pfv8	2026-03-17	medium	prevented-under-conditions	next.no-chunked-rewrite	needs-configuration	Refuse chunked DELETE and OPTIONS on rewritten routes only.	Block chunked `DELETE`/`OPTIONS` requests on rewritten routes at your edge/proxy
+GHSA-q4gf-8mx6-v5v3	2026-04-10	high	unsupported	-	-	React Server Components dependency; deserialization DoS.	A specially crafted HTTP request can be sent to any App Router Server Function endpoint
+GHSA-8h8q-6873-q5fj	2026-05-11	high	unsupported	-	-	React Server Components dependency; CPU use on deserialization.	A specially crafted HTTP request can be sent to any App Router Server Function endpoint
+GHSA-36qx-fr4f-26g5	2026-05-11	high	unsupported	-	-	Middleware authorization bypass on locale-less data routes; the workaround is page-level checks.	through locale-less `/_next/data/<buildId>/<page>.json` requests
+GHSA-492v-c6pp-mqqv	2026-05-11	high	unsupported	-	-	Authorization bypass via query-driven route params; refusing queries would refuse normal use.	specially crafted query parameters can alter the dynamic route value seen by the page
+GHSA-267c-6grr-h53f	2026-05-11	high	unsupported	-	-	Authorization bypass via .rsc and segment-prefetch URLs; the workaround is route-level.	specially crafted `.rsc` and segment-prefetch URLs can resolve to the same page
+GHSA-wfc6-r584-vfw7	2026-05-11	medium	unsupported	-	-	RSC response cache poisoning; the fix is cache keying.	an attacker can cause an RSC response to be served from the original URL
+GHSA-c4j6-fc7j-m34r	2026-05-11	high	prevented-under-conditions	next.no-upgrade	needs-configuration	Refuse WebSocket upgrades if the app does not need them.	If WebSocket upgrades are not required, block them at your reverse proxy or load balancer
+GHSA-h64f-5h5j-jqjh	2026-05-11	medium	prevented-under-conditions	next.no-image-optimizer	needs-configuration	The application does not use the image optimizer, or can do without it until it is upgraded.	avoid routing large local assets through `/_next/image`
+GHSA-mg66-mrh9-m8jx	2026-05-11	high	prevented-under-conditions	next.resume	-	Refuse requests handled by Next.js that carry the Next-Resume header.	block requests that would be handled by Next.js if they contain the `Next-Resume` header
+GHSA-gx5p-jg67-6x7h	2026-05-11	medium	unsupported	-	-	Script escaping in beforeInteractive; a rendering flaw.	do not pass untrusted data into `beforeInteractive` scripts
+GHSA-vfv6-92ff-j949	2026-05-11	low	unsupported	-	-	Collisions in the _rsc cache-busting value; a cache-key flaw.	collisions in the `_rsc` cache-busting value can allow an attacker to poison cache entries
+GHSA-ffhc-5mcf-pf4q	2026-05-11	medium	prevented-under-conditions	next.inbound-csp	-	Strip or refuse inbound Content-Security-Policy request headers from untrusted traffic.	strip inbound `Content-Security-Policy` request headers from untrusted traffic
+GHSA-3g8h-86w9-wvmq	2026-05-11	low	unsupported	-	-	Cached redirect poisoned via x-nextjs-data; refusing the header would refuse Next.js's own data fetches.	an external client could send this header on a normal request
+GHSA-26hh-7cqf-hhc6	2026-05-11	high	unsupported	-	-	Middleware bypass via segment prefetch under Turbopack; a route-level authorization flaw.	did not apply to `middleware.ts` with Turbopack
+GHSA-m99w-x7hq-7vfj	2026-07-22	high	insufficient-evidence	-	-	No request property named for the CPU exhaustion.	Crafted requests targeting Next.js applications using App Router with at least one Server Action
+GHSA-6gpp-xcg3-4w24	2026-07-22	high	unsupported	-	-	Middleware authentication bypass under Turbopack with one locale; a route-level flaw.	can bypass middleware/proxy based authentication
+GHSA-955p-x3mx-jcvp	2026-07-22	medium	unsupported	-	-	Server Action IDs exposed in client artifacts; a response flaw.	Server Action IDs can be disclosed to unauthenticated users via publicly served client artifacts
+GHSA-q8wf-6r8g-63ch	2026-07-22	medium	prevented-under-conditions	next.no-image-optimizer	needs-configuration	The application does not use the image optimizer, or can do without it until it is upgraded.	can cause CPU exhaustion in `/_next/image` endpoints
+GHSA-p9j2-gv94-2wf4	2026-07-22	high	unsupported	-	-	Rewrite destination hostname built from user input; app configuration.	do not build the hostname of an external `rewrites()` or `redirects()` destination from user-controlled input
+GHSA-4c39-4ccg-62r3	2026-07-22	medium	mitigated	setting:limit	-	A host-level request body size cap bounds the memory use.	ensure your hosting provider limits the request's body size
+GHSA-4633-3j49-mh5q	2026-07-22	medium	unsupported	-	-	Cache confusion in server-side fetch bodies; a cache flaw.	This is only an issue when receiving request bodies with a content type charset other than UTF-8
+GHSA-68g3-v927-f742	2026-07-22	medium	unsupported	-	-	Cache confusion in server-side fetch; app and cache logic.	This only applies to `fetch` calls with a request that has a different init
+GHSA-89xv-2m56-2m9x	2026-07-22	high	prevented-under-conditions	setting:public-host	needs-configuration	Name the public hosts in the policy and let the filter write the forwarded headers.	ensure clients do not control the host header your application receives
+GHSA-p293-qw3h-jr36	2026-09-08	critical	insufficient-evidence	-	-	-	There is no known workaround for affected windows-hosted applications.
+GHSA-2xp9-vwfh-vxw4	2026-09-08	critical	prevented-under-conditions	next.no-image-optimizer	needs-configuration	The application does not use the image optimizer, or can do without it until it is upgraded.	optimization of AVIF files is disabled.
+GHSA-vcvr-r3jv-pc5j	2026-09-30	critical	unsupported	-	-	-	do not pass attacker-controlled values into SVG content, attributes, or styles
+GHSA-cjq9-62q9-8jv4	2026-10-07	high	unsupported	-	-	-	Audit allow-listed remote URLs in `images.remotePatterns`
+GHSA-mcj8-r9mp-w47p	2026-10-07	medium	insufficient-evidence	-	-	-	shared response cache poisoned by a single unauthenticated crafted request.
+GHSA-f87g-xv8r-7p7x	2026-10-07	medium	insufficient-evidence	-	-	-	An attacker can request metadata image URLs for dynamic segments
+GHSA-39w2-rjm5-chcv	2026-10-07	low	prevented-under-conditions	next.dev-null-origin	needs-configuration	On development endpoints, reject requests with `Origin: null` and only expose the dev server to trusted clients.	does not verify which website a request originates from
+GHSA-4jqv-mc3x-m676	2026-10-07	medium	insufficient-evidence	-	-	-	a page's cache entry replaced with content from a different route
+GHSA-3w37-wq28-93x7	2026-10-07	medium	mitigated	setting:limit	-	Rate and concurrency limits may reduce overlapping requests but cannot separate Draft Mode cache fills.	When two such requests overlap
+GHSA-p3m5-59mp-jv5r	2026-10-22	high	mitigated	setting:limit	-	Limit request size, duration, concurrency, and rate to reduce CPU exhaustion.	Crafted requests targeting Next.js applications
+GHSA-2464-fhr4-w9xw	2026-10-22	critical	prevented-under-conditions	next.no-image-optimizer	needs-configuration	The application does not use the image optimizer, or can do without it until it is upgraded.	an upstream library used for Image Optimization can lead to possible remote code execution
+GHSA-h694-7cp9-m8p3	2026-10-22	medium	unsupported	-	-	-	There are no known workarounds.
+GHSA-673q-mjm6-r5xr	2026-10-22	critical	unsupported	-	-	-	The application needs to have a `use cache` function that returns multiple typed arrays.
+GHSA-mfr8-8qww-v76h	2026-11-16	medium	mitigated	setting:limit	-	Rate and concurrency limits may reduce the cold-start race window but cannot prevent it.	Exploitation requires the `unstable_cache()` request to arrive while the function's first fill after a process start is still in flight.
+GHSA-vc7v-qv4w-wrv8	2026-11-17	medium	unsupported	-	-	-	Which value's content is served depends only on which invocation wrote the entry first.
+GHSA-vvgp-ww4w-46vf	2026-11-19	medium	prevented-under-conditions	next.path-placeholder	needs-configuration	On the affected route family, refuse paths containing the percent-encoded bracketed name of their own route parameter.	A path segment equal to the percent-encoded, bracketed name of its own route param
+GHSA-rhh4-g77r-r9qj	2026-11-19	medium	unsupported	-	-	-	pass binary arguments (such as Uint8Array or Blob values)
+GHSA-pc58-hwjq-p385	2026-11-19	medium	unsupported	-	-	-	a crafted upstream response can desynchronize responses between clients
+GHSA-7qx7-33qx-rqx2	2026-11-19	medium	prevented-under-conditions	next.no-image-optimizer	needs-configuration	The application does not use the image optimizer, or can do without it until it is upgraded.	can be made to process an attacker-supplied SVG
+GHSA-f3mh-rxg3-f5g2	2026-11-19	medium	unsupported	-	-	-	send an internal `x-middleware-set-cookie` header in the public response

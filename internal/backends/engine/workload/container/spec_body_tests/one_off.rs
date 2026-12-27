@@ -28,6 +28,31 @@ async fn create_body(extra_label: Option<&str>) -> serde_json::Value {
 	decode_create_body(&bodies)
 }
 
+/// The create call of a container `run` makes: the same `web` service, created as
+/// a one-off.
+async fn one_off_body() -> serde_json::Value {
+	let fake = fake_routing();
+	let engine = engine_for(&fake);
+	let file = crate::compose::parse_str(
+		"services:\n  web:\n    image: example/web:1\n    networks:\n      back:\n        aliases: [api]\nnetworks:\n  back: {}\n",
+	)
+	.expect("compose must parse");
+	let service = file.services.get("web").unwrap().clone();
+	engine
+		.create_container(
+			"proj-web-1",
+			"web",
+			&service,
+			&file,
+			&std::collections::BTreeMap::new(),
+			true,
+		)
+		.await
+		.expect("create_container must succeed against the fake socket");
+	let bodies = fake.bodies.lock().unwrap().clone();
+	decode_create_body(&bodies)
+}
+
 /// A container `run` makes does not answer to the service name or to the
 /// service's aliases; the same service started by `up` does.
 #[tokio::test]
@@ -41,7 +66,7 @@ async fn a_one_off_is_not_reachable_under_the_service_aliases() {
 		"control: {service}"
 	);
 
-	let one_off = create_body(Some("podup.oneoff=true")).await;
+	let one_off = one_off_body().await;
 	let aliases = &one_off["networks"]["proj_back"]["aliases"];
 	assert!(
 		aliases.is_null() || aliases == &serde_json::json!([]),

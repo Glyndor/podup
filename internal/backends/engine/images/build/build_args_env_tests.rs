@@ -104,9 +104,37 @@ async fn a_bare_cli_build_arg_also_reads_the_dotenv() {
 	);
 }
 
+/// A name that neither the file nor the environment defines is not sent, so the
+/// Dockerfile's own `ARG` default is what the build uses. It used to be sent as
+/// an empty value, which replaced that default.
 #[tokio::test]
 #[cfg(unix)]
-async fn a_name_defined_nowhere_stays_empty() {
+async fn a_name_defined_nowhere_is_not_sent() {
 	let sent = build_args_sent(YAML, "OTHER=1\n", &BuildOptions::default()).await;
-	assert!(sent.contains(&format!("\"{NAME}\":\"\"")), "{sent}");
+	assert!(!sent.contains(NAME), "{sent}");
+}
+
+/// The same for a bare `--build-arg NAME` that nothing defines.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_bare_cli_build_arg_defined_nowhere_is_not_sent() {
+	let yaml = "services:\n  app:\n    build:\n      context: .\n";
+	let opts = BuildOptions::new(false, false, vec![NAME.to_string()], false);
+	let sent = build_args_sent(yaml, "OTHER=1\n", &opts).await;
+	assert!(!sent.contains(NAME), "{sent}");
+}
+
+/// An unset name is left out and the value written in the file is still sent.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_value_written_in_the_file_is_sent_beside_an_unset_name() {
+	let yaml = format!(
+		"services:\n  app:\n    build:\n      context: .\n      args:\n        - {NAME}\n        - PODUP_TEST_GIVEN_ARG=given\n"
+	);
+	let sent = build_args_sent(&yaml, "OTHER=1\n", &BuildOptions::default()).await;
+	assert!(
+		sent.contains("\"PODUP_TEST_GIVEN_ARG\":\"given\""),
+		"{sent}"
+	);
+	assert!(!sent.contains(NAME), "{sent}");
 }

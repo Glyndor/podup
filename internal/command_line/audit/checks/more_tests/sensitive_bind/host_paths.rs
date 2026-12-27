@@ -130,10 +130,15 @@ fn audit_sensitive_bind_mount_does_not_fire_on_named_or_tmpfs_mounts() {
 	// A short-form volume that is not a bind (named volume, anonymous
 	// volume, tmpfs) is not a host filesystem mount at all. Pin the
 	// negative shape so a regression that flags every `volumes:`
-	// entry is caught.
+	// entry is caught. A colon-less entry is an anonymous volume at
+	// that path whatever the path names, so a sensitive path written
+	// without a colon stays silent too.
 	for spec in [
 		"data:/data",      // named volume
 		"/data",           // anonymous volume
+		"/etc",            // anonymous volume on a sensitive path
+		"/proc",           // anonymous volume on a sensitive path
+		"/dev",            // anonymous volume on a sensitive path
 		"/tmp/data:/data", // bind of /tmp: not sensitive
 	] {
 		let yaml =

@@ -10,16 +10,19 @@ mod fake_engine;
 mod host_files;
 
 use fake_engine::FakeEngine;
-use host_files::{accepts, entries, partial_archive_bytes, Running, BUDGET, MARKER, SAFE};
+use host_files::{
+	accepts, entries, listing_running_web, partial_archive_bytes, Running, BUDGET, MARKER, SAFE,
+};
 
 #[tokio::test]
 async fn symlink_event_root_is_refused_and_uploads_nothing() {
 	let fake = FakeEngine::start(accepts);
 	let outside = tempfile::tempdir().unwrap();
 	fs::write(outside.path().join("marker"), MARKER).unwrap();
-	let root = fake.dir().join("event");
+	let base = fake.dir().canonicalize().unwrap();
+	let root = base.join("event");
 	fs::create_dir(&root).unwrap();
-	fs::rename(&root, fake.dir().join("old-event")).unwrap();
+	fs::rename(&root, base.join("old-event")).unwrap();
 	std::os::unix::fs::symlink(outside.path(), &root).unwrap();
 	let socket = fake.dir().join("podman.sock");
 	let client = podup::podman::connect(Some(socket.to_str().unwrap())).unwrap();
@@ -47,7 +50,7 @@ async fn symlink_event_root_is_refused_and_uploads_nothing() {
 /// the pipe is never opened and the initial sync still sends the other files.
 #[test]
 fn excluded_fifo_does_not_stop_the_initial_sync() {
-	let fake = FakeEngine::start(accepts);
+	let fake = FakeEngine::start(listing_running_web);
 	fs::create_dir(fake.dir().join("src")).unwrap();
 	fs::write(fake.dir().join("src/keep.txt"), SAFE).unwrap();
 	assert!(Command::new("mkfifo")

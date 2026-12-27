@@ -8,13 +8,15 @@ use clap::Subcommand;
 use clap_complete::Shell;
 
 use super::parse::{parse_progress, parse_pull_policy, parse_scale_pair, parse_timeout};
-use super::types::{AuditFormat, AutostartCommands, GenerateCommands, OutputFormat, RmiScope};
+use super::types::{
+	AuditFormat, AutostartCommands, EgressCommands, GenerateCommands, OutputFormat, RmiScope,
+};
 
 mod create;
 mod inspect;
 mod interact;
 pub(crate) use create::{RunArgs, UpArgs};
-pub(crate) use inspect::{ConfigArgs, EventsArgs, LogsArgs, PsArgs, PsFormat};
+pub(crate) use inspect::{ConfigArgs, EgressEventsArgs, EventsArgs, LogsArgs, PsArgs, PsFormat};
 pub(crate) use interact::{AttachArgs, CommitArgs, ExecArgs};
 
 #[derive(Subcommand)]
@@ -251,6 +253,12 @@ pub(crate) enum Commands {
 	},
 	/// Stream Podman events for this project's containers.
 	Events(EventsArgs),
+	/// Inspect the egress proxies of this project.
+	#[command(subcommand_required = true, arg_required_else_help = true)]
+	Egress {
+		#[command(subcommand)]
+		kind: EgressCommands,
+	},
 	/// Attach to a service container's output (stdout/stderr).
 	Attach(AttachArgs),
 	/// Block until service containers stop, printing each exit code.

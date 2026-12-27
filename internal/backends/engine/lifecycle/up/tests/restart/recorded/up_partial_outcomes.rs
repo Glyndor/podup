@@ -130,6 +130,8 @@ fn web_one_kept(hashes: &HashMap<String, String>) -> HashMap<String, ExistingCon
 			image_id: CURRENT.to_string(),
 			service: Some("web".to_string()),
 			oneoff: false,
+			pod_name: String::new(),
+			working_dir: None,
 		},
 	)])
 }

@@ -5,7 +5,7 @@ use podup_wire::host::normalise_host;
 use super::clause::{is_token, is_value, PER_LINE_VALUES};
 use super::{
 	At, Draft, Forwarded, Log, LogFailure, LogFields, PolicyError, Proto, TableFull, Unlisted,
-	Upgrade,
+	Upgrade, MAX_PUBLIC_PORTS,
 };
 use crate::net::Net;
 
@@ -17,6 +17,7 @@ const MAX_UPGRADES: usize = 32;
 pub(super) fn apply(draft: &mut Draft, at: &At, words: &[&str]) -> Result<bool, PolicyError> {
 	match words.first().copied().unwrap_or_default() {
 		"public-host" => public_host(draft, at, words),
+		"public-port" => public_port(draft, at, words),
 		"unlisted-host" => unlisted(draft, at, words),
 		"trusted-proxy" => trusted(draft, at, words),
 		"forwarded" => once(
@@ -120,6 +121,28 @@ fn public_host(draft: &mut Draft, at: &At, words: &[&str]) -> Result<(), PolicyE
 		return Err(at.error("too many public hosts"));
 	}
 	draft.hosts.push(host);
+	Ok(())
+}
+
+/// One port by which clients reach the filter: a number from 1 to 65535, written once, at most `MAX_PUBLIC_PORTS` lines.
+fn public_port(draft: &mut Draft, at: &At, words: &[&str]) -> Result<(), PolicyError> {
+	let [_, word] = words else {
+		return Err(at.error("wrong number of words"));
+	};
+	let port = word
+		.bytes()
+		.all(|b| b.is_ascii_digit())
+		.then(|| word.parse::<u16>().ok())
+		.flatten()
+		.filter(|port| *port != 0)
+		.ok_or_else(|| at.error("a public port is a number from 1 to 65535"))?;
+	if draft.public_ports.contains(&port) {
+		return Err(at.error("public port given twice"));
+	}
+	if draft.public_ports.len() >= MAX_PUBLIC_PORTS {
+		return Err(at.error("too many public ports"));
+	}
+	draft.public_ports.push(port);
 	Ok(())
 }
 

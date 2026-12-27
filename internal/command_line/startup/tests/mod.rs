@@ -28,6 +28,7 @@ mod config_render;
 mod control_escape;
 mod exit_status;
 mod help_for_tests;
+mod project_env;
 mod resolve;
 
 #[cfg(test)]

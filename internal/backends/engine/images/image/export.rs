@@ -56,7 +56,7 @@ impl CommitOptions {
 /// `latest`. Rejects an empty reference or an empty repository (`""` or `:tag`),
 /// which podman would otherwise accept and turn into a dangling `<none>` image.
 /// Pure so it is unit-tested.
-fn split_image_ref(image: &str) -> Result<(&str, &str)> {
+pub(super) fn split_image_ref(image: &str) -> Result<(&str, &str)> {
 	let (repo, tag) = match image.rsplit_once(':') {
 		// A ':' after the last '/' is a tag; otherwise it's part of a registry
 		// host:port and the whole string is the repo.

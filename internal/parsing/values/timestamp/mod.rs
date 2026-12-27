@@ -177,7 +177,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 /// `engine::events/mod.rs` as half of its timestamp formatter; the two halves are one
 /// thing and belong next to each other, and the round-trip test between them is
 /// only honest while neither can be edited without the other in view.
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
 	let shifted = days + 719_468;
 	let era = shifted.div_euclid(146_097);
 	let day_of_era = shifted.rem_euclid(146_097);

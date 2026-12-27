@@ -1,6 +1,7 @@
 # pattern <TAB> the workflows with a paths: filter that start for it (see map.py; the first match decides)
 .cargo/*	binary-budget,debian-build,lint-powershell,lint-shell,linux-hardening,supply-chain,windows-arm64
 .editorconfig	-
+.gitattributes	-
 .github/CODEOWNERS	-
 .github/ISSUE_TEMPLATE/*	-
 .github/PULL_REQUEST_TEMPLATE.md	-
@@ -56,6 +57,7 @@
 .github/scripts/release/seal-hardening.sh	debian-build,lint-shell
 .github/scripts/release/sign-requirements.txt	asset-contract,debian-build,lint-shell
 .github/scripts/release/sign.py	asset-contract,debian-build,lint-shell
+.github/scripts/release/update-from-previous.sh	debian-build,lint-shell
 .github/scripts/release/verify-provenance.sh	debian-build,lint-shell
 .github/scripts/release/verify-release-assets.py	debian-build
 .github/scripts/release/verify-signatures.sh	debian-build,lint-shell
@@ -73,6 +75,8 @@
 .github/workflows/dependabot-security-watch.yml	dependabot-security-watch,lint-shell
 .github/workflows/egress-image.yml	egress-image
 .github/workflows/fuzz.yml	fuzz
+.github/workflows/installer-smoke.yml	installer-smoke
+.github/workflows/ingress-image.yml	ingress-image
 .github/workflows/line-limit.yml	lint-shell
 .github/workflows/lint-powershell.yml	lint-powershell
 .github/workflows/lint-shell.yml	lint-shell
@@ -109,11 +113,12 @@
 .github/workflows/reusable-stop-on-failure.yml	lint-shell
 .github/workflows/reusable-workflow-lint.yml	lint-shell
 .github/workflows/supply-chain.yml	supply-chain
+.github/workflows/update-from-previous.yml	-
 .github/workflows/windows-arm64.yml	windows-arm64
 .github/workflows/workflow-lint.yml	lint-shell
 .gitignore	-
-Cargo.lock	binary-budget,debian-build,egress-image,fuzz,linux-hardening,supply-chain,windows-arm64
-Cargo.toml	binary-budget,debian-build,egress-image,fuzz,lint-powershell,lint-shell,linux-hardening,supply-chain,windows-arm64
+Cargo.lock	binary-budget,debian-build,egress-image,fuzz,ingress-image,linux-hardening,supply-chain,windows-arm64
+Cargo.toml	binary-budget,debian-build,egress-image,fuzz,ingress-image,lint-powershell,lint-shell,linux-hardening,supply-chain,windows-arm64
 LICENSE	-
 about.hbs	supply-chain
 about.toml	supply-chain
@@ -133,10 +138,10 @@ docs/assets/bench.svg	-
 docs/assets/demo.sh	lint-shell
 docs/assets/podup-demo.gif	-
 egress/*	egress-image,fuzz
-wire/*	egress-image,fuzz
-ingress/*	fuzz
+wire/*	egress-image,fuzz,ingress-image
+ingress/*	fuzz,ingress-image
 fuzz/*	fuzz
-install.ps1	asset-contract,debian-build,lint-powershell
+install.ps1	asset-contract,debian-build,installer-smoke,lint-powershell
 install.sh	asset-contract,debian-build,lint-shell
 internal/backends/autostart/*	binary-budget,debian-build
 internal/backends/engine/builder.rs	binary-budget,debian-build
@@ -272,6 +277,7 @@ tests/scripts/shell/workflow_behaviour/rust-build-inputs.test.sh	debian-build,li
 tests/scripts/shell/workflow_behaviour/rust-ci-inputs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/rust-gate.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/stop-on-failure.test.sh	debian-build,lint-shell
+tests/scripts/shell/install/update-from-previous.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/workflow-lint-inputs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_behaviour/write-token-jobs.test.sh	debian-build,lint-shell
 tests/scripts/shell/workflow_lint/*	debian-build,lint-shell

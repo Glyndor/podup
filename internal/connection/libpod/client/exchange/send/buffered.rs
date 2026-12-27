@@ -48,10 +48,20 @@ impl BufferedResponse {
 	/// a bug: the body may still be arriving, the connection is not safe
 	/// to reuse, and the next caller will see interleaved bytes (#1740).
 	pub(in crate::connection::libpod::client) async fn read_body(
-		self,
+		mut self,
 		read_timeout: Option<std::time::Duration>,
 	) -> Result<(StatusCode, Vec<u8>)> {
-		Client::read_response_body::<Incoming>(self.resp, read_timeout).await
+		match Client::read_response_body::<Incoming>(self.resp, read_timeout).await {
+			Ok(body) => Ok(body),
+			Err(e) => {
+				// The body was not read to the end, so the rest of it may still be on
+				// the wire, and hyper has closed the read half of the connection. The
+				// socket cannot carry another response: poison it, so the pool drops
+				// it on release instead of handing it to the next caller.
+				self._guard.poison();
+				Err(e)
+			}
+		}
 	}
 }
 

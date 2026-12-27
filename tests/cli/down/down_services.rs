@@ -32,8 +32,8 @@ fn listing(line: &str, _: &str) -> Option<Reply> {
 		return Some(Reply {
 			status: 200,
 			body: r#"[
-				{"Names":["proj-web-1"],"Labels":{"podup.service":"web"}},
-				{"Names":["proj-db-1"],"Labels":{"podup.service":"db"}}
+				{"Names":["proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+				{"Names":["proj-db-1"],"Labels":{"podup.service":"db","podup.config-hash":"h"}}
 			]"#
 			.to_string(),
 		});

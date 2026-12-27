@@ -30,14 +30,21 @@ pub(in super::super) fn emit_stop(service: &Service, container: &mut Section) {
 /// `StartLimitBurst=` and `StartLimitIntervalSec=` in `[Unit]`; in `[Service]` it
 /// ignores the interval (`Unknown key 'StartLimitIntervalSec' in section
 /// [Service]`), so the window of a `max_attempts` was lost.
+///
+/// A policy with no maximum turns systemd's start rate limit off, so a container
+/// that keeps failing is restarted for as long as the policy says. A maximum
+/// without a window is counted over the life of the unit.
 pub(in super::super) fn emit_restart(service: &Service, unit: &mut Section, svc: &mut Section) {
 	if let Some(restart) = &service.restart {
 		svc.add("Restart", render_restart(restart));
-		if let RestartPolicy::OnFailure {
-			max_attempts: Some(n),
-		} = restart
-		{
-			unit.add("StartLimitBurst", n.to_string());
+		match restart {
+			RestartPolicy::OnFailure {
+				max_attempts: Some(n),
+			} => emit_attempt_cap(*n, None, unit),
+			RestartPolicy::OnFailure { max_attempts: None }
+			| RestartPolicy::Always
+			| RestartPolicy::UnlessStopped => emit_restart_forever(unit, svc),
+			RestartPolicy::No => {}
 		}
 	} else if let Some(rp) = service
 		.deploy
@@ -54,17 +61,44 @@ pub(in super::super) fn emit_restart(service: &Service, unit: &mut Section, svc:
 			_ => "always",
 		};
 		svc.add("Restart", restart.to_string());
-		if let Some(n) = rp.max_attempts {
-			unit.add("StartLimitBurst", n.to_string());
-			if let Some(secs) = rp
-				.window
-				.as_deref()
-				.and_then(parse_duration_secs_rounded_up)
-			{
-				unit.add("StartLimitIntervalSec", secs.to_string());
+		match (restart, rp.max_attempts) {
+			("no", _) => {}
+			("on-failure", Some(n)) => {
+				let window = rp
+					.window
+					.as_deref()
+					.and_then(parse_duration_secs_rounded_up);
+				emit_attempt_cap(n, window, unit);
 			}
+			// Podman only honours `max_attempts` under `on-failure`, so any other
+			// condition restarts without a limit.
+			_ => emit_restart_forever(unit, svc),
 		}
 	}
+}
+
+/// Cap the restarts of a unit at `max`. systemd counts the first start too, so
+/// `max` restarts take `max + 1` starts, with or without a window. With a window
+/// those starts are counted within it. Without one the count never resets, so
+/// the interval is infinite.
+fn emit_attempt_cap(max: u32, window_secs: Option<u64>, unit: &mut Section) {
+	match window_secs {
+		Some(secs) => {
+			unit.add("StartLimitBurst", max.saturating_add(1).to_string());
+			unit.add("StartLimitIntervalSec", secs.to_string());
+		}
+		None => {
+			unit.add("StartLimitBurst", max.saturating_add(1).to_string());
+			unit.add("StartLimitIntervalSec", "infinity".to_string());
+		}
+	}
+}
+
+/// Turn the start rate limit off for a unit that restarts without a maximum, and
+/// wait a second between restarts so that a crash loop does not spin.
+fn emit_restart_forever(unit: &mut Section, svc: &mut Section) {
+	unit.add("StartLimitIntervalSec", "0".to_string());
+	svc.add("RestartSec", "1".to_string());
 }
 
 /// systemd gives a unit 90 seconds to start and to stop. Quadlet sets neither

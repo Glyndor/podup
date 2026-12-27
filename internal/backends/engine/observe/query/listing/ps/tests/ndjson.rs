@@ -123,3 +123,20 @@ fn rows_with_the_same_name_are_ordered_by_id_whatever_order_they_arrive_in() {
 	let backward = render(&[b, a], NOW).unwrap();
 	assert_eq!(forward, backward);
 }
+
+/// A container name that holds the characters a terminal acts on is written as
+/// escapes: the line carries none of them raw, and the name decodes back.
+#[test]
+fn ndjson_line_escapes_terminal_characters_and_reads_back() {
+	let name = "web\u{202e}\u{9b}\u{7f}\u{e0041}";
+	let mut c = entry("Up 1 minute", "running");
+	c.names = vec![format!("/{name}")];
+	let output = render(&[c], NOW).unwrap();
+	let line = output.trim_end_matches('\n');
+	for raw in ['\u{202e}', '\u{9b}', '\u{7f}', '\u{e0041}'] {
+		assert!(!line.contains(raw), "raw U+{:04X} in {line:?}", raw as u32);
+	}
+	let row: serde_json::Value = serde_json::from_str(line).unwrap();
+	assert_eq!(row["Name"], name);
+	assert_eq!(row["Names"], name);
+}

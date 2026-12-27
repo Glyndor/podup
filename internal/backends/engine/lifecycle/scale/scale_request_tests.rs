@@ -31,10 +31,10 @@ fn engine_with(client: crate::libpod::Client, project: &str) -> Engine {
 #[cfg(unix)]
 async fn logs_issues_one_container_list_for_the_whole_project() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}},
-		{"Names":["/proj-api-1"],"State":"running","Labels":{"podup.service":"api"}},
-		{"Names":["/proj-db-1"],"State":"running","Labels":{"podup.service":"db"}},
-		{"Names":["/proj-cache-1"],"State":"running","Labels":{"podup.service":"cache"}}
+		{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-api-1"],"State":"running","Labels":{"podup.service":"api","podup.config-hash":"h"}},
+		{"Names":["/proj-db-1"],"State":"running","Labels":{"podup.service":"db","podup.config-hash":"h"}},
+		{"Names":["/proj-cache-1"],"State":"running","Labels":{"podup.service":"cache","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -94,6 +94,8 @@ async fn stop_and_remove_opens_the_row_before_the_stop_and_closes_it_removed() {
 				image_id: String::new(),
 				service: Some("web".to_string()),
 				oneoff: false,
+				pod_name: String::new(),
+				working_dir: None,
 			},
 		);
 	}
@@ -157,7 +159,7 @@ async fn up_with_a_scale_override_issues_one_project_list_get() {
 		if method == "GET" && target.contains("/containers/json") {
 			(
 				200,
-				r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}}]"#.to_string(),
+				r#"[{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#.to_string(),
 			)
 		} else if method == "POST" && target.contains("/stop")
 			|| method == "DELETE" && target.contains("/proj-web-1?force=true")

@@ -125,13 +125,17 @@ fn special_files_named_as_env_file_or_include_are_refused_without_blocking() {
 	}
 }
 
+/// A FIFO named `.env` does not block the loader: it is refused like any `.env`
+/// that exists but cannot be read, and the command fails with a diagnostic that
+/// names the file.
 #[test]
 fn a_fifo_named_dot_env_in_the_project_directory_does_not_block_the_loader() {
 	let sb = Sandbox::new();
 	mkfifo(&sb.project().join(".env"));
 	let file = sb.write("c.yaml", "services:\n  web:\n    image: alpine\n");
 	let outcome = sb.run(&file, &["config"]);
-	assert_eq!(outcome.code, Some(0), "{}", outcome.text);
+	assert_ne!(outcome.code, Some(0), "{}", outcome.text);
+	assert!(outcome.text.contains(".env"), "{}", outcome.text);
 }
 
 #[test]

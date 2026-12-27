@@ -17,62 +17,7 @@ fn top_escapes_control_characters_from_process_argv() {
 	);
 }
 
-use super::{
-	dedup_preserving_order, is_running_status, parse_port_proto, select_replica, split_repo_tag,
-};
-
-#[test]
-fn select_replica_none_picks_first_by_suffix() {
-	// Live names come back in arbitrary API order; the first replica is the
-	// lowest-suffixed one regardless.
-	let names = vec![
-		"proj-web-3".into(),
-		"proj-web-1".into(),
-		"proj-web-2".into(),
-	];
-	assert_eq!(select_replica(names, "web", None).unwrap(), "proj-web-1");
-}
-
-#[test]
-fn select_replica_orders_suffix_numerically() {
-	// `-10` must sort after `-2`, not lexicographically before it.
-	let names = vec![
-		"proj-web-10".into(),
-		"proj-web-2".into(),
-		"proj-web-1".into(),
-	];
-	assert_eq!(
-		select_replica(names, "web", Some(3)).unwrap(),
-		"proj-web-10"
-	);
-}
-
-#[test]
-fn select_replica_index_targets_nth() {
-	let names = vec!["proj-web-1".into(), "proj-web-2".into()];
-	assert_eq!(
-		select_replica(names.clone(), "web", Some(2)).unwrap(),
-		"proj-web-2"
-	);
-}
-
-#[test]
-fn select_replica_unsuffixed_single() {
-	let names = vec!["proj-web".into()];
-	assert_eq!(select_replica(names, "web", None).unwrap(), "proj-web");
-}
-
-#[test]
-fn select_replica_rejects_index_zero_and_out_of_range() {
-	let names = vec!["proj-web-1".into(), "proj-web-2".into()];
-	assert!(select_replica(names.clone(), "web", Some(0)).is_err());
-	assert!(select_replica(names, "web", Some(5)).is_err());
-}
-
-#[test]
-fn select_replica_empty_is_not_found() {
-	assert!(select_replica(vec![], "web", None).is_err());
-}
+use super::{dedup_preserving_order, is_running_status, parse_port_proto, split_repo_tag};
 
 #[test]
 fn split_repo_tag_plain_name_and_tag() {

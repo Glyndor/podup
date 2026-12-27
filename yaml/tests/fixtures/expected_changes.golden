@@ -1,0 +1,13 @@
+# id	input	old outcome	new outcome
+D1	a: &x 1\nb: &x 2\nc: &y 3\nd: *x\n	ok Mapping {"a": Number(1), "b": Number(2), "c": Number(3), "d": Number(3)}	ok Mapping {"a": Number(1), "b": Number(2), "c": Number(3), "d": Number(2)}
+D3	a: 1\nb: \u{1}\n	err Some((0, 1, 1)) control characters are not allowed at position 8	err Some((8, 2, 4)) control characters are not allowed at line 2 column 4
+D4	\u{feff}name: x\nservices: {}\n	err None deserializing from YAML containing more than one document is not supported	ok Mapping {"name": String("x"), "services": Mapping {}}
+D4	a: 1\n\u{feff}b: 2\n	err Some((8, 2, 2)) did not find expected key at line 2 column 2, while parsing a block mapping	err Some((5, 2, 1)) a byte order mark is only allowed at the start of the file at line 2 column 1
+D5	a: 0b101\n	ok Mapping {"a": Number(5)}	ok Mapping {"a": String("0b101")}
+D5	a: +0b1\n	ok Mapping {"a": Number(1)}	ok Mapping {"a": String("+0b1")}
+D5	a: -0b1\n	ok Mapping {"a": Number(-1)}	ok Mapping {"a": String("-0b1")}
+D5	a: +0x1A\n	ok Mapping {"a": Number(26)}	ok Mapping {"a": String("+0x1A")}
+D5	a: -0x10\n	ok Mapping {"a": Number(-16)}	ok Mapping {"a": String("-0x10")}
+D5	a: +0o7\n	ok Mapping {"a": Number(7)}	ok Mapping {"a": String("+0o7")}
+D5	a: -0o7\n	ok Mapping {"a": Number(-7)}	ok Mapping {"a": String("-0o7")}
+D5	a: !!int 0b1\n	ok Mapping {"a": Number(1)}	err Some((3, 1, 4)) a: invalid value: string "0b1", expected an integer at line 1 column 4

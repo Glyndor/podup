@@ -247,26 +247,37 @@ fn values<'a>(fields: &'a [(String, Vec<u8>)], name: &'a str) -> impl Iterator<I
 }
 
 /// The host a `Host` value names; a port is checked and dropped.
-pub(crate) fn host_of(value: &[u8]) -> Option<Host> {
+/// The host and the port, as written, of a `Host` value; the port is not read yet.
+fn split_host(value: &[u8]) -> Option<(&str, Option<&str>)> {
 	let text = std::str::from_utf8(value).ok()?;
-	let (host, port) = if text.starts_with('[') {
+	if text.starts_with('[') {
 		let end = text.find(']')? + 1;
 		let (host, rest) = text.split_at_checked(end)?;
 		match rest.strip_prefix(':') {
-			Some(port) => (host, Some(port)),
-			None if rest.is_empty() => (host, None),
-			None => return None,
+			Some(port) => Some((host, Some(port))),
+			None if rest.is_empty() => Some((host, None)),
+			None => None,
 		}
 	} else {
 		match text.split_once(':') {
-			Some((host, port)) => (host, Some(port)),
-			None => (text, None),
+			Some((host, port)) => Some((host, Some(port))),
+			None => Some((text, None)),
 		}
-	};
+	}
+}
+
+pub(crate) fn host_of(value: &[u8]) -> Option<Host> {
+	let (host, port) = split_host(value)?;
 	if port.is_some_and(|port| parse_port(port).is_none()) {
 		return None;
 	}
 	normalise_host(host).ok()
+}
+
+/// The port of a `Host` value, when it names one: a number from 1 to 65535.
+pub(crate) fn port_of(value: &[u8]) -> Option<u16> {
+	let (_, port) = split_host(value)?;
+	parse_port(port?).filter(|port| *port != 0)
 }
 
 /// Checks a split head.

@@ -1,0 +1,13 @@
+# The classes of problem the PHP pack covers, with what each row claims. A row names the rules of the pack that cover it.
+# advisory	published	severity	class	rules	configuration	condition	class of problem
+-	-	-	prevented-under-conditions	php.upload-script,php.entry	needs-configuration	The folder of the uploads is in the set, and the server runs nothing else as PHP. The path is read as a Linux upstream reads it; a Windows upstream is not covered.	an uploaded script reached by its address
+-	-	-	prevented-under-conditions	php.entry,php.no-vendor	needs-configuration	The set names only the entry points; a PHP script that is not one of them is refused. When php.no-vendor is copied, a file under /vendor/ is refused as a second barrier. The path is read as a Linux upstream reads it; a Windows upstream is not covered.	a script of the application or of a dependency that is not meant to be an entry point
+-	-	-	prevented-under-conditions	base.encoded-control	-	The baseline refuses an encoded control byte in the path.	a newline or another control byte in the path that the server and PHP read differently
+-	-	-	prevented-under-conditions	php.entry	-	A path after a PHP script name names a script too, so it is refused.	extra path after a script name (PATH_INFO)
+-	-	-	prevented-under-conditions	base.double-encoding,base.encoded-separator,base.dot-segment	-	The baseline refuses these shapes of path.	double encoding, encoded separators and dot segments
+-	-	-	prevented-under-conditions	base.repository,base.repository-stream,base.env,php.manifests,php.server-config,php.forbidden	needs-configuration	The baseline and the pack refuse these names as files; php.forbidden refuses the folder the set names, once copied and given the folder.	source control, environment files and manifests served as files
+-	-	-	unsupported	-	-	No request property names the inclusion; the code of the application decides it.	inclusion of a local or remote file by the code of the application
+-	-	-	unsupported	-	-	The value is decoded by the application; no request property names it.	unserialize of data the client chooses
+-	-	-	unsupported	-	-	The flaw is in PHP or in one of its extensions; no request property names it.	a flaw in PHP itself or in one of its extensions (image, archive, XML)
+-	-	-	unsupported	-	-	The flaw is in the application; no request property names it.	SQL injection, cross-site scripting and authorization mistakes of the application
+-	-	-	mitigated	php.no-uploads-html	needs-configuration	The optional rule refuses HTML, SVG and XML under the folder of the uploads.	an upload that is harmful without running on the server (HTML, SVG)

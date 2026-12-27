@@ -5,7 +5,9 @@
 
 use std::path::PathBuf;
 
-use crate::cli::{AuditFormat, AutostartCommands, Cli, Commands, ConfigArgs, UpArgs};
+use crate::cli::{
+	AuditFormat, AutostartCommands, Cli, Commands, ConfigArgs, EgressCommands, UpArgs,
+};
 use crate::startup::resolve::{absolute, resolve_base_dir, resolve_project_name};
 use crate::startup::validate_project_name;
 
@@ -76,7 +78,7 @@ pub(crate) async fn run_config(
 	let project_vars =
 		podup::substitute::build_vars_with_env_files_strict(&base_dir, &cli.env_file)?;
 	podup::env_file::resolve_bare_environment(&mut resolved, &project_vars);
-	podup::env_file::materialize_env_files(&mut resolved, &base_dir)?;
+	podup::env_file::materialize_env_files(&mut resolved, &base_dir, &cli.env_file)?;
 	// Render the resolved project name (already settled above from -p /
 	// COMPOSE_PROJECT_NAME, the top-level `name:`, then the directory
 	// basename), like `docker compose config`, rather than echoing the file's
@@ -129,7 +131,7 @@ pub(crate) fn render_audit(
 	podup::ui::set_services(&file.services.keys().cloned().collect::<Vec<_>>());
 	let mut resolved = file.clone();
 	podup::retain_active_profiles(&mut resolved, &cli.profile);
-	let containers = audit::prepare_containers(&resolved, &base_dir)?;
+	let containers = audit::prepare_containers(&resolved, &base_dir, &cli.env_file)?;
 	// `--wildcard-binds` is opt-in; collect the enabled flags into the slice
 	// the registry reads so a future opt-in check only needs a new
 	// `opt_in: Some("--new-flag")` here (#1881).
@@ -152,7 +154,7 @@ pub(crate) fn render_audit(
 	if *undeclared_outbound {
 		opt_in.push("--undeclared-outbound");
 	}
-	let report = audit::audit_containers(&resolved, &base_dir, &containers, &opt_in);
+	let report = audit::audit_containers(&resolved, file, &base_dir, &containers, &opt_in);
 	let output = match format {
 		AuditFormat::Table => audit::render_table(&containers, &report),
 		AuditFormat::Json => audit::render_json(&report),
@@ -234,6 +236,26 @@ pub(crate) async fn run_engine_command(
 	project: String,
 	base_dir: PathBuf,
 ) -> podup::Result<()> {
+	// `egress events` refuses what it can refuse without Podman (a bad option, an
+	// unknown service, a project with no proxy) before any connection is opened, so
+	// the refusal reads the same on a machine where Podman is not running.
+	if let Commands::Egress {
+		kind: EgressCommands::Events(args),
+	} = &cli.command
+	{
+		podup::check_egress_events(
+			file,
+			&cli.profile,
+			&args.services,
+			&podup::LogsOptions::new(
+				args.follow,
+				args.tail.clone(),
+				args.since.clone(),
+				args.until.clone(),
+				false,
+			),
+		)?;
+	}
 	let client =
 		connect_podman(cli.socket.as_deref(), cli.connection_pool_size, cli.dry_run).await?;
 	// The `-t/--timeout` shutdown-grace override applies to every command that

@@ -174,8 +174,8 @@ async fn port_scaled_service_targets_first_replica() {
 		.port_with_index(&file, "worker", "80", "tcp", Some(9))
 		.await;
 	assert!(
-		matches!(bad, Err(podup::ComposeError::ServiceNotFound(_))),
-		"out-of-range port --index must error, got {bad:?}"
+		matches!(bad, Err(podup::ComposeError::ReplicaIndex { ref service, index: 9 }) if service == "worker"),
+		"out-of-range port --index must error with ReplicaIndex, got {bad:?}"
 	);
 	engine.down(&file).await.unwrap();
 }

@@ -18,7 +18,8 @@
 // `linux-hardening` job runs the binary on an arm64 runner on every change
 // to the build configuration.
 //
-// egress/build.rs includes this file, so the proxy takes the same link arguments.
+// egress/build.rs and ingress/build.rs include this file, so the proxy and the
+// filter take the same link arguments.
 use std::path::Path;
 use std::process::Command;
 

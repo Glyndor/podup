@@ -14,7 +14,7 @@ fn effective_steps_materialize_files_after_inheritance() {
 		let file = podup::parse_str(&format!(
 			"{kind}:\n  web:\n{triggers}    image: alpine\n    env_file: parent.env\n    pre_start:\n      - env_file: step.env\n"
 		)).unwrap();
-		let containers = prepare_containers(&file, dir.path()).unwrap();
+		let containers = prepare_containers(&file, dir.path(), &[]).unwrap();
 		assert_eq!(
 			containers[0].service.environment.to_map()["API_TOKEN"].as_deref(),
 			Some("parent")
@@ -24,7 +24,7 @@ fn effective_steps_materialize_files_after_inheritance() {
 			Some("step")
 		);
 		assert!(containers[1].service.env_file.to_entries().is_empty());
-		let report = audit_containers(&file, dir.path(), &containers, &[]);
+		let report = audit_containers(&file, &file, dir.path(), &containers, &[]);
 		assert!(
 			report
 				.findings
@@ -42,7 +42,7 @@ fn effective_steps_keep_explicit_environment_over_file_values() {
 	let file = podup::parse_str(
 		"services:\n  web:\n    image: alpine\n    environment:\n      API_TOKEN: explicit\n    pre_start:\n      - env_file: step.env\n"
 	).unwrap();
-	let containers = prepare_containers(&file, dir.path()).unwrap();
+	let containers = prepare_containers(&file, dir.path(), &[]).unwrap();
 	assert_eq!(
 		containers[1].service.environment.to_map()["API_TOKEN"].as_deref(),
 		Some("explicit")
@@ -57,7 +57,7 @@ fn effective_steps_propagate_missing_required_env_files() {
 	)
 	.unwrap();
 	assert!(matches!(
-		prepare_containers(&file, dir.path()),
+		prepare_containers(&file, dir.path(), &[]),
 		Err(podup::ComposeError::FileNotFound(_))
 	));
 }
@@ -74,8 +74,8 @@ fn effective_steps_resolve_relative_binds_for_services_and_jobs() {
 		let file = podup::parse_str(&format!(
 			"{kind}:\n  web:\n{triggers}    image: alpine\n    pre_start:\n      - volumes:\n          - ./ssh:/keys:ro\n          - type: bind\n            source: ./ssl\n            target: /certs\n          - type: bind\n            source: ssh\n            target: /plain\n"
 		)).unwrap();
-		let containers = prepare_containers(&file, std::path::Path::new("/etc")).unwrap();
-		let report = audit_containers(&file, std::path::Path::new("/etc"), &containers, &[]);
+		let containers = prepare_containers(&file, std::path::Path::new("/etc"), &[]).unwrap();
+		let report = audit_containers(&file, &file, std::path::Path::new("/etc"), &containers, &[]);
 		assert_eq!(
 			report
 				.findings
@@ -100,8 +100,14 @@ fn audit_preserves_ambiguous_bind_paths_before_checks() {
 		let file = podup::parse_str(&format!(
 			"{kind}:\n  web:\n{triggers}    image: alpine\n    volumes:\n      - ./link/../../etc:/host:ro\n      - type: bind\n        source: ./link/../../etc\n        target: /host-long\n    pre_start:\n      - command: init\n"
 		)).unwrap();
-		let containers = prepare_containers(&file, std::path::Path::new("/srv/app")).unwrap();
-		let report = audit_containers(&file, std::path::Path::new("/srv/app"), &containers, &[]);
+		let containers = prepare_containers(&file, std::path::Path::new("/srv/app"), &[]).unwrap();
+		let report = audit_containers(
+			&file,
+			&file,
+			std::path::Path::new("/srv/app"),
+			&containers,
+			&[],
+		);
 		for name in ["web", "web/pre_start[1]"] {
 			let findings: Vec<_> = report
 				.findings
@@ -123,8 +129,8 @@ fn audit_checks_both_written_and_folded_anchored_bind_paths() {
 	let file = podup::parse_str(
 		"services:\n  web:\n    image: alpine\n    volumes:\n      - ./../etc:/folded\n      - ./../etc/../srv:/written\n      - ./data:/safe\n      - named:/named\n"
 	).unwrap();
-	let containers = prepare_containers(&file, std::path::Path::new("/tmp")).unwrap();
-	let report = audit_containers(&file, std::path::Path::new("/tmp"), &containers, &[]);
+	let containers = prepare_containers(&file, std::path::Path::new("/tmp"), &[]).unwrap();
+	let report = audit_containers(&file, &file, std::path::Path::new("/tmp"), &containers, &[]);
 	assert_eq!(
 		report
 			.findings
@@ -142,8 +148,8 @@ fn audit_keeps_sensitive_written_path_even_when_folded_path_is_safe() {
 	let file = podup::parse_str(
 		"services:\n  web:\n    image: alpine\n    volumes:\n      - ../srv:/short\n      - type: bind\n        source: ../srv\n        target: /long\n"
 	).unwrap();
-	let containers = prepare_containers(&file, std::path::Path::new("/etc")).unwrap();
-	let report = audit_containers(&file, std::path::Path::new("/etc"), &containers, &[]);
+	let containers = prepare_containers(&file, std::path::Path::new("/etc"), &[]).unwrap();
+	let report = audit_containers(&file, &file, std::path::Path::new("/etc"), &containers, &[]);
 	let findings: Vec<_> = report
 		.findings
 		.iter()

@@ -20,20 +20,26 @@ pub(crate) struct Counts {
 
 /// A resolver whose lookups answer `answer` (or fail) after `delay`.
 pub(crate) fn fake(answer: Option<IpAddr>, delay: Duration) -> (Arc<Resolver>, Counts) {
+	fake_with(answer.map(|address| vec![address]), delay)
+}
+
+/// A resolver whose lookups answer `answers`, in that order, or fail when there are none, after `delay`.
+pub(crate) fn fake_with(answers: Option<Vec<IpAddr>>, delay: Duration) -> (Arc<Resolver>, Counts) {
 	let counts = Counts::default();
 	let seen = counts.clone();
 	let lookup: Lookup = Arc::new(
 		move |_name: String,
 		      _port: u16|
-		      -> Pin<Box<dyn Future<Output = io::Result<IpAddr>> + Send>> {
+		      -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>> {
 			let seen = seen.clone();
+			let answers = answers.clone();
 			Box::pin(async move {
 				seen.calls.fetch_add(1, Ordering::SeqCst);
 				let now = seen.flight.fetch_add(1, Ordering::SeqCst) + 1;
 				seen.peak.fetch_max(now, Ordering::SeqCst);
 				tokio::time::sleep(delay).await;
 				seen.flight.fetch_sub(1, Ordering::SeqCst);
-				answer.ok_or_else(|| io::Error::other("no such host"))
+				answers.ok_or_else(|| io::Error::other("no such host"))
 			})
 		},
 	);
@@ -47,13 +53,13 @@ async fn a_failed_lookup_is_not_kept_and_the_next_request_looks_the_name_up_agai
 	let lookup: Lookup = Arc::new(
 		move |_name: String,
 		      _port: u16|
-		      -> Pin<Box<dyn Future<Output = io::Result<IpAddr>> + Send>> {
+		      -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>> {
 			let seen = Arc::clone(&seen);
 			Box::pin(async move {
 				if seen.fetch_add(1, Ordering::SeqCst) == 0 {
 					Err(io::Error::other("no such host"))
 				} else {
-					Ok(Ipv4Addr::LOCALHOST.into())
+					Ok(vec![Ipv4Addr::LOCALHOST.into()])
 				}
 			})
 		},
@@ -62,7 +68,7 @@ async fn a_failed_lookup_is_not_kept_and_the_next_request_looks_the_name_up_agai
 	assert_eq!(resolver.resolve("app.test", 80).await, Err(()));
 	assert_eq!(
 		resolver.resolve("app.test", 80).await,
-		Ok(IpAddr::from(Ipv4Addr::LOCALHOST))
+		Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)])
 	);
 	assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
@@ -74,18 +80,18 @@ async fn a_lookup_that_panics_does_not_leave_the_name_stuck() {
 	let lookup: Lookup = Arc::new(
 		move |_name: String,
 		      _port: u16|
-		      -> Pin<Box<dyn Future<Output = io::Result<IpAddr>> + Send>> {
+		      -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>> {
 			if seen.fetch_add(1, Ordering::SeqCst) == 0 {
 				panic!("the lookup died");
 			}
-			Box::pin(async { Ok(Ipv4Addr::LOCALHOST.into()) })
+			Box::pin(async { Ok(vec![Ipv4Addr::LOCALHOST.into()]) })
 		},
 	);
 	let resolver = Resolver::with(lookup);
 	assert_eq!(resolver.resolve("app.test", 80).await, Err(()));
 	assert_eq!(
 		resolver.resolve("app.test", 80).await,
-		Ok(IpAddr::from(Ipv4Addr::LOCALHOST))
+		Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)])
 	);
 	assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
@@ -104,11 +110,12 @@ async fn a_cached_address_is_used_for_less_than_the_ttl_and_looked_up_again_at_i
 
 #[tokio::test]
 async fn the_system_resolver_resolves_localhost_to_a_loopback_address() {
-	let address = Resolver::system()
+	let addresses = Resolver::system()
 		.resolve("localhost", 8080)
 		.await
 		.expect("localhost resolves");
-	assert!(address.is_loopback(), "{address}");
+	assert!(!addresses.is_empty(), "{addresses:?}");
+	assert!(addresses.iter().all(IpAddr::is_loopback), "{addresses:?}");
 }
 
 #[tokio::test]
@@ -125,23 +132,23 @@ async fn the_cached_answer_is_kept_per_name() {
 	let lookup: Lookup = Arc::new(
 		move |name: String,
 		      _port: u16|
-		      -> Pin<Box<dyn Future<Output = io::Result<IpAddr>> + Send>> {
+		      -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>> {
 			let address = if name == "b.test" {
 				Ipv4Addr::new(127, 0, 0, 2)
 			} else {
 				Ipv4Addr::LOCALHOST
 			};
-			Box::pin(async move { Ok(address.into()) })
+			Box::pin(async move { Ok(vec![address.into()]) })
 		},
 	);
 	let resolver = Resolver::with(lookup);
 	assert_eq!(
 		resolver.resolve("a.test", 80).await,
-		Ok(IpAddr::from(Ipv4Addr::LOCALHOST))
+		Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)])
 	);
 	assert_eq!(
 		resolver.resolve("b.test", 80).await,
-		Ok(IpAddr::from(Ipv4Addr::new(127, 0, 0, 2)))
+		Ok(vec![IpAddr::from(Ipv4Addr::new(127, 0, 0, 2))])
 	);
 }
 
@@ -206,7 +213,7 @@ async fn the_map_never_grows_past_its_bound() {
 }
 
 /// Spawns a `resolve` of `name`, so that it runs while the test moves the clock.
-fn ask(resolver: &Arc<Resolver>, name: &str) -> tokio::task::JoinHandle<Result<IpAddr, ()>> {
+fn ask(resolver: &Arc<Resolver>, name: &str) -> tokio::task::JoinHandle<Result<Vec<IpAddr>, ()>> {
 	let (resolver, name) = (Arc::clone(resolver), name.to_string());
 	tokio::spawn(async move { resolver.resolve(&name, 80).await })
 }
@@ -248,9 +255,18 @@ async fn an_evicted_lookup_still_in_flight_does_not_clear_the_lookup_that_replac
 		"the newer lookup is still running at t=10.5"
 	);
 	let first = asks.remove(0);
-	assert_eq!(first.await.unwrap(), Ok(IpAddr::from(Ipv4Addr::LOCALHOST)));
-	assert_eq!(joined.await.unwrap(), Ok(IpAddr::from(Ipv4Addr::LOCALHOST)));
-	assert_eq!(again.await.unwrap(), Ok(IpAddr::from(Ipv4Addr::LOCALHOST)));
+	assert_eq!(
+		first.await.unwrap(),
+		Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)])
+	);
+	assert_eq!(
+		joined.await.unwrap(),
+		Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)])
+	);
+	assert_eq!(
+		again.await.unwrap(),
+		Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)])
+	);
 	assert_eq!(counts.calls.load(Ordering::SeqCst), 18);
 }
 
@@ -261,7 +277,7 @@ async fn an_entry_still_in_flight_is_dropped_only_after_every_cached_one() {
 	let lookup: Lookup = Arc::new(
 		move |name: String,
 		      _port: u16|
-		      -> Pin<Box<dyn Future<Output = io::Result<IpAddr>> + Send>> {
+		      -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>> {
 			seen.fetch_add(1, Ordering::SeqCst);
 			let delay = if name == "slow.test" {
 				Duration::from_secs(10)
@@ -270,7 +286,7 @@ async fn an_entry_still_in_flight_is_dropped_only_after_every_cached_one() {
 			};
 			Box::pin(async move {
 				tokio::time::sleep(delay).await;
-				Ok(Ipv4Addr::LOCALHOST.into())
+				Ok(vec![Ipv4Addr::LOCALHOST.into()])
 			})
 		},
 	);
@@ -291,8 +307,14 @@ async fn an_entry_still_in_flight_is_dropped_only_after_every_cached_one() {
 	assert_eq!(calls.load(Ordering::SeqCst), 17);
 	assert!(resolver.resolve("n0.test", 80).await.is_ok());
 	assert_eq!(calls.load(Ordering::SeqCst), 18);
-	assert_eq!(joined.await.unwrap(), Ok(IpAddr::from(Ipv4Addr::LOCALHOST)));
-	assert_eq!(slow.await.unwrap(), Ok(IpAddr::from(Ipv4Addr::LOCALHOST)));
+	assert_eq!(
+		joined.await.unwrap(),
+		Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)])
+	);
+	assert_eq!(
+		slow.await.unwrap(),
+		Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)])
+	);
 }
 
 #[tokio::test]
@@ -302,8 +324,8 @@ async fn two_concurrent_asks_for_one_name_share_one_lookup() {
 		resolver.resolve("a.test", 80),
 		resolver.resolve("a.test", 80)
 	);
-	assert_eq!(first, Ok(IpAddr::from(Ipv4Addr::LOCALHOST)));
-	assert_eq!(second, Ok(IpAddr::from(Ipv4Addr::LOCALHOST)));
+	assert_eq!(first, Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)]));
+	assert_eq!(second, Ok(vec![IpAddr::from(Ipv4Addr::LOCALHOST)]));
 	assert_eq!(counts.calls.load(Ordering::SeqCst), 1);
 	assert_eq!(counts.peak.load(Ordering::SeqCst), 1);
 }
@@ -337,13 +359,13 @@ fn gated() -> (Lookup, Arc<Semaphore>, Arc<AtomicUsize>) {
 	let lookup: Lookup = Arc::new(
 		move |_name: String,
 		      _port: u16|
-		      -> Pin<Box<dyn Future<Output = io::Result<IpAddr>> + Send>> {
+		      -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>> {
 			let held = held.clone();
 			let seen = seen.clone();
 			Box::pin(async move {
 				seen.fetch_add(1, Ordering::SeqCst);
 				let _permit = held.acquire().await.expect("the gate is open");
-				Ok(Ipv4Addr::LOCALHOST.into())
+				Ok(vec![Ipv4Addr::LOCALHOST.into()])
 			})
 		},
 	);
@@ -439,4 +461,34 @@ fn a_generation_that_does_not_match_leaves_the_newer_lookup_alone() {
 		state.entries.get(&key).unwrap().pending.is_none(),
 		"its own generation did not clear it"
 	);
+}
+
+#[tokio::test]
+async fn an_answer_keeps_every_address_in_the_order_the_lookup_gave_them() {
+	let addresses: Vec<IpAddr> = vec![
+		Ipv4Addr::new(127, 0, 0, 2).into(),
+		Ipv4Addr::LOCALHOST.into(),
+	];
+	let (resolver, counts) = fake_with(Some(addresses.clone()), Duration::ZERO);
+	assert_eq!(
+		resolver.resolve("app.test", 80).await,
+		Ok(addresses.clone())
+	);
+	assert_eq!(resolver.resolve("app.test", 80).await, Ok(addresses));
+	assert_eq!(counts.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn forgetting_one_address_of_an_answer_drops_the_whole_answer() {
+	let (resolver, counts) = fake_with(
+		Some(vec![
+			Ipv4Addr::LOCALHOST.into(),
+			Ipv4Addr::new(127, 0, 0, 2).into(),
+		]),
+		Duration::ZERO,
+	);
+	assert!(resolver.resolve("app.test", 80).await.is_ok());
+	resolver.forget(Ipv4Addr::new(127, 0, 0, 2).into());
+	assert!(resolver.resolve("app.test", 80).await.is_ok());
+	assert_eq!(counts.calls.load(Ordering::SeqCst), 2);
 }

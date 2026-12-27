@@ -1,0 +1,2 @@
+# The bytes of a rule pack are embedded in the program and hashed, so a checkout keeps their line ends on every system.
+ingress/packs/** text eol=lf

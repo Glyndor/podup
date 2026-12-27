@@ -100,7 +100,8 @@ jobs:
             exit 0
           }
 
-          $analyzerArgs = @{ Path = $files.FullName; Severity = "Error", "Warning" }
+          # ParseError is its own severity: a script that does not parse is reported under it.
+          $analyzerArgs = @{ Path = $files.FullName; Severity = "Error", "Warning", "ParseError" }
           if ($env:EXCLUDE_RULES) {
             $analyzerArgs.ExcludeRule = $env:EXCLUDE_RULES -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ }
           }
@@ -108,8 +109,8 @@ jobs:
 
           if ($findings) {
             $findings | Format-Table -AutoSize | Out-String -Width 4096 | Write-Host
-            Write-Error "PSScriptAnalyzer reported $($findings.Count) Error/Warning finding(s)."
+            Write-Error "PSScriptAnalyzer reported $($findings.Count) Error/Warning/ParseError finding(s)."
             exit 1
           }
 
-          Write-Host "PSScriptAnalyzer: no Error or Warning findings."
+          Write-Host "PSScriptAnalyzer: no Error, Warning or ParseError findings."

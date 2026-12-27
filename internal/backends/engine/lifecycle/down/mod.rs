@@ -5,6 +5,9 @@
 //! them apart keeps either one readable on its own.
 
 mod label;
+mod pre_start_steps;
+
+use std::collections::HashSet;
 
 use crate::compose::types::ComposeFile;
 use crate::engine::network::resolve_network_name;
@@ -71,7 +74,12 @@ impl Engine {
 
 		// Prefetch every project container once and group by service, instead of
 		// one container-list round-trip per service (S+1 → 1 for the level walk).
-		let live_by_service = self.live_project_replicas().await?;
+		// A pre_start step is grouped under its own step label, so it is moved
+		// under the service that owns it: a step an interrupted `up` left behind
+		// is then torn down with that service.
+		let mut live_by_service = self.live_project_replicas().await?;
+		let declared: HashSet<&str> = file.services.keys().map(String::as_str).collect();
+		pre_start_steps::adopt_pre_start_steps(&mut live_by_service, &declared);
 
 		// Seed from the containers Podman actually has, walked in the same
 		// reversed level order the teardown below uses, so the board predicts
@@ -256,12 +264,24 @@ impl Engine {
 		// `<project>_default` (present only when the file was normalized), or a
 		// network whose compose key changed, mirroring the container sweep so
 		// teardown is complete regardless of how the file was parsed. Only
-		// podup-labelled networks match, so external networks are never touched.
-		// This is a catch-all on top of the file-driven network loop above, and
-		// nothing else walks these networks: a listing or removal failure here
-		// is a real teardown failure, so it joins `first_err` too.
+		// podup-labelled networks match, and a network this file declares
+		// `external: true` is kept out of the sweep even when it carries the
+		// label: another file of the project may create it. This is a catch-all
+		// on top of the file-driven network loop above, and nothing else walks
+		// these networks: a listing or removal failure here is a real teardown
+		// failure, so it joins `first_err` too.
 		if whole_project {
-			if let Some(e) = self.remove_project_networks_by_label().await {
+			let mut external_networks = HashSet::new();
+			for (key, config) in &file.networks {
+				let external = config.as_ref().and_then(|c| c.external).unwrap_or(false);
+				if external {
+					external_networks.insert(resolve_network_name(key, file, &self.project));
+				}
+			}
+			if let Some(e) = self
+				.remove_project_networks_by_label(&external_networks)
+				.await
+			{
 				first_err.get_or_insert(e);
 			}
 		}
@@ -418,3 +438,12 @@ mod pod_sweep_tests;
 
 #[cfg(all(test, unix))]
 mod rmi_local_tests;
+
+#[cfg(all(test, unix))]
+mod inherited_labels_tests;
+
+#[cfg(all(test, unix))]
+mod pre_start_leftover_tests;
+
+#[cfg(all(test, unix))]
+mod external_network_tests;

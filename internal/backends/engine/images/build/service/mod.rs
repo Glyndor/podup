@@ -47,12 +47,7 @@ impl Engine {
 		// Only the wire query (`t=` and `/images/{}/tag`) carries the
 		// docker.io canonical form, computed just before the query string is
 		// assembled below.
-		let tag = super::primary_build_tag(
-			&self.project,
-			service_name,
-			service.image.as_deref(),
-			build.tags(),
-		);
+		let tag = super::primary_build_tag(&self.project, service_name, service.image.as_deref());
 
 		let refreshed = self.refreshing_opts(service_name, service, opts);
 		let opts = &refreshed;
@@ -67,7 +62,7 @@ impl Engine {
 			&contexts,
 		)?;
 		let (mut qs, wire_tag) = self
-			.service_build_query(service_name, service, build, opts, &tag, &plan)
+			.service_build_query(service, build, opts, &tag, &plan)
 			.await?;
 		if let Some(remote) = &plan.remote {
 			crate::errors::redact::remember_context(remote);
@@ -92,5 +87,7 @@ mod tests;
 mod board_tests;
 #[cfg(all(test, unix))]
 mod cgroup_hint_tests;
+#[cfg(all(test, unix))]
+mod primary_tag_tests;
 #[cfg(test)]
 mod steps_tests;

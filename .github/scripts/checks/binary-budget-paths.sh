@@ -29,6 +29,7 @@ while IFS= read -r path; do
 		internal/backends/engine/host_files/copy/pack/transport_tests/recording.rs | \
 		internal/backends/engine/host_files/copy/pack/transport_tests/refusals.rs | \
 		internal/backends/engine/host_files/watch/sync_filter_tests/filter.rs | \
+		internal/backends/engine/host_files/watch/sync_filter_tests/linked_parent.rs | \
 		internal/backends/engine/host_files/watch/sync_filter_tests/mod.rs | \
 		internal/backends/engine/host_files/watch/sync_filter_tests/permitted.rs | \
 		internal/backends/engine/host_files/watch/sync_filter_tests/pipe.rs | \
@@ -36,6 +37,7 @@ while IFS= read -r path; do
 		internal/backends/engine/host_files/watch/sync_filter_tests/unsyncable.rs | \
 		internal/backends/engine/observe/stats/stats_tests/bytes.rs | \
 		internal/backends/engine/observe/stats/stats_tests/frame.rs | \
+		internal/backends/engine/observe/stats/stats_tests/frame_forms_tests.rs | \
 		internal/backends/engine/observe/stats/stats_tests/header.rs | \
 		internal/backends/engine/observe/stats/stats_tests/json.rs | \
 		internal/backends/engine/observe/stats/stats_tests/mod.rs | \

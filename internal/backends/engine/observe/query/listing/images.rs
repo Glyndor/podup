@@ -92,9 +92,9 @@ impl Engine {
 			let image_ref = match (&service.image, &service.build) {
 				(Some(img), _) => img.clone(),
 				// A build-only service's image is the tag the build step produced
-				// (project-scoped `{project}-{service}:latest`, or `build.tags[0]`).
-				(None, Some(build)) => {
-					crate::engine::build::primary_build_tag(&self.project, name, None, build.tags())
+				// (project-scoped `{project}-{service}:latest`).
+				(None, Some(_)) => {
+					crate::engine::build::primary_build_tag(&self.project, name, None)
 				}
 				(None, None) => continue,
 			};

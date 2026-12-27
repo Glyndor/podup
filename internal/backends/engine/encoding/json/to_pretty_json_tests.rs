@@ -88,3 +88,30 @@ fn to_pretty_json_failure_names_volumes_row() {
 		.expect_err("must surface the error");
 	assert!(err.to_string().contains("volumes.row"), "got {err}");
 }
+
+/// A container name that holds the characters a terminal acts on reaches the
+/// screen as escapes only: none of them is raw in the text, and the value
+/// decodes back unchanged.
+#[test]
+fn to_pretty_json_escapes_terminal_characters_and_reads_back() {
+	let name = "web\u{202e}\u{9b}\u{7f}\u{e0041}";
+	let arr = vec![json!({ "Name": name, "Status": "running(1)" })];
+	let s = to_pretty_json("ps.row", &arr).unwrap();
+	for c in ['\u{202e}', '\u{9b}', '\u{7f}', '\u{e0041}'] {
+		assert!(!s.contains(c), "raw U+{:04X} in {s:?}", c as u32);
+	}
+	let parsed: serde_json::Value = serde_json::from_str(&s).unwrap();
+	assert_eq!(parsed, json!([{ "Name": name, "Status": "running(1)" }]));
+}
+
+/// An ordinary document is byte for byte the pretty-printed serialisation: the
+/// escaping adds nothing to what has no characters to escape.
+#[test]
+fn to_pretty_json_leaves_an_ordinary_document_byte_for_byte() {
+	let arr = vec![
+		json!({ "Name": "web", "Status": "running(1)", "Ports": [{ "PublishedPort": null }] }),
+		json!({ "Name": "db", "Status": "exited(1)" }),
+	];
+	let expected = serde_json::to_string_pretty(&arr).unwrap();
+	assert_eq!(to_pretty_json("ls.row", &arr).unwrap(), expected);
+}

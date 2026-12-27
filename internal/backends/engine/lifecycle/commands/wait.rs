@@ -20,6 +20,14 @@ pub(super) fn wait_header() -> String {
 	format!("{:<WAIT_NAME_WIDTH$} EXIT", "NAME")
 }
 
+/// One `wait --format json` line: the container and its exit code as a compact
+/// object. The name is escaped by `escape_json`, so a character a terminal acts
+/// on reaches the screen as an escape only.
+pub(super) fn wait_json_row(container: &str, code: i64) -> String {
+	let json = serde_json::json!({ "Container": container, "ExitCode": code }).to_string();
+	crate::ui::escape_json(&json).into_owned()
+}
+
 /// One `wait` result line: the container, then its exit code coloured by whether
 /// it is a failure.
 ///
@@ -103,10 +111,7 @@ impl Engine {
 		let mut printed_header = false;
 		wait_for_containers(waits, |container_name, code| {
 			if json {
-				crate::ui::outln!(
-					"{}",
-					serde_json::json!({ "Container": container_name, "ExitCode": code })
-				)?;
+				crate::ui::outln!("{}", wait_json_row(container_name, code))?;
 			} else {
 				if !printed_header {
 					crate::ui::print_bold_header(&wait_header())?;

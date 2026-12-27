@@ -11,13 +11,15 @@
 
 use std::io::Write;
 
+use super::interrupt;
+
 /// Hide the cursor. Without it the caret sits at the end of whichever row was
 /// painted last and jumps around on every repaint.
 const HIDE_CURSOR: &str = "\x1b[?25l";
 
-/// Restore the cursor. Emitted on drop, including the drop that runs while the
-/// process is unwinding, so a panic mid-`up` cannot leave the terminal without
-/// a caret.
+/// Restore the cursor. Emitted when the last region on a stream is dropped,
+/// including the drop that runs while the process is unwinding, so a panic
+/// mid-`up` cannot leave the terminal without a caret.
 const SHOW_CURSOR: &str = "\x1b[?25h";
 
 /// Erase from the cursor to the end of the screen.
@@ -72,22 +74,84 @@ pub struct Region {
 	/// Rows painted by the previous repaint, to be walked back over.
 	painted: usize,
 	target: Target,
-	/// The interrupt handler that restores the cursor, when this region owns
-	/// it. Dropped with the region, so it cannot outlive the board and answer
-	/// the Ctrl-C of whatever the command does next.
-	_interrupt: Option<Handler>,
+}
+
+/// The streams the cursor is hidden on by the live regions still alive, one entry
+/// per region, so the interrupt listener can give each of them back before it ends
+/// the process. Two regions open together keep their own entries: a region ending
+/// releases only its own.
+static HIDDEN_ON: std::sync::Mutex<Vec<Target>> = std::sync::Mutex::new(Vec::new());
+
+/// Set when the process is ending: a region that starts after that must not hide the cursor again.
+static ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Record that a region has hidden the cursor on `target`.
+fn hide_on(target: Target) {
+	HIDDEN_ON
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner)
+		.push(target);
+}
+
+/// Release the entry of a region on `target` that is ending. `true` when no
+/// other region hides the cursor there, so it is to be shown.
+fn show_on(target: Target) -> bool {
+	release_one(
+		&mut HIDDEN_ON
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner),
+		target,
+	)
+}
+
+/// Remove one entry for `target` from `hidden`, if there is one, and report
+/// whether none is left.
+fn release_one(hidden: &mut Vec<Target>, target: Target) -> bool {
+	if let Some(at) = hidden.iter().position(|t| *t == target) {
+		hidden.remove(at);
+	}
+	!hidden.contains(&target)
+}
+
+/// The streams that still hide the cursor, each once, in the order they are
+/// given back.
+fn streams_to_restore(hidden: &[Target]) -> Vec<Target> {
+	[Target::Stdout, Target::Stderr]
+		.into_iter()
+		.filter(|target| hidden.contains(target))
+		.collect()
+}
+
+/// Give the cursor back on every stream that a live region still hides it on.
+pub(super) fn restore_cursor() {
+	ENDING.store(true, std::sync::atomic::Ordering::SeqCst);
+	let hidden = HIDDEN_ON
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner)
+		.clone();
+	for target in streams_to_restore(&hidden) {
+		target.write(SHOW_CURSOR);
+	}
 }
 
 impl Region {
-	/// Start a region on `target`, hiding the cursor.
+	/// Start a region on `target`, hiding the cursor. A region starts the
+	/// process-wide signal listener unless it is running, and the listener
+	/// outlives the region.
 	pub fn new(target: Target) -> Self {
+		// Recorded before the cursor is hidden: an interrupt between the two
+		// would otherwise find nothing to restore and leave the terminal
+		// without a caret.
+		hide_on(target);
 		target.write(HIDE_CURSOR);
-		let _interrupt = restore_cursor_on_interrupt(target);
-		Self {
-			painted: 0,
-			target,
-			_interrupt,
+		// The signal ended the process between the record and the hide: the
+		// restore has already run, so give the cursor back or the terminal is
+		// left without a caret.
+		if ENDING.load(std::sync::atomic::Ordering::SeqCst) {
+			target.write(SHOW_CURSOR);
 		}
+		interrupt::ensure_started();
+		Self { painted: 0, target }
 	}
 
 	/// Walk the cursor back over the live region and clear below, without
@@ -137,93 +201,10 @@ impl Region {
 
 impl Drop for Region {
 	fn drop(&mut self) {
-		self.target.write(SHOW_CURSOR);
-	}
-}
-
-/// Give the cursor back if the command is interrupted rather than returning.
-///
-/// `Drop` covers a command that ends on its own, and nothing else: Rust's
-/// default SIGINT handling terminates the process without unwinding, so
-/// Ctrl-C out of a region left the caret hidden until the user ran `reset`.
-/// Measured on a 100x30 pty before the fix: one `\e[?25l`, zero `\e[?25h`.
-///
-/// `stats` is where it bit hardest, because Ctrl-C is the *normal* way to leave
-/// it rather than an error path, but a long `up` interrupted part-way had the
-/// same hole.
-///
-/// Exits 130 (128 + SIGINT), the shell convention this binary already documents
-/// for an interrupted command. The handler belongs to the region and ends with
-/// it: `up` closes its board when the containers are created and then attaches,
-/// and a handler that outlived the board would exit the process on the Ctrl-C
-/// that attach is waiting for, before the stop it starts could finish.
-fn restore_cursor_on_interrupt(target: Target) -> Option<Handler> {
-	install(&INSTALLED, wait_for_interrupt(), move || {
-		target.write(SHOW_CURSOR);
-		std::process::exit(130);
-	})
-}
-
-/// Whether a handler is installed. At most one at a time: two regions open
-/// together (a `stats` inside an embedding crate that is also showing a board)
-/// must not stack handlers, since each would race to call `process::exit`.
-static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// A running interrupt handler; dropping it stops the task and frees the latch.
-struct Handler {
-	task: tokio::task::JoinHandle<()>,
-	latch: &'static std::sync::atomic::AtomicBool,
-}
-
-impl Drop for Handler {
-	fn drop(&mut self) {
-		self.task.abort();
-		self.latch
-			.store(false, std::sync::atomic::Ordering::Relaxed);
-	}
-}
-
-/// Spawn `then` to run once `wait` resolves, unless `latch` says one is already
-/// installed. A tokio task, not a raw handler: the same shape `attach` and
-/// `watch` already use, and it runs ordinary code rather than being bound by
-/// async-signal-safety. Split out so the lifetime is testable without signals.
-fn install(
-	latch: &'static std::sync::atomic::AtomicBool,
-	wait: impl std::future::Future<Output = ()> + Send + 'static,
-	then: impl FnOnce() + Send + 'static,
-) -> Option<Handler> {
-	if latch.swap(true, std::sync::atomic::Ordering::Relaxed) {
-		return None;
-	}
-	let task = tokio::spawn(async move {
-		wait.await;
-		then();
-	});
-	Some(Handler { task, latch })
-}
-
-/// Resolve when the process is asked to stop.
-#[cfg(unix)]
-async fn wait_for_interrupt() {
-	use tokio::signal::unix::{signal, SignalKind};
-	let mut term = match signal(SignalKind::terminate()) {
-		Ok(s) => s,
-		// Without a SIGTERM handler, Ctrl-C alone is still worth catching.
-		Err(_) => {
-			let _ = tokio::signal::ctrl_c().await;
-			return;
+		if show_on(self.target) {
+			self.target.write(SHOW_CURSOR);
 		}
-	};
-	tokio::select! {
-		_ = tokio::signal::ctrl_c() => {}
-		_ = term.recv() => {}
 	}
-}
-
-/// Windows has no SIGTERM; Ctrl-C is the interrupt that matters.
-#[cfg(not(unix))]
-async fn wait_for_interrupt() {
-	let _ = tokio::signal::ctrl_c().await;
 }
 
 #[cfg(test)]

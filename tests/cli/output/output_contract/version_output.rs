@@ -31,6 +31,18 @@ fn version_subcommand_and_flag_agree() {
 	);
 }
 
+/// `--version` and `-V` print the one line the self-test of an update reads: no
+/// blank line before it or after it, and the same bytes from both spellings.
+#[test]
+fn version_flag_prints_exactly_one_line() {
+	let expected = format!("podup version v{}\n", env!("CARGO_PKG_VERSION"));
+	for flag in ["--version", "-V"] {
+		let out = Command::new(bin()).arg(flag).output().unwrap();
+		assert!(out.status.success(), "{flag} exited with {:?}", out.status);
+		assert_eq!(out.stdout, expected.as_bytes(), "{flag}");
+	}
+}
+
 /// `version --short` is the one spelling that drops the `v`, so a script can get
 /// a bare semver without parsing the sentence. The reference behaves the same
 /// way (`docker-compose version --short` returns `5.1.3`).

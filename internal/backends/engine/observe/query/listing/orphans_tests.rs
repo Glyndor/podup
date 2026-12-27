@@ -24,9 +24,9 @@ async fn remove_orphans_propagates_a_real_failure_after_completing_the_rest() {
 	// "web" is still declared in the file (known); the two "ghost" containers
 	// are not, so both are orphans.
 	let containers = r#"[
-		{"Names":["/proj-web-1"]},
-		{"Names":["/proj-ghost-1"]},
-		{"Names":["/proj-ghost-2"]}
+		{"Names":["/proj-web-1"],"Labels":{"podup.config-hash":"h"}},
+		{"Names":["/proj-ghost-1"],"Labels":{"podup.config-hash":"h"}},
+		{"Names":["/proj-ghost-2"],"Labels":{"podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -65,7 +65,7 @@ async fn remove_orphans_propagates_a_real_failure_after_completing_the_rest() {
 #[cfg(unix)]
 #[tokio::test]
 async fn remove_orphans_tolerates_already_gone() {
-	let containers = r#"[{"Names":["/proj-ghost-1"]}]"#;
+	let containers = r#"[{"Names":["/proj-ghost-1"],"Labels":{"podup.config-hash":"h"}}]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
 			(200, containers.to_string())
@@ -104,7 +104,7 @@ fn filter_orphans_empty_when_all_known() {
 async fn infra_containers_are_never_orphans() {
 	let containers = r#"[
 		{"Names":["/proj-pod-infra"],"IsInfra":true,"Labels":{}},
-		{"Names":["/proj-old-infra"],"IsInfra":true,"Labels":{"podup.service":"removed"}}
+		{"Names":["/proj-old-infra"],"IsInfra":true,"Labels":{"podup.service":"removed","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -117,7 +117,7 @@ async fn infra_containers_are_never_orphans() {
 	let mut file = ComposeFile::default();
 	file.services.insert("web".into(), Service::default());
 
-	let orphans = e.orphan_container_names(&file).await.unwrap();
+	let orphans = e.orphan_container_names(&file).await.unwrap().owned;
 	assert!(orphans.is_empty(), "got {orphans:?}");
 }
 
@@ -149,9 +149,9 @@ async fn remove_orphans_does_not_delete_when_listing_fails() {
 #[tokio::test]
 async fn a_job_container_is_not_an_orphan() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"]},
-		{"Names":["/proj-nightly-1"]},
-		{"Names":["/proj-ghost-1"]}
+		{"Names":["/proj-web-1"],"Labels":{"podup.config-hash":"h"}},
+		{"Names":["/proj-nightly-1"],"Labels":{"podup.config-hash":"h"}},
+		{"Names":["/proj-ghost-1"],"Labels":{"podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -166,7 +166,7 @@ async fn a_job_container_is_not_an_orphan() {
 	)
 	.unwrap();
 
-	let orphans = e.orphan_container_names(&file).await.unwrap();
+	let orphans = e.orphan_container_names(&file).await.unwrap().owned;
 	assert_eq!(
 		orphans,
 		["proj-ghost-1"],
@@ -184,12 +184,12 @@ async fn a_job_container_is_not_an_orphan() {
 #[tokio::test]
 async fn the_one_off_runs_of_a_declared_job_are_not_orphans() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-nightly-run-1234"],"Labels":{"podup.service":"nightly"}},
-		{"Names":["/my-own-name"],"Labels":{"podup.service":"nightly","podup.oneoff":"true"}},
-		{"Names":["/proj-removed-run-77"],"Labels":{"podup.service":"removed","podup.oneoff":"true"}},
-		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-nightly-run-5"]}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-nightly-run-1234"],"Labels":{"podup.service":"nightly","podup.config-hash":"h"}},
+		{"Names":["/my-own-name"],"Labels":{"podup.service":"nightly","podup.config-hash":"h","podup.oneoff":"true"}},
+		{"Names":["/proj-removed-run-77"],"Labels":{"podup.service":"removed","podup.config-hash":"h","podup.oneoff":"true"}},
+		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-nightly-run-5"],"Labels":{"podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -204,7 +204,7 @@ async fn the_one_off_runs_of_a_declared_job_are_not_orphans() {
 	)
 	.unwrap();
 
-	let mut orphans = e.orphan_container_names(&file).await.unwrap();
+	let mut orphans = e.orphan_container_names(&file).await.unwrap().owned;
 	orphans.sort();
 	assert_eq!(
 		orphans,
@@ -219,11 +219,11 @@ async fn the_one_off_runs_of_a_declared_job_are_not_orphans() {
 #[tokio::test]
 async fn containers_labelled_with_a_declared_service_are_kept() {
 	let containers = r#"[
-		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web"}},
-		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web"}},
-		{"Names":["/fixed"],"Labels":{"podup.service":"db"}},
-		{"Names":["/old-fixed"],"Labels":{"podup.service":"db"}}
+		{"Names":["/proj-web-1"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-2"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/proj-web-3"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/fixed"],"Labels":{"podup.service":"db","podup.config-hash":"h"}},
+		{"Names":["/old-fixed"],"Labels":{"podup.service":"db","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {
@@ -238,7 +238,7 @@ async fn containers_labelled_with_a_declared_service_are_kept() {
 	)
 	.unwrap();
 
-	let orphans = e.orphan_container_names(&file).await.unwrap();
+	let orphans = e.orphan_container_names(&file).await.unwrap().owned;
 	assert!(orphans.is_empty(), "got {orphans:?}");
 }
 
@@ -248,8 +248,8 @@ async fn containers_labelled_with_a_declared_service_are_kept() {
 #[tokio::test]
 async fn remove_orphans_removes_only_undeclared_services() {
 	let containers = r#"[
-		{"Names":["/proj-web-5"],"Labels":{"podup.service":"web"}},
-		{"Names":["/fixed"],"Labels":{"podup.service":"gone"}}
+		{"Names":["/proj-web-5"],"Labels":{"podup.service":"web","podup.config-hash":"h"}},
+		{"Names":["/fixed"],"Labels":{"podup.service":"gone","podup.config-hash":"h"}}
 	]"#;
 	let fake = fake_podman::start(move |method, target| {
 		if method == "GET" && target.contains("/containers/json") {

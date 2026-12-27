@@ -21,13 +21,17 @@ pub struct Limits {
 	pub repetition_per_event: usize,
 	/// Nesting of `[` and `{`.
 	pub flow_depth: Option<usize>,
-	/// Alias tokens in one document.
+	/// Alias tokens in one stream: the count is not reset between documents.
 	pub aliases: Option<usize>,
 	/// Bytes of a document that uses aliases.
 	pub alias_document_bytes: Option<usize>,
-	/// Nodes the aliases may expand to.
+	/// Nodes charged in a document that holds an alias: the nodes of the value
+	/// the aliases build, the document's own included. Each scalar and each
+	/// collection is one node, a local tag costs two more, and each alias counts
+	/// the nodes it replays.
 	pub expanded_nodes: Option<usize>,
-	/// Scalar and tag bytes the aliases may expand to.
+	/// Scalar and tag bytes charged in a document that holds an alias: the bytes
+	/// of the value the aliases build, the document's own included.
 	pub expanded_bytes: Option<usize>,
 }
 

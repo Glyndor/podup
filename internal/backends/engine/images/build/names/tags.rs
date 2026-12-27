@@ -13,23 +13,14 @@ pub(in crate::backends::engine) fn is_remote_context(context: &str) -> bool {
 
 /// Pick the primary image tag for a built service.
 ///
-/// Precedence matches compose-go: an explicit `image:` wins; otherwise the
-/// first entry of `build.tags` is used as the primary tag; with neither, the
-/// image is named `{project}-{service}:latest` (project-scoped, like docker
-/// compose) so two projects sharing a service name don't overwrite each other's
-/// image. Any remaining `build.tags` are applied as extra tags by
-/// [`super::super::Engine::apply_extra_tags`].
-pub(crate) fn primary_build_tag(
-	project: &str,
-	service_name: &str,
-	image: Option<&str>,
-	tags: &[String],
-) -> String {
+/// An explicit `image:` wins; otherwise the image is named
+/// `{project}-{service}:latest` (project-scoped, like docker compose) so two
+/// projects sharing a service name don't overwrite each other's image. Every
+/// entry of `build.tags` is an extra tag, applied to the built image by
+/// [`super::super::Engine::apply_extra_tags`], so none of them names it.
+pub(crate) fn primary_build_tag(project: &str, service_name: &str, image: Option<&str>) -> String {
 	if let Some(image) = image {
 		return image.to_string();
-	}
-	if let Some(first) = tags.first() {
-		return first.clone();
 	}
 	format!("{project}-{service_name}:latest")
 }

@@ -23,14 +23,9 @@ async fn pre_start_reuses_the_service_build_image() {
 		}));
 		let specs = created(&peer);
 		assert_eq!(specs.len(), 3);
-		assert_eq!(
-			specs[0]["image"],
-			if build.contains("tags") {
-				"custom:latest"
-			} else {
-				"proj-web:latest"
-			}
-		);
+		// The `build.tags` entry is an extra name: the service's image is still
+		// the project-scoped one, whichever way it is declared.
+		assert_eq!(specs[0]["image"], "proj-web:latest");
 	}
 }
 
@@ -63,13 +58,14 @@ async fn pre_start_step_with_its_own_build_does_not_reuse_the_service_image() {
 	let (looked_for_step_tag, looked_for_service_image) = {
 		let seen = peer.requests.lock().unwrap();
 		(
-			seen.iter().any(|(path, _)| path.contains("init%3Alatest")),
+			seen.iter()
+				.any(|(path, _)| path.contains("pre-start-1") && path.contains("%3Alatest")),
 			seen.iter().any(|(path, _)| path.contains("/images/base/")),
 		)
 	};
 	assert!(
 		looked_for_step_tag,
-		"the engine must look for the image the step's own build produces"
+		"the engine must look for the image the step's own build produces, under its project-scoped tag"
 	);
 	assert!(
 		!looked_for_service_image,
@@ -77,8 +73,9 @@ async fn pre_start_step_with_its_own_build_does_not_reuse_the_service_image() {
 	);
 	let specs = created(&peer);
 	assert_eq!(specs.len(), 1);
+	// The build's primary name is project-scoped; `init:latest` is only an extra tag.
 	assert_eq!(
-		specs[0]["image"], "init:latest",
+		specs[0]["image"], "proj-web-pre-start-1:latest",
 		"the init container runs the image its own build produces"
 	);
 }

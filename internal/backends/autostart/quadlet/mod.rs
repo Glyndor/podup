@@ -18,7 +18,7 @@ mod drop_ins;
 mod installed;
 mod secret_paths;
 mod stop;
-pub(in super::super) use installed::installed_units;
+pub(in super::super) use installed::{installed_units, unit_owner};
 
 use super::guards::emit_guards;
 use super::paths::{config_home, unit_dir, unit_path};
@@ -98,6 +98,22 @@ fn dry_run_plan(
 		}
 	}
 	lines
+}
+
+/// The names of the job units that `generate quadlet` writes for `file`. The
+/// autostart export writes none of them, so they come from the standard export
+/// of the same file. A job whose schedule is not exported has no name here, so
+/// its units are retired like those of a removed service.
+fn exported_job_units(file: &ComposeFile, project: &str, base_dir: &Path) -> Vec<String> {
+	if file.jobs.is_empty() {
+		return Vec::new();
+	}
+	let standard = quadlet::generate_at(file, project, base_dir);
+	file.jobs
+		.keys()
+		.flat_map(|job| quadlet::job_unit_files(project, job))
+		.filter(|name| standard.units.iter().any(|unit| unit.filename == *name))
+		.collect()
 }
 
 /// Retire the units a previous install left behind that the new set does not
@@ -266,8 +282,18 @@ pub fn install_quadlet<S: SystemCtl>(
 
 	// The units of the services the compose file no longer has are retired
 	// here, so a re-install leaves no unit behind that would start a
-	// container the project does not have any more.
-	retire_obsolete_units(sc, project, &installed, &result.units, &drop_ins)?;
+	// container the project does not have any more. The units of a job whose
+	// schedule `generate quadlet` still exports stay: its timer starts them.
+	let job_units = exported_job_units(file, project, base_dir);
+	let obsolete: Vec<PathBuf> = installed
+		.iter()
+		.filter(|path| {
+			let name = path.file_name().and_then(|n| n.to_str());
+			!name.is_some_and(|n| job_units.iter().any(|unit| unit == n))
+		})
+		.cloned()
+		.collect();
+	retire_obsolete_units(sc, project, &obsolete, &result.units, &drop_ins)?;
 
 	// Build the images before the container services start. Building is not
 	// "starting the stack": `--no-start` still does it, because without it the

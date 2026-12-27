@@ -21,6 +21,12 @@ path = "../egress"
 [dependencies.podup-ingress]
 path = "../ingress"
 
+[dependencies.podup-yaml]
+path = "../yaml"
+
+[dependencies.yaml_serde]
+version = "0.10"
+
 [[bin]]
 name = "parse_compose"
 path = "fuzz_targets/compose/parse_compose.rs"
@@ -170,6 +176,27 @@ bench = false
 [[bin]]
 name = "ingress_head"
 path = "fuzz_targets/wire/ingress_head.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "yaml_parse"
+path = "fuzz_targets/yaml_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "yaml_roundtrip"
+path = "fuzz_targets/yaml_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "yaml_diff"
+path = "fuzz_targets/yaml_diff.rs"
 test = false
 doc = false
 bench = false

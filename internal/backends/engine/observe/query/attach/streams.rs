@@ -92,6 +92,7 @@ impl Engine {
 					timestamps,
 					no_log_prefix,
 					check_failure: abort_on_container_failure && !abort_on_container_exit,
+					follow_restarts: !abort_on_container_exit && !abort_on_container_failure,
 				})
 			})
 			.collect();
@@ -108,7 +109,9 @@ impl Engine {
 		// `join_all` we would have to wait for every container, and a service
 		// that exits cleanly could not trigger an abort while others were still
 		// running.
-		let phase =
+		// The claim on the signals is held to the end of this function, so a signal
+		// during the teardown below is not answered by the process.
+		let (phase, _signals) =
 			wait_for_phase(streams, abort_on_container_exit, abort_on_container_failure).await;
 
 		match phase {

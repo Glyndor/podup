@@ -238,6 +238,11 @@ fn finish(draft: Draft, whole: &At) -> Result<Policy, PolicyError> {
 		upstream,
 		identity: draft.identity.unwrap_or_else(|| "none".to_string()),
 		hosts: draft.hosts,
+		public_ports: {
+			let mut ports = draft.public_ports;
+			ports.sort_unstable();
+			ports
+		},
 		unlisted,
 		trusted: draft.trusted,
 		forwarded: draft.forwarded.unwrap_or(Forwarded::Rewrite),

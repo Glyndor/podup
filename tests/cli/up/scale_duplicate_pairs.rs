@@ -20,7 +20,7 @@ services:
 
 fn container(name: &str) -> String {
 	format!(
-		r#"{{"Id":"{id}","Names":["{name}"],"Image":"web-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"demo","podup.service":"web"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}"#,
+		r#"{{"Id":"{id}","Names":["{name}"],"Image":"web-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"demo","podup.service":"web","podup.config-hash":"h"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}"#,
 		id = "a".repeat(64),
 	)
 }

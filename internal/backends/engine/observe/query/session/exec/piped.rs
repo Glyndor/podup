@@ -21,6 +21,14 @@ use crate::libpod::types::stream::{parse_frame, MAX_STREAM_BUF};
 use crate::libpod::{LogOutput, PodmanError};
 
 use super::output::{frame_action, FrameAction};
+use super::streamed::{reader_closed, settle_frame_write, READER_CLOSED_STATUS};
+
+/// Write one frame's bytes and flush them, so output with no newline is shown as
+/// it arrives.
+async fn write_frame<W: AsyncWrite + Unpin>(sink: &mut W, bytes: &[u8]) -> std::io::Result<()> {
+	sink.write_all(bytes).await?;
+	sink.flush().await
+}
 
 /// Pump a session that has the caller's stdin attached.
 ///
@@ -99,12 +107,19 @@ where
 					2 => LogOutput::StdErr { message: payload },
 					_ => continue,
 				};
+				// Each frame is flushed as it is written, so output with no newline,
+				// such as a prompt, is shown while the session is still open.
 				match frame_action(frame) {
 					FrameAction::StdOut(bytes) => {
-						stdout.write_all(&bytes).await.map_err(ComposeError::Io)?
+						let written = write_frame(&mut stdout, &bytes).await;
+						if reader_closed(&written) {
+							return Err(ComposeError::RunExited(READER_CLOSED_STATUS));
+						}
+						settle_frame_write(true, written)?;
 					}
 					FrameAction::StdErr(bytes) => {
-						stderr.write_all(&bytes).await.map_err(ComposeError::Io)?
+						let written = write_frame(&mut stderr, &bytes).await;
+						settle_frame_write(false, written)?;
 					}
 					FrameAction::Drop => {}
 				}
@@ -112,8 +127,14 @@ where
 		}
 		// Tokio's stdio writers may finish write_all before the blocking
 		// write completes. Flush both channels and surface deferred failures.
-		stdout.flush().await.map_err(ComposeError::Io)?;
-		stderr.flush().await.map_err(ComposeError::Io)?;
+		// The session has ended by now, so a reader that closed here does not change
+		// its status: the caller reports the status of the command.
+		let flushed = stdout.flush().await;
+		if reader_closed(&flushed) {
+			return Ok(());
+		}
+		flushed.map_err(ComposeError::Io)?;
+		settle_frame_write(false, stderr.flush().await)?;
 		Ok(())
 	};
 	tokio::pin!(output);

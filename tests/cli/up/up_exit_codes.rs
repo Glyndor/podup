@@ -30,7 +30,7 @@ const DEADLINE: Duration = Duration::from_secs(60);
 
 fn running(name: &str, service: &str) -> String {
 	format!(
-		r#"{{"Id":"{id}","Names":["{name}"],"Image":"{service}-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"proj","podup.service":"{service}"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}"#,
+		r#"{{"Id":"{id}","Names":["{name}"],"Image":"{service}-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"proj","podup.service":"{service}","podup.config-hash":"h"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}"#,
 		id = name.len().to_string().repeat(64),
 	)
 }

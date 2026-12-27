@@ -86,6 +86,7 @@ pub(crate) fn write_temp(tmp: &Path, new_bytes: &[u8], target: &Path) -> crate::
 			.unwrap_or(0o755);
 		std::fs::set_permissions(tmp, std::fs::Permissions::from_mode(mode))
 			.map_err(ComposeError::Io)?;
+		hand_to_owner(&f, target);
 	}
 	#[cfg(not(unix))]
 	{
@@ -94,6 +95,68 @@ pub(crate) fn write_temp(tmp: &Path, new_bytes: &[u8], target: &Path) -> crate::
 
 	f.sync_all().map_err(ComposeError::Io)?;
 	Ok(())
+}
+
+/// Give `file` the owner and group of the installed binary when a root run
+/// replaces a binary that another account owns, so a `sudo` update leaves the
+/// install with that account. The account can then replace the binary that root
+/// runs later, which is the trade-off docs/self-update.md states. Any other run
+/// keeps the owner it creates the file with.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+pub(crate) fn hand_to_owner(file: &std::fs::File, target: &Path) {
+	// SAFETY: geteuid takes no arguments and cannot fail.
+	let euid = unsafe { libc::geteuid() };
+	let installed = if euid == 0 {
+		installed_owner(target)
+	} else {
+		None
+	};
+	if let Some((uid, gid)) = handover_owner(euid, installed) {
+		give_to_owner(file, uid, gid);
+	}
+}
+
+/// The owner and group a new file takes over from the installed binary, or
+/// `None` when it keeps the owner it was created with. Only root may give a file
+/// away, and an install that root owns stays root-owned.
+#[cfg(unix)]
+pub(crate) fn handover_owner(euid: u32, installed: Option<(u32, u32)>) -> Option<(u32, u32)> {
+	match installed {
+		Some((uid, gid)) if euid == 0 && uid != 0 => Some((uid, gid)),
+		_ => None,
+	}
+}
+
+/// The owner and group of the installed binary. `move_target_aside` renames the
+/// target away on a filesystem without hard links, and then the backup holds the
+/// same file, so the backup's owner is the installed one. A binary that does not
+/// exist yet has no owner.
+#[cfg(unix)]
+pub(crate) fn installed_owner(target: &Path) -> Option<(u32, u32)> {
+	use std::os::unix::fs::MetadataExt;
+	let meta = std::fs::metadata(target)
+		.or_else(|_| std::fs::metadata(super::backup::backup_path(target)))
+		.ok()?;
+	Some((meta.uid(), meta.gid()))
+}
+
+/// Hand `file` to `uid` and `gid`, and return whether it was handed over. A
+/// filesystem can refuse the change (NFS with root_squash, an unmapped uid in a
+/// user namespace). The file then keeps root's ownership, as it did before the
+/// hand-over existed, the update still installs, and the operator is told.
+#[cfg(unix)]
+pub(crate) fn give_to_owner(file: &std::fs::File, uid: u32, gid: u32) -> bool {
+	use std::os::unix::fs::fchown;
+	match fchown(file, Some(uid), Some(gid)) {
+		Ok(()) => true,
+		Err(e) => {
+			let _ = crate::ui::errln!(
+				"podup: cannot hand the update to uid {uid} ({e}); it keeps root's ownership"
+			);
+			false
+		}
+	}
 }
 
 /// Atomically move `tmp` onto `target`. Unix replaces the inode directly;
@@ -113,21 +176,21 @@ pub(crate) fn swap_into_place(tmp: &Path, target: &Path) -> crate::Result<()> {
 	// The L5 swap path
 	// (`install_binary` → `move_target_aside` → `install_at`) means the target
 	// may already be absent when this function is called: the caller has moved
-	// it to `.old` so the self-test has a recoverable copy on disk. Track
+	// it to the backup so the self-test has a recoverable copy on disk. Track
 	// whether *this* call created the backup so the cleanup at the end only
 	// touches the file we created, and the rename error path only tries to
 	// restore from a backup we own.
-	let backup = target.with_extension("old");
+	let backup = super::backup::backup_path(target);
 	let target_existed = target.exists();
 	if target_existed {
 		// Drop any stale leftover before re-creating it. Only meaningful when
-		// we are about to be the one to create a fresh `.old`.
+		// we are about to be the one to create a fresh backup.
 		let _ = std::fs::remove_file(&backup);
 		std::fs::rename(target, &backup).map_err(|e| super::rename_error(e, target))?;
 	}
 	if let Err(e) = std::fs::rename(tmp, target) {
 		// Roll back so the user is not left without a binary, but only when
-		// we created the backup in this call. A pre-existing `.old` (the L5
+		// we created the backup in this call. A pre-existing backup (the L5
 		// swap path) is the caller's responsibility to restore.
 		if target_existed {
 			let _ = std::fs::rename(&backup, target);
@@ -135,7 +198,7 @@ pub(crate) fn swap_into_place(tmp: &Path, target: &Path) -> crate::Result<()> {
 		return Err(super::rename_error(e, target));
 	}
 	// Only clean up the backup if we created it in this call. A pre-existing
-	// `.old` belongs to the caller, who decides when (and whether) to drop it.
+	// backup belongs to the caller, who decides when (and whether) to drop it.
 	if target_existed {
 		let _ = std::fs::remove_file(&backup);
 	}

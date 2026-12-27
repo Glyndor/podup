@@ -151,12 +151,53 @@ fn a_query_name_given_twice() {
 		"a+b=1&a%20b=2",
 		"a=%zz&a=1",
 		"a&a",
+		"a=1;a=2",
+		"a=1&a%3D2",
+		"a%3D1&a=2",
+		"a=1&%61=2",
 	] {
 		assert!(ok(&format!("/x?{query}")).repeated_query(), "{query}");
 	}
-	for query in ["a=1&b=2", "a=%zz&b=1", "a=100%", "&&"] {
+	for query in [
+		"a=1&b=2",
+		"a=1;b=2",
+		"note=a;b",
+		"A=1&a=2",
+		"a",
+		"",
+		"a=%zz&b=1",
+		"a=100%",
+		"&&",
+	] {
 		assert!(!ok(&format!("/x?{query}")).repeated_query(), "{query}");
 	}
+}
+
+#[test]
+fn a_plain_query_name_and_a_bracketed_name_of_it_repeat() {
+	for query in [
+		"a=1&a[]=2",
+		"a[]=1&a=2",
+		"a=1&a[0]=2",
+		"a=1&a%5b%5d=2",
+		"a=1&a[]",
+		"a[]=1;a=2",
+	] {
+		assert!(ok(&format!("/x?{query}")).repeated_query(), "{query}");
+	}
+}
+
+#[test]
+fn two_bracketed_names_repeat_only_when_their_whole_text_is_equal() {
+	for query in ["a[x]=1&a[y]=2", "a[0]=1&a[1]=2", "ab=1&a[]=2", "[]=1&a=2"] {
+		assert!(!ok(&format!("/x?{query}")).repeated_query(), "{query}");
+	}
+	assert!(ok("/x?a[]=1&a[]=2").repeated_query());
+}
+
+#[test]
+fn an_escaped_semicolon_in_a_value_is_not_a_separator() {
+	assert!(!ok("/x?a=1%3Ba=2").repeated_query());
 }
 
 #[test]

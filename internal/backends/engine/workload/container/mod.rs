@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::backends::engine::objects::ownership::Owner;
 use crate::compose::types::{ComposeFile, Service};
 use crate::error::{ComposeError, Result};
 use crate::libpod::types::container::{LinuxResources, Namespace};
@@ -52,7 +53,7 @@ pub(crate) use security::parse_bool_value;
 pub(crate) use security::parse_security_opts;
 
 /// What a recorded create reports as it issues its requests: the removal of the
-/// existing container, before the DELETE is awaited.
+/// existing container, before its stop and DELETE are awaited.
 pub(in crate::backends::engine) struct Issued<'a> {
 	/// Runs when the removal of the existing container is issued.
 	pub(in crate::backends::engine) removal: &'a (dyn Fn() + Sync),
@@ -94,18 +95,42 @@ impl Engine {
 		env: &std::collections::BTreeMap<String, String>,
 		issued: &Issued<'_>,
 	) -> Result<()> {
-		self.create_container_recorded(container_name, service_name, service, file, env, issued)
-			.await?;
-		if start {
-			self.start_surviving_timeout(container_name)
-				.await
-				.map_err(ComposeError::Podman)?;
+		// A replica or an init step, never a one-off.
+		let created = self
+			.create_container_recorded(
+				container_name,
+				service_name,
+				service,
+				file,
+				env,
+				issued,
+				false,
+			)
+			.await;
+		let mut start_attempted = false;
+		let result = match created {
+			Ok(_) if start => {
+				start_attempted = true;
+				self.start_surviving_timeout(container_name)
+					.await
+					.map_err(ComposeError::Podman)
+			}
+			Ok(_) => Ok(()),
+			Err(e) => Err(e),
+		};
+		// Once the start has been attempted, the ports of this container are bound
+		// or they are not, so the claims made for it are no longer needed. A
+		// container that was created and never started binds nothing yet, so its
+		// claims stay: another create of this run must not take the same port.
+		if start_attempted || result.is_err() {
+			host::published_ports::release_claims(&self.host_port_claims, container_name);
 		}
-		Ok(())
+		result
 	}
 
 	/// Create a container without starting it, retaining the daemon's response
 	/// so a one-off run can clean up its own creation by ID after a failed start.
+	/// `oneoff` is true for the container a `run` makes and false for a replica.
 	pub(in crate::backends::engine) async fn create_container(
 		&self,
 		container_name: &str,
@@ -113,20 +138,31 @@ impl Engine {
 		service: &Service,
 		file: &ComposeFile,
 		env: &std::collections::BTreeMap<String, String>,
+		oneoff: bool,
 	) -> Result<serde_json::Value> {
-		self.create_container_recorded(
-			container_name,
-			service_name,
-			service,
-			file,
-			env,
-			&Issued { removal: &|| {} },
-		)
-		.await
+		let created = self
+			.create_container_recorded(
+				container_name,
+				service_name,
+				service,
+				file,
+				env,
+				&Issued { removal: &|| {} },
+				oneoff,
+			)
+			.await;
+		// The caller starts a created container later, so its claims stay until
+		// the engine is dropped. A failed create binds nothing: its claims go now.
+		if created.is_err() {
+			host::published_ports::release_claims(&self.host_port_claims, container_name);
+		}
+		created
 	}
 
 	/// As [`Self::create_container`], reporting each request as it is issued (see
 	/// [`Issued`]).
+	// The per-run state is passed as separate values; a struct would only rename the list.
+	#[allow(clippy::too_many_arguments)]
 	pub(in crate::backends::engine) async fn create_container_recorded(
 		&self,
 		container_name: &str,
@@ -135,6 +171,7 @@ impl Engine {
 		file: &ComposeFile,
 		env: &std::collections::BTreeMap<String, String>,
 		issued: &Issued<'_>,
+		oneoff: bool,
 	) -> Result<serde_json::Value> {
 		// Reject an invalid container name client-side (podman would otherwise
 		// answer with an opaque HTTP 500 from its name-regex check). Covers the
@@ -149,18 +186,13 @@ impl Engine {
 		let derived_image;
 		let image: &str = if let Some(img) = service.image.as_deref() {
 			img
-		} else if let Some(build) = service.build.as_ref() {
+		} else if service.build.is_some() {
 			// No `image:`, so reference the exact tag the build step produced for this
-			// build-only service (project-scoped `{project}-{service}:latest`, or
-			// the first `build.tags` entry). Must stay in lockstep with
-			// `primary_build_tag`, or `up --build` creates the container against a
-			// name no built image carries (HTTP 404: no such image).
-			derived_image = crate::engine::build::primary_build_tag(
-				&self.project,
-				service_name,
-				None,
-				build.tags(),
-			);
+			// build-only service (project-scoped `{project}-{service}:latest`). Must
+			// stay in lockstep with `primary_build_tag`, or `up --build` creates the
+			// container against a name no built image carries (HTTP 404: no such image).
+			derived_image =
+				crate::engine::build::primary_build_tag(&self.project, service_name, None);
 			&derived_image
 		} else {
 			return Err(ComposeError::NoImageOrBuild(service_name.into()));
@@ -197,15 +229,55 @@ impl Engine {
 		for nv in &mut named_volumes {
 			nv.name = self.resolved_volume_name(&nv.name, file)?;
 		}
+		// A replacement is created under the staging name and takes the name once the
+		// container it replaces is gone (see `retire_replaced`), so a create that fails
+		// leaves that container running as it was. A container of this project under
+		// the staging name is one an earlier run left behind: it is removed before a
+		// replacement is created, and after the create when the name is free.
+		let owner = self
+			.object_owner("containers", container_name, &["/Config/Labels"])
+			.await?;
+		self.require_owned("container", container_name, &owner)?;
+		let replacing = owner != Owner::Absent;
+		let staging = staging_name(container_name);
+		// Read without refusing a foreign container: one that holds the staging name
+		// makes the create below fail, and nothing is removed for it.
+		let leftover = matches!(
+			self.object_owner("containers", &staging, &["/Config/Labels"])
+				.await?,
+			Owner::Project(ref p) if *p == self.project
+		);
+		let create_name = if replacing {
+			staging.as_str()
+		} else {
+			container_name
+		};
+		if replacing && leftover {
+			self.remove_leftover(&staging).await?;
+		}
 		// The container this one replaces may carry anonymous volumes: one
 		// per compose `volumes:` entry declared without a source, and one per
 		// `VOLUME` directive of the image. The replacement inherits them by
 		// destination, so the data they hold survives the recreate instead
 		// of staying behind in a volume nothing points at. `-V/--renew-anon-
-		// volumes` is the way to ask for fresh ones instead.
+		// volumes` is the way to ask for fresh ones instead. When no container
+		// holds the name but a staged one of this project does, an earlier
+		// replacement was cut short after its predecessor was removed, and the
+		// volumes are on the staged container.
 		if !self.renew_anon_volumes {
-			self.inherit_anonymous_volumes(container_name, image, &mut named_volumes, &mounts)
-				.await?;
+			let predecessor = if leftover && !replacing {
+				staging.as_str()
+			} else {
+				container_name
+			};
+			self.inherit_anonymous_volumes(
+				container_name,
+				predecessor,
+				image,
+				&mut named_volumes,
+				&mounts,
+			)
+			.await?;
 		}
 
 		// --- Port mappings ---
@@ -216,7 +288,19 @@ impl Engine {
 		let in_pod = file
 			.podman_pod()
 			.map_err(crate::error::ComposeError::Unsupported)?;
-		let (portmappings, expose) = self.compute_portmappings_and_expose(service, in_pod)?;
+		// The host ports the services of this project name: a range of one
+		// service never takes one of them, whatever order the services are
+		// created in.
+		let named: std::collections::HashSet<(String, u16)> = file
+			.services
+			.values()
+			.flat_map(|svc| crate::ports::parse_ports(&svc.ports).unwrap_or_default())
+			.filter(|p| p.host_range.is_none())
+			.filter_map(|p| p.host_port.map(|port| (p.protocol.clone(), port)))
+			.collect();
+		let (portmappings, expose) = self
+			.compute_portmappings_and_expose(container_name, service, in_pod, &named)
+			.await?;
 
 		// --- Restart policy ---
 		let (restart_policy, restart_tries) = build_restart_policy(service);
@@ -237,10 +321,10 @@ impl Engine {
 		} else {
 			resolve_network_mode(service_name, service, file, &self.project)
 		};
-		oneoff::drop_service_aliases(service, &mut networks);
+		oneoff::drop_service_aliases(oneoff, &mut networks);
 
 		// --- Labels ---
-		let labels = self.compute_container_labels(service, file, service_name, env)?;
+		let labels = self.compute_container_labels(service, file, service_name, env, oneoff)?;
 		// The hash this create sends. A container found under the same name is
 		// adopted only when it carries this hash (see `slow_socket`).
 		let config_hash = labels.get("podup.config-hash").cloned();
@@ -268,7 +352,7 @@ impl Engine {
 		let ulimits = build_ulimits(service);
 
 		// --- Devices ---
-		let (devices, device_cgroup_rule) = self.compute_devices_and_rules(service).await;
+		let (devices, device_cgroup_rule) = self.compute_devices_and_rules(service);
 
 		// --- Security options (decomposed onto SpecGenerator fields) ---
 		let security = parse_security_opts(service);
@@ -394,7 +478,7 @@ impl Engine {
 			},
 			SpecInputs {
 				in_pod,
-				container_name: container_name.to_string(),
+				container_name: create_name.to_string(),
 				image: image.to_string(),
 				portmappings,
 				expose,
@@ -439,35 +523,6 @@ impl Engine {
 			},
 		)?;
 
-		// Remove this project's existing container (idempotent restart). `up
-		// -V/--renew-anon-volumes` also drops its old anonymous volumes (volumes=true)
-		// so they are recreated fresh instead of orphaned. Only a container
-		// carrying this project's label is replaced: one that is absent needs no
-		// delete, and one that is not ours is refused rather than force-removed
-		// with whatever it wrote to its layer.
-		let owner = self
-			.object_owner("containers", container_name, &["/Config/Labels"])
-			.await?;
-		self.require_owned("container", container_name, &owner)?;
-		if owner != crate::backends::engine::objects::ownership::Owner::Absent {
-			let rm_path = format!(
-				"{API_PREFIX}/containers/{}?force=true{}",
-				urlencoded(container_name),
-				if self.renew_anon_volumes {
-					"&volumes=true"
-				} else {
-					""
-				},
-			);
-			// Recorded before the delete is awaited: a cancelled delete still leaves the
-			// removal behind. If the delete fails, the dependents restart once more than
-			// needed, which is safe.
-			(issued.removal)();
-			if let Err(e) = self.client.delete_ok(&rm_path).await {
-				tracing::debug!("pre-create delete {container_name}: {e}");
-			}
-		}
-
 		// Only the create is serialised (`Engine::keep_id_create`); the guard
 		// drops before the start, so starts stay concurrent.
 		let keep_id_guard = if keep_id_create {
@@ -476,13 +531,123 @@ impl Engine {
 			None
 		};
 		let created = self
-			.create_surviving_timeout(container_name, &spec, config_hash.as_deref(), image)
+			.create_surviving_timeout(create_name, &spec, config_hash.as_deref(), image)
 			.await
 			.map_err(ComposeError::Podman)?;
 		drop(keep_id_guard);
+		self.settle_pod_handover(container_name);
+		if replacing {
+			self.retire_replaced(container_name, &staging, service, issued)
+				.await?;
+		} else if leftover {
+			self.remove_leftover(&staging).await?;
+		}
 
 		Ok(created)
 	}
+
+	/// Remove a container of this project that an earlier run left under the
+	/// staging name. Anonymous volumes stay, since the replacement may mount them,
+	/// unless `-V/--renew-anon-volumes` asked for fresh ones. A container that is
+	/// already gone is not an error.
+	async fn remove_leftover(&self, staging: &str) -> Result<()> {
+		let path =
+			crate::engine::lifecycle::container_rm_path(staging, self.renew_anon_volumes, true);
+		match self.client.delete_ok(&path).await {
+			Ok(()) => Ok(()),
+			Err(e) if e.is_status(404) => Ok(()),
+			Err(e) => Err(ComposeError::Podman(e)),
+		}
+	}
+
+	/// Give the replacement the name of the container it replaces. The old container
+	/// is stopped with the grace period `up` was asked for, then removed, and the
+	/// staged replacement is renamed to take its name. Anonymous volumes stay with
+	/// the old container unless `-V/--renew-anon-volumes` asked for fresh ones. A
+	/// removal the daemon refuses starts the old container again and is returned,
+	/// and the name is not handed over. A failure before the rename leaves the
+	/// replacement under the staging name, and the next run finishes the job.
+	async fn retire_replaced(
+		&self,
+		container_name: &str,
+		staging: &str,
+		service: &Service,
+		issued: &Issued<'_>,
+	) -> Result<()> {
+		// Recorded before the stop is awaited: a cancelled stop still leaves the
+		// removal behind. If the removal fails, the dependents restart once more
+		// than needed, which is safe.
+		(issued.removal)();
+		let grace = self.grace_period_secs(service);
+		let stop_path = format!(
+			"{API_PREFIX}/containers/{}/stop?timeout={}",
+			urlencoded(container_name),
+			crate::engine::lifecycle::stop_timeout_param(grace),
+		);
+		// A stop that fails or runs past its deadline is not fatal: the forced removal
+		// below ends the container regardless.
+		if let Err(e) = self
+			.client
+			.post_empty_ok_within(&stop_path, crate::engine::lifecycle::stop_deadline(grace))
+			.await
+		{
+			if !e.is_status(404) {
+				tracing::warn!("could not stop {container_name}: {e}");
+			}
+		}
+		let rm_path = crate::engine::lifecycle::container_rm_path(
+			container_name,
+			self.renew_anon_volumes,
+			true,
+		);
+		if let Err(e) = self.client.delete_ok(&rm_path).await {
+			// The old container is still there, stopped: it is started again, so the
+			// service keeps running as it was, and the refused removal is the error.
+			let start_path = format!(
+				"{API_PREFIX}/containers/{}/start",
+				urlencoded(container_name)
+			);
+			if let Err(start) = self.client.post_empty_ok(&start_path).await {
+				if !start.is_status(404) {
+					tracing::warn!("could not start {container_name} again: {start}");
+				}
+			}
+			return Err(ComposeError::Podman(e));
+		}
+		let rename_path = format!(
+			"{API_PREFIX}/containers/{}/rename?name={}",
+			urlencoded(staging),
+			urlencoded(container_name),
+		);
+		match self.client.post_empty_ok(&rename_path).await {
+			Ok(()) => Ok(()),
+			Err(e) if e.is_status(404) => {
+				// The staged replacement is gone, which another run causes when it removes
+				// the staged container of this project. The name is read again, so the
+				// error says what holds it now.
+				let held = match self
+					.object_owner("containers", container_name, &["/Config/Labels"])
+					.await?
+				{
+					Owner::Absent => "free",
+					Owner::Project(p) if p == self.project => "held by this project",
+					Owner::Project(_) => "held by another project",
+					Owner::Unlabelled => "held by a container podup did not create",
+				};
+				Err(ComposeError::Unsupported(format!(
+					"{container_name} was replaced by another run while this one renamed its \
+					 replacement; the name is {held}; run up again"
+				)))
+			}
+			Err(e) => Err(ComposeError::Podman(e)),
+		}
+	}
+}
+
+/// The name a replacement of `container_name` is created under until the
+/// container it replaces is gone.
+fn staging_name(container_name: &str) -> String {
+	format!("{container_name}-podup-new")
 }
 
 #[cfg(test)]
@@ -495,21 +660,17 @@ mod tests;
 mod spec_body_tests;
 
 #[cfg(all(test, unix))]
+#[path = "replacement_staging_tests.rs"]
+mod replacement_staging_tests;
+
+#[cfg(all(test, unix))]
+#[path = "replacement_retire_tests.rs"]
+mod replacement_retire_tests;
+
+#[cfg(all(test, unix))]
 #[path = "anon_volumes_tests.rs"]
 mod anon_volumes_tests;
 
 #[cfg(all(test, unix))]
 #[path = "no_warn_tests.rs"]
 mod no_warn_tests;
-
-#[cfg(all(test, unix))]
-#[path = "slow_socket_tests.rs"]
-mod slow_socket_tests;
-
-#[cfg(all(test, unix))]
-#[path = "slow_socket_create_tests.rs"]
-mod slow_socket_create_tests;
-
-#[cfg(all(test, unix))]
-#[path = "slow_socket_recovery_tests.rs"]
-mod slow_socket_recovery_tests;

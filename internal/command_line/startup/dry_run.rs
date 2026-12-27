@@ -7,7 +7,7 @@
 
 use clap::CommandFactory;
 
-use crate::cli::{AutostartCommands, Cli, Commands, GenerateCommands};
+use crate::cli::{AutostartCommands, Cli, Commands, EgressCommands, GenerateCommands};
 
 /// `None` when the command may run under `--dry-run`, otherwise the message
 /// that explains why it does not.
@@ -65,6 +65,9 @@ fn allowed(command: &Commands) -> bool {
 		| Commands::Stats { .. }
 		| Commands::Ps(_)
 		| Commands::Events(_)
+		| Commands::Egress {
+			kind: EgressCommands::Events(_),
+		}
 		| Commands::Port { .. }
 		| Commands::Volumes { .. }
 		| Commands::Images { .. }

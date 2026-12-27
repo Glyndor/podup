@@ -95,7 +95,7 @@ impl Engine {
 		let mut paused_by_service: std::collections::HashMap<String, Vec<String>> =
 			std::collections::HashMap::new();
 		for entry in entries {
-			if !entry.state.eq_ignore_ascii_case("paused") {
+			if !entry.state.eq_ignore_ascii_case("paused") || !entry.is_podup_container() {
 				continue;
 			}
 			let Some(service) = entry.labels.get("podup.service") else {

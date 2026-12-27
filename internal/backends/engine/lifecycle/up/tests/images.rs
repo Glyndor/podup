@@ -367,3 +367,18 @@ async fn autoupdate_local_does_not_pull_a_present_image() {
 		"the local extension must not pull a present image; that is the registry extension's job: {seen:?}"
 	);
 }
+
+/// A build-only service with `build.tags` is looked up under the name its build
+/// produces, `<project>-<service>`, and not under its first tag.
+#[test]
+fn build_only_service_is_checked_under_its_project_scoped_name() {
+	let e = engine_with(crate::libpod::Client::new("/nonexistent.sock"), "proj");
+	let file = crate::parse_str(
+		"services:\n  app:\n    build:\n      context: .\n      tags: [myorg/app:latest]\n",
+	)
+	.unwrap();
+	assert_eq!(
+		e.service_image_tag("app", &file.services["app"]),
+		"proj-app:latest"
+	);
+}

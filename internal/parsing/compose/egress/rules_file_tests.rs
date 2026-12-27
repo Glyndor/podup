@@ -232,3 +232,45 @@ fn one_name_on_two_ports_writes_one_fixed_line_per_port() {
 		"{text}"
 	);
 }
+
+#[test]
+fn a_private_literal_tcp_address_is_refused_when_the_file_is_read() {
+	let err = rules_file("web", &[tcp("10.0.0.5:5432")])
+		.expect_err("a rule for a private address could not pass");
+	let msg = err.to_string();
+	assert!(msg.contains("10.0.0.5"), "{msg}");
+	assert!(msg.contains("(private)"), "{msg}");
+}
+
+#[test]
+fn a_private_literal_host_is_refused_when_the_file_is_read() {
+	let err = rules_file("web", &[host("10.0.0.1", &[5432])])
+		.expect_err("an allow for a private address could not pass");
+	assert!(err.to_string().contains("(private)"), "{err}");
+}
+
+#[test]
+fn a_loopback_literal_is_refused_with_its_reason() {
+	let err = rules_file("web", &[host("127.0.0.1", &[443])])
+		.expect_err("the proxy refuses the loopback address");
+	assert!(err.to_string().contains("(loopback)"), "{err}");
+}
+
+#[test]
+fn an_ipv6_loopback_literal_is_refused_with_its_reason() {
+	let err = rules_file("web", &[host("::1", &[443])])
+		.expect_err("the proxy refuses the IPv6 loopback address");
+	assert!(err.to_string().contains("::1"), "{err}");
+	assert!(err.to_string().contains("(loopback)"), "{err}");
+}
+
+#[test]
+fn a_public_literal_address_is_written_as_a_forward_or_an_allow() {
+	let text = rules_file(
+		"web",
+		&[tcp("203.0.113.7:5432"), host("203.0.113.8", &[22])],
+	)
+	.unwrap();
+	assert!(text.contains("forward 5432 203.0.113.7 5432\n"), "{text}");
+	assert!(text.contains("allow 203.0.113.8 22\n"), "{text}");
+}

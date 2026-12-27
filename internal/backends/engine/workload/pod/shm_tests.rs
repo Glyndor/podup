@@ -20,7 +20,7 @@ fn hash_for(yaml: &str) -> String {
 		.values()
 		.map(|s| crate::ports::parse_ports(&s.ports).unwrap())
 		.collect();
-	super::pod_config_hash(&ports, &file)
+	super::pod_config_hash(&ports, &file, "proj")
 }
 
 #[test]

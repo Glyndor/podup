@@ -209,3 +209,30 @@ fn hostile_compose_does_not_inject_escapes_into_config_list_projections() {
 	// line per service, so the line count is exactly one.
 	assert_eq!(buf.iter().filter(|&&b| b == b'\n').count(), 1);
 }
+
+/// The `--format json` document carries a service name and a reason from the
+/// compose file. Each character a terminal acts on reaches the output as an
+/// escape only, and the document decodes back to the same finding.
+#[test]
+fn hostile_service_name_in_audit_json_is_escaped_and_reads_back() {
+	use crate::audit::Severity;
+	let service = "web\u{202e}\u{9b}\u{7f}\u{e0041}";
+	let reason = "writable\u{202e}root\u{9b}2J";
+	let report = AuditReport {
+		findings: vec![Finding {
+			service: service.into(),
+			check: "writable_root",
+			reason: reason.into(),
+			severity: Severity::Medium,
+		}],
+	};
+	let mut buf: Vec<u8> = Vec::new();
+	render_json_to(&mut buf, &report).expect("render");
+	let text = String::from_utf8(buf).expect("the document is UTF-8");
+	for raw in ['\u{202e}', '\u{9b}', '\u{7f}', '\u{e0041}'] {
+		assert!(!text.contains(raw), "raw U+{:04X} in {text:?}", raw as u32);
+	}
+	let parsed: serde_json::Value = serde_json::from_str(text.trim()).expect("JSON parses");
+	assert_eq!(parsed["findings"][0]["service"], service);
+	assert_eq!(parsed["findings"][0]["reason"], reason);
+}

@@ -94,7 +94,26 @@ impl Client {
 		Self::stream_or_err(self.send_streaming(req, Some(read_timeout()?)).await?).await
 	}
 
+	/// `POST` with empty body → deserialize JSON response, bounded by `deadline`
+	/// on the wait for the answer and on the read of the body.
+	pub async fn post_empty_json_within<T: DeserializeOwned>(
+		&self,
+		path: &str,
+		deadline: Option<std::time::Duration>,
+	) -> Result<T> {
+		let req = Self::build_request(Method::POST, path, full(Bytes::new()), None)?;
+		let resp = self.send(req, deadline).await?;
+		let (status, body) = resp.read_body(deadline).await?;
+		Self::check_status(status, &body)?;
+		serde_json::from_slice(&body).map_err(super::PodmanError::Json)
+	}
+
 	/// `POST` with empty body → deserialize JSON response without a read timeout.
+	///
+	/// For the calls that wait for a container to end on purpose: `podup wait`,
+	/// a foreground `run`, and a pre-start job. A caller with an outer budget of
+	/// its own may use it too. Every other caller passes a deadline to
+	/// [`Client::post_empty_json_within`] instead.
 	pub async fn post_empty_json_unbounded<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
 		let req = Self::build_request(Method::POST, path, full(Bytes::new()), None)?;
 		let resp = self.send(req, None).await?;

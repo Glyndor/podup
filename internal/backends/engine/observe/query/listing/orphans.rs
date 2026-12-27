@@ -19,7 +19,7 @@ impl Engine {
 	/// (already gone) stays an idempotent no-op.
 	pub async fn remove_orphans(&self, file: &ComposeFile) -> Result<()> {
 		let mut first_err: Option<ComposeError> = None;
-		for name in self.orphan_container_names(file).await? {
+		for name in self.orphan_container_names(file).await?.owned {
 			tracing::info!("removing orphan container {name}");
 			let rm_path = format!("{API_PREFIX}/containers/{}?force=true", urlencoded(&name));
 			match self.client.delete_ok(&rm_path).await {
@@ -41,22 +41,31 @@ impl Engine {
 	/// `--remove-orphans` was not given, matching docker compose's `up`.
 	pub async fn warn_orphans(&self, file: &ComposeFile) -> Result<()> {
 		let orphans = self.orphan_container_names(file).await?;
-		if !orphans.is_empty() {
+		if !orphans.owned.is_empty() {
 			// Through tracing like every other warning: this printed with no
 			// `podup:` prefix and no `warning` label at all, so the one message
 			// telling a user their compose file drifted read as stray output.
 			tracing::warn!(
 				"found orphan container(s) ({}) for this project. If you removed or renamed a \
 				 service in your compose file, run with --remove-orphans to remove them.",
-				orphans.join(", ")
+				orphans.owned.join(", ")
+			);
+		}
+		if !orphans.inherited.is_empty() {
+			tracing::warn!(
+				"found container(s) ({}) that carry podup labels inherited from their image. \
+				 They are not containers of this project: podup leaves them alone, and \
+				 --remove-orphans does not remove them.",
+				orphans.inherited.join(", ")
 			);
 		}
 		Ok(())
 	}
 
-	/// The names of this project's labelled containers that the compose file no
-	/// longer defines. Shared by `remove_orphans` and `warn_orphans`.
-	async fn orphan_container_names(&self, file: &ComposeFile) -> Result<Vec<String>> {
+	/// The names of this project's containers that the compose file no longer
+	/// defines, and the containers that only inherited podup's labels from
+	/// their image. Shared by `remove_orphans` and `warn_orphans`.
+	async fn orphan_container_names(&self, file: &ComposeFile) -> Result<OrphanNames> {
 		let path = format!(
 			"{API_PREFIX}/containers/json?all=true&filters={}",
 			self.project_label_filter_encoded(),
@@ -90,9 +99,15 @@ impl Engine {
 
 		// A pod's infra container carries the project label and belongs to no
 		// service; it lives and dies with the pod, never as an orphan.
-		let (labelled, unlabelled): (Vec<_>, Vec<_>) = running
+		// A container that only inherited podup's labels from its image is not
+		// this project's, so it is never an orphan to remove: it is reported
+		// apart from the containers podup created.
+		let (owned, inherited): (Vec<_>, Vec<_>) = running
 			.iter()
 			.filter(|c| !c.is_infra)
+			.partition(|c| c.is_podup_container());
+		let (labelled, unlabelled): (Vec<_>, Vec<_>) = owned
+			.into_iter()
 			.partition(|c| c.labels.contains_key("podup.service"));
 		let trimmed = |raw: &String| raw.trim_start_matches('/').to_string();
 		let mut orphans: Vec<String> = labelled
@@ -105,8 +120,23 @@ impl Engine {
 			.flat_map(|c| c.names.iter().map(trimmed))
 			.collect();
 		orphans.extend(filter_orphans(by_name, &known));
-		Ok(orphans)
+		let inherited_names: Vec<String> = inherited
+			.iter()
+			.flat_map(|c| c.names.iter().map(trimmed))
+			.collect();
+		Ok(OrphanNames {
+			owned: orphans,
+			inherited: inherited_names,
+		})
 	}
+}
+
+/// The two kinds of container the orphan listing reports.
+struct OrphanNames {
+	/// Containers podup created for this project that the file no longer defines.
+	owned: Vec<String>,
+	/// Containers that only inherited podup's labels from their image.
+	inherited: Vec<String>,
 }
 
 /// The subset of `names` not present in `known`: the orphans among containers
@@ -119,3 +149,7 @@ fn filter_orphans(names: Vec<String>, known: &std::collections::HashSet<String>)
 #[cfg(test)]
 #[path = "orphans_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "orphans_inherited_tests.rs"]
+mod inherited_tests;

@@ -21,10 +21,14 @@ pub(super) fn emit_namespaces(service: &Service, ctx: &UnitContext<'_>, containe
 		let resolved;
 		let mode = if let Some(target) = mode.strip_prefix("service:").filter(|_| service_reference)
 		{
-			// Validation rejects missing donors before any unit is written.
-			let Some(donor) = ctx.services.get(target) else {
+			// Validation rejects missing and job donors before any unit is written.
+			let Some(donor) = ctx.file.services.get(target) else {
 				continue;
 			};
+			// A donor scaled to zero has no container to join, so no flag names it.
+			if crate::engine::declared_replicas(donor) == 0 {
+				continue;
+			}
 			resolved = format!("container:{}", container_name(ctx.project, target, donor));
 			resolved.as_str()
 		} else {

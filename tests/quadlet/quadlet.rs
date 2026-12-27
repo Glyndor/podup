@@ -11,6 +11,15 @@ fn bin() -> &'static str {
 	env!("CARGO_BIN_EXE_podup")
 }
 
+/// The unit text without its `podup.config-hash` line: the golden pins the
+/// rest of the unit, and the hash is pinned by a unit test of its own.
+fn without_config_hash(text: &str) -> String {
+	text.lines()
+		.filter(|line| !line.starts_with("Label=podup.config-hash="))
+		.map(|line| format!("{line}\n"))
+		.collect()
+}
+
 fn unit<'a>(out: &'a podup::quadlet::QuadletOutput, name: &str) -> &'a str {
 	&out.units
 		.iter()
@@ -51,6 +60,7 @@ networks:
 Description=web (podup)
 After=proj-db.service
 Requires=proj-db.service
+StartLimitIntervalSec=0
 
 [Container]
 ContainerName=web
@@ -66,11 +76,15 @@ LogOpt=max-size=10485760
 
 [Service]
 Restart=always
+RestartSec=1
 
 [Install]
 WantedBy=default.target
 ";
-	assert_eq!(unit(&out, "proj-web.container"), expected);
+	assert_eq!(
+		without_config_hash(unit(&out, "proj-web.container")),
+		expected
+	);
 	assert_eq!(
 		unit(&out, "proj-web.podup.env"),
 		"# podup-owner: proj\nTZ=UTC\n"

@@ -94,3 +94,14 @@ fn to_query_json_failure_names_build_cache_to() {
 		.expect_err("must surface the error");
 	assert!(err.to_string().contains("build.cache_to"), "got {err}");
 }
+
+/// `to_query_json` builds text for the engine, so it is not escaped: a
+/// bidirectional override in a label value stays the character it was.
+#[test]
+fn to_query_json_keeps_a_bidi_override_raw() {
+	let value = serde_json::json!({ "v": "a\u{202e}b" });
+	let text = to_query_json("build.labels", &value).unwrap();
+	assert!(text.contains('\u{202e}'), "{text:?}");
+	let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+	assert_eq!(parsed, value);
+}

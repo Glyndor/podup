@@ -270,6 +270,21 @@ check "and the step did not silently pass it" "0" \
 check "and there is no parse-error warning hiding the miss" "0" \
 	"$(said "$out" '::warning')"
 
+# --- the spelling of a secret reference is read as GitHub reads it: spaces and case ---------
+d="$(new)"; tooling_case "$d" 'TOKEN: ${{ secrets . DEPLOY_TOKEN }}' 'npm install -g evil-tool'
+out="$(run_in "$d" "$WORK/tooling.sh")"; rc=$?
+check "a secret referenced with spaces around the dot is refused" "1" "$rc"
+check "and the message names the job and the install line" "1" \
+	"$(said "$out" 'job `build` installs third-party tooling while holding a secret from this job: `npm install -g evil-tool`')"
+
+d="$(new)"; tooling_case "$d" 'TOKEN: ${{ SECRETS.DEPLOY_TOKEN }}' 'npm install -g evil-tool'
+rc=0; run_in "$d" "$WORK/tooling.sh" >/dev/null || rc=$?
+check "a secret referenced through an upper case context is refused" "1" "$rc"
+
+d="$(new)"; tooling_case "$d" 'TOKEN: ${{ secrets[ "DEPLOY_TOKEN" ] }}' 'npm install -g evil-tool'
+rc=0; run_in "$d" "$WORK/tooling.sh" >/dev/null || rc=$?
+check "a secret indexed with spaces inside the brackets is refused" "1" "$rc"
+
 # --- an unparseable workflow fails the step: what it cannot read it does not compare -----
 d="$(new)"; printf 'name: [\n' > "$d/.github/workflows/broken.yml"
 out="$(run_in "$d" "$WORK/tooling.sh")"; rc=$?

@@ -17,7 +17,7 @@ mod session;
 #[cfg(test)]
 mod testing;
 
-use output::{live, sink, terminal};
+use output::{interrupt, live, sink, terminal};
 use rows::{board, notes, row};
 #[cfg(test)]
 pub(crate) use testing::capture;
@@ -25,6 +25,7 @@ pub(crate) use testing::capture;
 use testing::test_support;
 
 pub use board::{Board, Kind, Row, State};
+pub use interrupt::{delegate, set_exit_notice, Delegation, Stop};
 pub use live::{Region, Target};
 pub use notes::note_for;
 pub use session::{begin, end, start, start_anchored};

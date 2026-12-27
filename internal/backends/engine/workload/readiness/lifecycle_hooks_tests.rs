@@ -1,8 +1,11 @@
-//! A hook whose command never returns must not hold its caller forever.
+//! A hook whose command never returns must not hold its caller forever, and a
+//! hook whose output cannot be written is not failed by it.
 
+use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::write_hook_frame;
 use crate::engine::fake_podman;
 use crate::engine::Engine;
 
@@ -45,4 +48,25 @@ async fn a_hook_without_a_budget_keeps_the_uncapped_wait() {
 	.await;
 
 	assert!(waited.is_err(), "no budget, so the hook is still running");
+}
+
+/// A sink whose disk is full: every write fails with `StorageFull`.
+struct FullDisk;
+
+impl Write for FullDisk {
+	fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+		Err(io::Error::from(io::ErrorKind::StorageFull))
+	}
+
+	fn flush(&mut self) -> io::Result<()> {
+		Ok(())
+	}
+}
+
+/// A hook's output that cannot be written is returned to the caller, which logs
+/// it. Whether the hook succeeded is decided by its exit code alone.
+#[test]
+fn a_hook_frame_that_cannot_be_written_is_returned_for_logging() {
+	let err = write_hook_frame(&mut FullDisk, b"hello\n").expect_err("a full disk is reported");
+	assert_eq!(err.kind(), io::ErrorKind::StorageFull);
 }

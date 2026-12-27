@@ -36,6 +36,7 @@ fn sample_stat() -> ContainerStat {
 
 mod bytes;
 mod frame;
+mod frame_forms_tests;
 mod header;
 mod json;
 mod model;

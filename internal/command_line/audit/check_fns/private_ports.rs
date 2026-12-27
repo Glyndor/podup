@@ -144,11 +144,14 @@ fn unique_entries(entries: &[serde_yaml::Value]) -> Vec<&serde_yaml::Value> {
 /// publication and not one per repeated declaration; a declared port on a
 /// service that shares a network namespace, reported as unresolved and never
 /// as private; and, once per file, each invalid declaration, a declaration
-/// for a service the file does not define, or a non-mapping extension.
+/// for a service the file does not define, or a non-mapping extension. A
+/// service behind an inactive profile is defined: `written` is the file as
+/// written, and it is what names are looked up in.
 pub fn check_private_port_published(
 	service_name: &str,
 	service: &Service,
 	file: &ComposeFile,
+	written: &ComposeFile,
 ) -> Vec<Finding> {
 	let Some(extension) = file.extensions.get(EXTENSION) else {
 		return Vec::new();
@@ -177,7 +180,7 @@ pub fn check_private_port_published(
 			}
 			continue;
 		};
-		if !file.services.contains_key(name) {
+		if !written.services.contains_key(name) {
 			if first {
 				out.push(finding(
 					service_name,

@@ -1,0 +1,29 @@
+podup-ingress 1
+# This file is not part of the Next.js pack. It holds rules an operator may copy into the policy of an application that
+# runs Next.js, one rule at a time, and only the lines that fit the application. The settings below are examples to
+# replace with the operator's own; copy the rules, not the settings.
+listen 8080
+upstream app 3000
+public-host www.example.com
+# Refuses the image optimizer. Cost: a page that loads an image through /_next/image no longer loads it. Change: serve
+# the images the application uses from its own paths, or leave this rule out.
+deny next.no-image-optimizer path=/_next/image
+# Refuses a request that asks to switch protocols. Cost: a WebSocket or another upgrade does not reach the application.
+# Change: do not copy this rule when the application serves WebSocket or other upgrades.
+deny next.no-upgrade upgrade
+# Refuses a POST that carries Origin: null. Cost: a form posted from a sandboxed frame, or by a page with the policy
+# no-referrer when JavaScript is off, is refused. Change: leave this rule out if such a form is part of the application.
+deny next.null-origin method=POST header=origin:null
+# Refuses Origin: null on the framework's own paths. Cost: a request from a sandboxed frame to those paths is refused.
+# Change: copy this rule only for a development server.
+deny next.dev-null-origin prefix=/_next/,/__nextjs header=origin:null
+# Refuses the framework's paths under the two locale prefixes. Example values: replace /en/ and /es/ with the locales of
+# the application. Cost: a request for a static file under a locale prefix is refused.
+deny next.no-locale-internal prefix=/en/_next/,/es/_next/
+# Refuses a chunked DELETE or OPTIONS under the API prefix. Example value: replace /api/ with the prefixes the application
+# rewrites. Cost: a chunked body on those methods is refused.
+deny next.no-chunked-rewrite method=DELETE,OPTIONS chunked prefix=/api/
+# Refuses a path with a segment that starts with [ and a segment that ends with ]. Cost: a request whose path holds such
+# a segment, such as a literal Next.js route name like /[slug], is refused. Change: copy it only when no request for the
+# application names a bracketed segment.
+deny next.path-placeholder segment-prefix=[ segment-suffix=]

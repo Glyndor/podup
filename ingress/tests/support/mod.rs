@@ -546,3 +546,49 @@ pub fn full_backlog() -> Blocked {
 		_held: held,
 	}
 }
+
+/// The rules of the baseline pack without its header line. The program reads one file, and the file of the
+/// operator carries the rules of the pack.
+pub fn baseline_rules() -> String {
+	let pack = podup_ingress::packs::find("baseline", "1.0.0").expect("the baseline is shipped");
+	let mut lines = pack.rules.lines();
+	let _ = lines.next();
+	lines.collect::<Vec<&str>>().join("\n") + "\n"
+}
+
+/// The fifteen identity headers the baseline strips, each with the value the test gives it.
+pub const IDENTITY: [(&str, &str); 15] = [
+	("Client-IP", "10.0.0.1"),
+	("True-Client-IP", "10.0.0.2"),
+	("CF-Connecting-IP", "10.0.0.3"),
+	("X-Client-IP", "10.0.0.4"),
+	("X-Cluster-Client-IP", "10.0.0.5"),
+	("Fly-Client-IP", "10.0.0.6"),
+	("Fastly-Client-IP", "10.0.0.7"),
+	("X-Original-Forwarded-For", "10.0.0.8"),
+	("X-Originating-IP", "10.0.0.9"),
+	("X-Real-Client-IP", "10.0.0.10"),
+	("X-Forwarded-Client-IP", "10.0.0.11"),
+	("X-Envoy-External-Address", "10.0.0.12"),
+	("X-Appengine-User-Ip", "10.0.0.13"),
+	("CloudFront-Viewer-Address", "10.0.0.14"),
+	("CloudFront-Forwarded-For", "10.0.0.15"),
+];
+
+/// A request from the loopback peer that carries every identity header, and a `X-Forwarded-For` of its own.
+pub fn identity_request() -> String {
+	let mut request = String::from("GET /login HTTP/1.1\r\nHost: www.example.com\r\n");
+	for (name, value) in IDENTITY {
+		request.push_str(&format!("{name}: {value}\r\n"));
+	}
+	request.push_str("X-Forwarded-For: 10.0.0.99\r\n\r\n");
+	request
+}
+
+/// The lines of the head the upstream received, lower case, so a header is found by its name and value.
+pub fn upstream_lines(upstream: &Upstream) -> Vec<String> {
+	String::from_utf8_lossy(&upstream.received())
+		.split("\r\n")
+		.map(str::to_ascii_lowercase)
+		.collect()
+}

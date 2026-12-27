@@ -28,7 +28,7 @@ use crate::ComposeError;
 /// regular file: the entry lives in a directory whose contents podup does not
 /// control, and a FIFO there would block a plain read forever. An error when the
 /// file cannot be read at all.
-fn unit_owner(path: &Path) -> std::io::Result<Option<String>> {
+pub(in super::super::super) fn unit_owner(path: &Path) -> std::io::Result<Option<String>> {
 	// The marker is the first line of the unit, so only the head is read: the
 	// size of the whole unit (an escaped label can double a long value) and the
 	// bytes after the header decide nothing about who owns it.

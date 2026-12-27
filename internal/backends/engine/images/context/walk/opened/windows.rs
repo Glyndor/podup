@@ -75,6 +75,38 @@ pub(super) fn walk(
 	})
 }
 
+/// Open the leaf `path` with its ancestors pinned: each ancestor is opened
+/// without following a reparse point and held open until the leaf is open, and
+/// the leaf is opened the same way. A link is returned as its target text.
+pub(super) fn open_leaf(path: &Path) -> io::Result<Entry> {
+	let resolved = std::path::absolute(path)?;
+	let mut ancestors = Vec::new();
+	for ancestor in resolved
+		.ancestors()
+		.skip(1)
+		.filter(|p| p.has_root())
+		.collect::<Vec<_>>()
+		.into_iter()
+		.rev()
+	{
+		let file = open(ancestor, DIRECTORY | NOFOLLOW, SHARE_READ)?;
+		let metadata = file.metadata()?;
+		if !metadata.is_dir() || metadata.file_attributes() & REPARSE_POINT != 0 {
+			return Err(changed_type());
+		}
+		ancestors.push(file);
+	}
+	let file = open(&resolved, NOFOLLOW, SHARE_READ | SHARE_WRITE)?;
+	let metadata = file.metadata()?;
+	if metadata.file_attributes() & REPARSE_POINT != 0 && metadata.file_type().is_symlink() {
+		return Ok(Entry::Symlink(std::fs::read_link(&resolved)?));
+	}
+	if !metadata.is_file() {
+		return Err(changed_type());
+	}
+	Ok(Entry::File(file))
+}
+
 fn collect(
 	_dir: &File,
 	path: &Path,

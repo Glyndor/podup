@@ -302,3 +302,9 @@ mod readiness_tests;
 // happens to retain in memory.
 #[path = "origin_form_tests.rs"]
 mod origin_form_tests;
+
+// Body-failure regression: a connection whose response body could not be read
+// to the end is dropped by the pool, not reused. The fixture is in a sibling
+// module, like the others above.
+#[path = "body_failure_tests.rs"]
+mod body_failure_tests;

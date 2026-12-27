@@ -188,12 +188,14 @@ const BASE: &str = "/srv/app";
 mod environment_file;
 mod failed_cleanup;
 mod install;
+mod job_units;
 mod oversized;
 mod ownership;
 mod rebuild;
 mod secret_paths;
 mod stop_result;
 mod uninstall;
+mod zero_replicas;
 // #1970: prebuilt-shape install + rebuild behaviour. Split into its own
 // module so the per-file code-line cap stays under 500.
 #[cfg(all(test, unix))]

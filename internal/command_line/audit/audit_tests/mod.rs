@@ -27,5 +27,6 @@ mod checks;
 mod hardened;
 mod hostile;
 mod jobs;
+mod json_output_tests;
 mod report;
 mod severity;

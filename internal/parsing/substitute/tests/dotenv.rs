@@ -156,6 +156,32 @@ fn a_missing_dotenv_is_still_an_empty_layer() {
 	crate::substitute::build_vars_with_env_files_strict(dir.path(), &[]).expect("no .env loads");
 }
 
+/// A project `.env` that is not UTF-8 is an error naming the file, as it is for
+/// `--env-file`, instead of an empty layer that lets a `${DB_PASSWORD:-changeme}`
+/// in the compose file take its default.
+#[test]
+fn a_dotenv_that_is_not_utf8_is_an_error() {
+	let dir = tempfile::tempdir().unwrap();
+	std::fs::write(
+		dir.path().join(".env"),
+		b"# contrase\xF1a\nDB_PASSWORD=real\n",
+	)
+	.unwrap();
+	let err = crate::substitute::build_vars_with_env_files_strict(dir.path(), &[])
+		.expect_err("a .env that cannot be read is an error");
+	let text = err.to_string();
+	assert!(text.contains(".env") && text.contains("UTF-8"), "{text}");
+}
+
+/// The lenient loader of a `.env` that cannot be read keeps giving an empty
+/// layer, as it did: only the strict path reports it.
+#[test]
+fn load_dotenv_that_is_not_utf8_is_an_empty_layer() {
+	let dir = tempfile::tempdir().unwrap();
+	std::fs::write(dir.path().join(".env"), b"DB_PASSWORD_UNREAD=real\xF1\n").unwrap();
+	assert!(load_dotenv(dir.path()).is_empty());
+}
+
 /// The same holds for a `.env` value: its message is escaped before it is shown.
 #[test]
 fn a_dotenv_error_message_is_escaped() {

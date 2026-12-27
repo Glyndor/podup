@@ -17,7 +17,7 @@ async fn stop_sends_timeout_query_param() {
 		} else if method == "GET" && target.contains("/containers/json") {
 			FakeReply::Body(
 				200,
-				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}}]"#
+				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#
 					.into(),
 			)
 		} else {
@@ -73,7 +73,7 @@ async fn restart_sends_timeout_query_param() {
 		} else if method == "GET" && target.contains("/containers/json") {
 			FakeReply::Body(
 				200,
-				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web"}}]"#
+				r#"[{"Names":["/proj-web-1"],"State":"running","Labels":{"podup.service":"web","podup.config-hash":"h"}}]"#
 					.into(),
 			)
 		} else {

@@ -28,22 +28,40 @@ services:
 ";
 
 /// A container of a service the file does not declare, which `--remove-orphans`
-/// removes and logs at `info`; everything else is answered as usual.
-fn with_an_orphan(line: &str, request: &str) -> Option<Reply> {
+/// removes and logs at `info`. The replica of `web` is listed as running once
+/// its start was requested, as Podman lists it; everything else is answered as usual.
+fn with_an_orphan(line: &str, request: &str, web_started: bool) -> Option<Reply> {
 	if line.starts_with("GET") && line.contains("/containers/json") {
+		let orphan = format!(
+			r#"{{"Id":"{id}","Names":["hostile-gone-1"],"Image":"gone-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"hostile","podup.service":"gone","podup.config-hash":"h"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}"#,
+			id = "b".repeat(64),
+		);
+		let replica = format!(
+			r#"{{"Id":"{id}","Names":["hostile-web-1"],"Image":"web-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"hostile","podup.service":"web","podup.config-hash":"h"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}"#,
+			id = "a".repeat(64),
+		);
+		let listed = if web_started {
+			format!("{orphan},{replica}")
+		} else {
+			orphan
+		};
 		return Some(Reply {
 			status: 200,
-			body: format!(
-				r#"[{{"Id":"{id}","Names":["hostile-gone-1"],"Image":"gone-image","ImageID":"","State":"running","Status":"","Labels":{{"podup.project":"hostile","podup.service":"gone"}},"Created":"2026-08-01T00:58:45Z","StartedAt":1,"Ports":[]}}]"#,
-				id = "b".repeat(64),
-			),
+			body: format!("[{listed}]"),
 		});
 	}
 	accepts(line, request)
 }
 
 fn engine() -> FakeEngine {
-	let engine = FakeEngine::start(with_an_orphan);
+	let web_started = std::sync::atomic::AtomicBool::new(false);
+	let engine = FakeEngine::start_stateful(move |line: &str, request: &str| {
+		if line.starts_with("POST") && line.contains("/containers/hostile-web-1/start") {
+			web_started.store(true, std::sync::atomic::Ordering::SeqCst);
+		}
+		let started = web_started.load(std::sync::atomic::Ordering::SeqCst);
+		with_an_orphan(line, request, started)
+	});
 	fs::create_dir(engine.dir().join("src")).unwrap();
 	fs::write(engine.dir().join("src/file.txt"), "content").unwrap();
 	fs::write(engine.dir().join("compose.yaml"), COMPOSE).unwrap();

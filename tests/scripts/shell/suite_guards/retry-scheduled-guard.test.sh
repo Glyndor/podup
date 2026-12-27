@@ -2,7 +2,7 @@
 #
 # The job guard of scheduled-retry.yml, read the way the repository reads workflows (ci_yaml.load,
 # which refuses a duplicate key), and pinned three ways: its text, the trigger block and the
-# permission map, and the nine watched workflow names against the nine files the script is given.
+# permission map, and the ten watched workflow names against the ten files the script is given.
 # Then the guard is EVALUATED: a small evaluator of the expression subset it uses runs it against
 # concrete event contexts, so a semantic mistake in the text cannot pass.
 #
@@ -70,7 +70,7 @@ triggers = {
 WANT_TRIGGERS = {
     "branches": ["main"],
     "types": ["completed"],
-    "workflows": ["Security audit", "benchmark", "Dependabot security watch", "Fuzz", "pin-watch",
+    "workflows": ["Security audit", "benchmark", "Dependabot security queue", "Dependabot security watch", "Fuzz", "pin-watch",
                   "podman-lane (develop nightly)", "podman-lane", "podman-version-watch", "Repository health"],
     "schedule": ["53 */4 * * *"],
     "dispatch": None,
@@ -85,7 +85,7 @@ WANT_PERMS = {"workflow": {"contents": "read"},
 row("the permissions are the ones pinned here", json.dumps(WANT_PERMS, sort_keys=True),
     json.dumps(perms, sort_keys=True))
 
-# The nine names the trigger watches, against the nine files the script is given (the WATCHED
+# The ten names the trigger watches, against the ten files the script is given (the WATCHED
 # environment of the step that runs it), and each file by the name it declares.
 step = next(s for s in job["steps"] if "WATCHED" in (s.get("env") or {}))
 given = {e.split(":")[0] for e in step["env"]["WATCHED"].split()}
@@ -106,7 +106,7 @@ if mapped != given:
 for f in given:
     if not os.path.isfile(os.path.join(HERE, ".github", "workflows", f)):
         problems.append(f"{f} does not exist")
-row("the nine watched names and the nine watched files are one to one", "match",
+row("the ten watched names and the ten watched files are one to one", "match",
     "; ".join(problems) or "match")
 
 # A duplicate key is refused by the loader the pins use.

@@ -17,6 +17,14 @@ pub enum PodmanError {
 	},
 	/// Hyper HTTP error.
 	Hyper(hyper::Error),
+	/// The response head arrived but the body could not be read to the end: the
+	/// daemon closed the connection in the middle of it, or the read failed.
+	/// Keeps the hyper error so the classification that applies to a transport
+	/// fault on a streaming body applies here too.
+	Body {
+		/// The transport error hyper reported while reading the body.
+		source: hyper::Error,
+	},
 	/// JSON serialization or deserialization error.
 	Json(serde_json::Error),
 	/// A daemon-controlled stream exceeded the client-side byte limit.
@@ -80,6 +88,15 @@ impl fmt::Display for PodmanError {
 				"--dry-run: refused to send {method} {path}; nothing was changed"
 			),
 			Self::Hyper(e) => write!(f, "http error: {e}"),
+			Self::Body { source } => {
+				// The wording and the prefix are the ones a body failure has always
+				// had, so the message a user reads does not change with the variant.
+				let shown = crate::errors::redact::redact_urls_in_text(&source.to_string());
+				write!(
+					f,
+					"podman API error (HTTP 0): reading response body: {shown}"
+				)
+			}
 			Self::Json(e) => write!(f, "json error: {e}"),
 			Self::StreamTooLarge => write!(f, "stream exceeds the 1048576 byte limit"),
 			Self::StreamEndedEarly => write!(f, "stream ended early"),
@@ -177,6 +194,7 @@ impl std::error::Error for PodmanError {
 		match self {
 			Self::Connect(e) => Some(e),
 			Self::Hyper(e) => Some(e),
+			Self::Body { source } => Some(source),
 			Self::Json(e) => Some(e),
 			Self::DryRun { .. }
 			| Self::StreamTooLarge
@@ -219,7 +237,14 @@ impl PodmanError {
 	/// uses this to tell that specific case apart and re-verify the copy landed
 	/// rather than failing an upload that actually succeeded (#1097).
 	pub fn is_incomplete_message(&self) -> bool {
-		matches!(self, Self::Hyper(e) if e.is_incomplete_message())
+		match self {
+			Self::Hyper(e) => e.is_incomplete_message(),
+			// A body cut short is the same loss as a head that never finished: the
+			// answer did not arrive. hyper reports the cut as an incomplete message
+			// or as an unexpected end of the body, depending on which side saw it.
+			Self::Body { source } => source.is_incomplete_message() || body_ended_early(source),
+			_ => false,
+		}
 	}
 
 	/// How a streaming read ended, for the one question the *transport* cannot
@@ -240,11 +265,15 @@ impl PodmanError {
 	/// occurred. It stays diagnostic: nothing branches on it.
 	pub fn stream_end_kind(&self) -> &'static str {
 		match self {
-			Self::Hyper(e) if e.is_incomplete_message() => "incomplete-message",
-			Self::Hyper(e) if e.is_body_write_aborted() => "body-write-aborted",
-			Self::Hyper(e) if e.is_canceled() => "canceled",
-			Self::Hyper(e) if e.is_closed() => "closed",
-			Self::Hyper(e) if e.is_timeout() => "hyper-timeout",
+			Self::Hyper(e) | Self::Body { source: e } if e.is_incomplete_message() => {
+				"incomplete-message"
+			}
+			Self::Hyper(e) | Self::Body { source: e } if e.is_body_write_aborted() => {
+				"body-write-aborted"
+			}
+			Self::Hyper(e) | Self::Body { source: e } if e.is_canceled() => "canceled",
+			Self::Hyper(e) | Self::Body { source: e } if e.is_closed() => "closed",
+			Self::Hyper(e) | Self::Body { source: e } if e.is_timeout() => "hyper-timeout",
 			// A body that stopped short is none of the above. `is_incomplete_message`
 			// is about the message head, so a severed *body* misses every predicate
 			// hyper exposes and used to land in `hyper-other`, the least
@@ -259,8 +288,10 @@ impl PodmanError {
 			//
 			// The kind is what this keys on; hyper's message text distinguishing the
 			// two is not something to depend on.
-			Self::Hyper(e) if body_ended_early(e) => "body-unexpected-eof",
-			Self::Hyper(_) => "hyper-other",
+			Self::Hyper(e) | Self::Body { source: e } if body_ended_early(e) => {
+				"body-unexpected-eof"
+			}
+			Self::Hyper(_) | Self::Body { .. } => "hyper-other",
 			Self::Connect(e) => match e.kind() {
 				std::io::ErrorKind::UnexpectedEof => "io-unexpected-eof",
 				std::io::ErrorKind::ConnectionReset => "io-connection-reset",

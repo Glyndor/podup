@@ -4,7 +4,15 @@ name: Dependabot security queue
 # retargets it to develop and, when it is green, seven days have passed since this job first saw what
 # it proposes and it may go, puts it in the merge queue. It reads the pull request through the API and
 # checks none of it out.
+#
+# It runs on a schedule, so a published vulnerability is carried to develop without a person. GitHub
+# reads a schedule from the default branch alone, which is main, so the cron is inert until the release
+# pull request carries this file there; the manual start is the way to try the pass before that.
 on:
+  schedule:
+    # Daily, 04:11 UTC. Before the security watch at 05:37, so the watcher sees the pull request
+    # after this pass has carried it, and after the retry sweep at 00:53.
+    - cron: "11 4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -20,18 +28,35 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The environment admits main alone, which is the only branch this pass runs from, and asks for no
+    # reviewer: a reviewer would hold the pass until a person came, and the pass exists to run without
+    # one.
+    environment: dependabot-queue
     permissions:
-      contents: read # the checkout, the pull request's config; b-5 proves it is enough to queue
-      pull-requests: write # the new base, the body and the queue entry
-      issues: write # what waits for a person
+      contents: read # the checkout of the scripts the pass runs
+      issues: write # the events that say who moved a base, and the issue of what waits for a person
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # The pull request is written by the repository's own app and not by the workflow's token: the
+      # merge queue entry is an approval, and the token of the workflow may not approve a pull request
+      # in this organisation. The app holds contents and pull requests and nothing else, so the issue
+      # of what waits for a person is written with the job's own token.
+      - name: Mint a token for the repository's app
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.PODUP_BOT_APP_ID }}
+          private-key: ${{ secrets.PODUP_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Carry security updates to develop
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HOLD_PATHS: ".github/scripts/release/"
           HOLD_DEPS: "ed25519-dalek ed25519 curve25519-dalek signature sha2"

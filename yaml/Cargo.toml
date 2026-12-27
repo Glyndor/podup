@@ -13,8 +13,10 @@ name = "podup_yaml"
 path = "src/lib.rs"
 
 [dependencies]
+indexmap = "2"
 serde = "1"
 yaml_serde = "0.10"
 
 [dev-dependencies]
 ryu = "1"
+serde = { version = "1", features = ["derive"] }

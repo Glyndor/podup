@@ -1,4 +1,6 @@
-use crate::engine::lifecycle::commands::wait::{wait_header, wait_row, WAIT_NAME_WIDTH};
+use crate::engine::lifecycle::commands::wait::{
+	wait_header, wait_json_row, wait_row, WAIT_NAME_WIDTH,
+};
 
 /// The exit code sits in one column, header included, whatever the container
 /// name's length. `wait` prints as each container exits, so it cannot size
@@ -35,6 +37,20 @@ fn a_container_name_cannot_drive_the_terminal() {
 	assert!(!row.contains('\u{1b}'), "{row:?}");
 	assert!(!row.contains('\u{7}'), "{row:?}");
 	assert!(row.contains("name"), "{row:?}");
+}
+
+/// The `--format json` line of a container whose name holds the characters a
+/// terminal acts on: none of them is raw, and the object decodes back unchanged.
+#[test]
+fn a_json_container_name_cannot_drive_the_terminal() {
+	let name = "evil\u{202e}\u{9b}\u{7f}\u{e0041}name";
+	let line = wait_json_row(name, 3);
+	for raw in ['\u{202e}', '\u{9b}', '\u{7f}', '\u{e0041}'] {
+		assert!(!line.contains(raw), "raw U+{:04X} in {line:?}", raw as u32);
+	}
+	let parsed: serde_json::Value = serde_json::from_str(&line).expect("JSON parses");
+	assert_eq!(parsed["Container"], name);
+	assert_eq!(parsed["ExitCode"], 3);
 }
 
 fn strip_ansi(s: &str) -> String {

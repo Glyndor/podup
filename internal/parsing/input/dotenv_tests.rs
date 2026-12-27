@@ -192,3 +192,176 @@ fn later_duplicate_returned_after_earlier() {
 		]
 	);
 }
+
+/// `KEY: value` is read as `KEY=value` by the strict reader, instead of being
+/// dropped as a bare key.
+#[test]
+fn strict_reads_a_colon_separated_line_as_an_assignment() {
+	let pairs = super::parse_strict("DB_PASSWORD: s3cret\n").unwrap();
+	assert_eq!(
+		pairs,
+		vec![("DB_PASSWORD".to_string(), "s3cret".to_string())]
+	);
+}
+
+/// In strict mode the colon ends the name of a `KEY: value` line, so the value
+/// may hold spaces. A bare line with the same spaces would be an error.
+#[test]
+fn strict_reads_a_colon_line_whose_value_holds_spaces() {
+	let pairs = super::parse_strict("DB_PASSWORD: s3cret value\n").unwrap();
+	assert_eq!(
+		pairs,
+		vec![("DB_PASSWORD".to_string(), "s3cret value".to_string())]
+	);
+}
+
+/// A `KEY: value` line whose value holds `=` is split at the colon, which comes
+/// first: the name is `DATABASE_URL` and the value keeps its `=`.
+#[test]
+fn strict_splits_a_colon_line_at_the_colon_before_an_equals_in_the_value() {
+	let pairs = super::parse_strict("DATABASE_URL: postgres://u:p@h/db?sslmode=require\n").unwrap();
+	assert_eq!(
+		pairs,
+		vec![(
+			"DATABASE_URL".to_string(),
+			"postgres://u:p@h/db?sslmode=require".to_string()
+		)]
+	);
+}
+
+/// An assignment whose name holds whitespace is an error in the strict reader,
+/// as a bare line is.
+#[test]
+fn strict_rejects_an_assignment_whose_name_has_whitespace() {
+	let err = super::parse_strict("DB PASSWORD=s3cret\n").unwrap_err();
+	assert!(err.to_string().contains("contains whitespace"), "{err}");
+}
+
+/// The raw reader of an `env_file:` entry reads `KEY: value` the same way, with
+/// the value kept as written.
+#[test]
+fn raw_reads_a_colon_separated_line_as_an_assignment() {
+	let pairs = super::parse_raw("DB_PASSWORD: s3cret\n").unwrap();
+	assert_eq!(
+		pairs,
+		vec![("DB_PASSWORD".to_string(), "s3cret".to_string())]
+	);
+}
+
+/// A line with a space in its name and no separator is an error in the strict
+/// reader, not a line that sets nothing.
+#[test]
+fn strict_rejects_a_bare_line_whose_name_has_whitespace() {
+	let err = super::parse_strict("DB_PASSWORD s3cret\n").unwrap_err();
+	assert!(err.to_string().contains("contains whitespace"), "{err}");
+}
+
+#[test]
+fn raw_rejects_a_bare_line_whose_name_has_whitespace() {
+	assert!(super::parse_raw("DB_PASSWORD s3cret\n").is_err());
+}
+
+#[test]
+fn strict_rejects_a_colon_line_whose_name_has_whitespace() {
+	let err = super::parse_strict("DB PASSWORD: s3cret\n").unwrap_err();
+	assert!(err.to_string().contains("contains whitespace"), "{err}");
+}
+
+/// The lenient reader of the default `.env` still drops such lines, as it did
+/// before the strict readers changed.
+#[test]
+fn lenient_parse_still_drops_a_bare_line_whose_name_has_whitespace() {
+	assert!(parse("DB_PASSWORD s3cret\n").is_empty());
+}
+
+#[test]
+fn lenient_parse_still_drops_a_colon_line() {
+	assert!(parse("DB_PASSWORD: s3cret\n").is_empty());
+}
+
+/// A bare key the host sets still passes through in the strict reader.
+#[test]
+fn strict_bare_key_still_passes_through_from_the_host() {
+	std::env::set_var("PODUP_DOTENV_STRICT_BARE", "fromhost");
+	let pairs = super::parse_strict("PODUP_DOTENV_STRICT_BARE\n").unwrap();
+	std::env::remove_var("PODUP_DOTENV_STRICT_BARE");
+	assert_eq!(
+		pairs,
+		vec![(
+			"PODUP_DOTENV_STRICT_BARE".to_string(),
+			"fromhost".to_string()
+		)]
+	);
+}
+
+/// The raw reader splits a `KEY: value` line at the colon when the value holds
+/// `=`, so the name is `DATABASE_URL` and the value keeps its `=`.
+#[test]
+fn raw_splits_a_colon_line_at_the_colon_before_an_equals_in_the_value() {
+	let pairs = super::parse_raw("DATABASE_URL: postgres://u:p@h/db?sslmode=require\n").unwrap();
+	assert_eq!(
+		pairs,
+		vec![(
+			"DATABASE_URL".to_string(),
+			"postgres://u:p@h/db?sslmode=require".to_string()
+		)]
+	);
+}
+
+/// A name ends at its first colon in both readers, so `A:B=c` is `A` = `B=c` in each.
+#[test]
+fn raw_and_strict_read_a_colon_inside_a_name_the_same_way() {
+	let expected = vec![("A".to_string(), "B=c".to_string())];
+	assert_eq!(super::parse_raw("A:B=c\n").unwrap(), expected);
+	assert_eq!(super::parse_strict("A:B=c\n").unwrap(), expected);
+}
+
+/// A `: value` line has no name, so the strict reader refuses it instead of
+/// dropping it.
+#[test]
+fn strict_refuses_a_colon_line_with_no_name() {
+	let err = super::parse_strict(": s3cret\n").unwrap_err();
+	assert!(err.to_string().contains("no variable name"), "{err}");
+}
+
+#[test]
+fn raw_refuses_a_colon_line_whose_name_has_whitespace() {
+	let err = super::parse_raw("DB PASSWORD: s3cret\n").unwrap_err();
+	assert!(err.to_string().contains("contains whitespace"), "{err}");
+}
+
+#[test]
+fn raw_refuses_a_colon_line_with_no_name() {
+	let err = super::parse_raw(": s3cret\n").unwrap_err();
+	assert!(err.to_string().contains("no variable name"), "{err}");
+}
+
+/// A strict line that has no name before its `=` is refused, not skipped.
+#[test]
+fn a_strict_line_with_no_name_is_an_error() {
+	let err = super::parse_strict("=value\n").expect_err("a line with no name is refused");
+	assert!(
+		matches!(err, crate::error::ComposeError::EnvFile(_)),
+		"{err:?}"
+	);
+	assert!(err.to_string().contains("no variable name"), "{err}");
+}
+
+/// In the strict reader a colon ends the name as an `=` does: `FOO:BAR` is the
+/// assignment of `BAR` to `FOO`.
+#[test]
+fn a_strict_colon_line_is_an_assignment() {
+	assert_eq!(
+		super::parse_strict("FOO:BAR\n").unwrap(),
+		vec![("FOO".to_string(), "BAR".to_string())]
+	);
+}
+
+/// The raw reader writes the value as it stands, a leading blank included.
+#[test]
+fn the_raw_value_keeps_its_leading_blank() {
+	assert_eq!(
+		super::parse_raw("KEY= value\n").unwrap(),
+		vec![("KEY".to_string(), " value".to_string())]
+	);
+}

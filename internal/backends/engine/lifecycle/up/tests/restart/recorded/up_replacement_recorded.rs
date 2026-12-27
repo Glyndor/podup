@@ -187,11 +187,11 @@ enum Create {
 }
 
 /// The combinations the daemon can produce. An absent container has no removal to
-/// issue. A stale one is removed first, and a create is accepted only when the name
-/// is free, so a surviving old container (refused or silent removal) is paired with a
-/// create that creates nothing. A current one is kept: no removal and no create. A
-/// cancellation between the removal and the create is not driven: the fixture cannot
-/// cancel the engine's own future.
+/// issue. A stale one is replaced in the order create, stop, removal, rename: the
+/// replacement is created under the staging name first. A refused or silent removal
+/// leaves the old container in place, so no rename follows it. A current one is kept:
+/// no removal and no create. A cancellation between the removal and the create is not
+/// driven: the fixture cannot cancel the engine's own future.
 fn rows() -> Vec<(Old, Option<Removal>, Option<Create>)> {
 	let creates = [
 		Create::Id,
@@ -210,7 +210,7 @@ fn rows() -> Vec<(Old, Option<Removal>, Option<Create>)> {
 		}
 	}
 	for removal in [Removal::Refused, Removal::SilentKept] {
-		for create in [Create::Refused, Create::SilentNotCreated] {
+		for create in [Create::Id, Create::Refused, Create::SilentNotCreated] {
 			out.push((Old::Stale, Some(removal), Some(create)));
 		}
 	}
@@ -239,6 +239,22 @@ async fn run_row(
 		)),
 	}
 	let mut rejections = Vec::new();
+	// The stop of the old container and the rename of the replacement are answered as
+	// podman answers them, so each row runs the order create, stop, removal, rename.
+	rejections.push(Rejection::new(
+		"POST",
+		"/containers/proj-web-1/stop",
+		"",
+		Reply::Status(204, ""),
+		false,
+	));
+	rejections.push(Rejection::new(
+		"POST",
+		"/containers/proj-web-1-podup-new/rename",
+		"",
+		Reply::Status(204, ""),
+		true,
+	));
 	match removal {
 		None | Some(Removal::Accepted) => {}
 		Some(Removal::Refused) => rejections.push(Rejection::new(
@@ -340,6 +356,25 @@ async fn every_combination_for_a_replaced_cause_matches_the_oracle() {
 				"{old:?} {removal:?} {create:?}: restarted {restarts}, oracle {expected}"
 			));
 		}
+		// The order: a removal that failed leaves the name with the old container, so no
+		// rename follows it, and a create that failed removes and renames nothing.
+		let requests = local.requests();
+		let removed = requests
+			.iter()
+			.any(|r| r.starts_with("DELETE ") && r.contains("/containers/proj-web-1?"));
+		let renamed = requests
+			.iter()
+			.any(|r| r.contains("/proj-web-1-podup-new/rename"));
+		let removal_failed = matches!(
+			removal,
+			Some(Removal::Refused | Removal::SilentKept | Removal::SilentDeleted)
+		);
+		let create_failed = matches!(create, Some(Create::Refused | Create::SilentNotCreated));
+		if (removal_failed && renamed) || (create_failed && (removed || renamed)) {
+			disagreements.push(format!(
+				"{old:?} {removal:?} {create:?}: out of order: {requests:?}"
+			));
+		}
 	}
 	assert!(
 		disagreements.is_empty(),
@@ -348,7 +383,7 @@ async fn every_combination_for_a_replaced_cause_matches_the_oracle() {
 		table.len(),
 		disagreements.join("\n")
 	);
-	assert_eq!(table.len(), 20, "the number of rows the daemon can produce");
+	assert_eq!(table.len(), 22, "the number of rows the daemon can produce");
 }
 
 /// `c` is replaced, and so is `b-1`, which is recreated under a new id. `b-2` is kept

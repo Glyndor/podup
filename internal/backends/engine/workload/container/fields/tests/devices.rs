@@ -4,40 +4,36 @@ use super::*;
 
 #[test]
 fn parse_device_host_container_perm() {
-	let parsed = parse_device("/dev/null:/dev/zero:rwm");
-	assert_eq!(parsed.device.path, "/dev/zero");
-	// The trailing permission segment becomes a cgroup access rule.
-	let rule = parsed.cgroup_rule.expect("perm should yield a cgroup rule");
-	assert!(rule.allow);
-	assert_eq!(rule.access.as_deref(), Some("rwm"));
+	// The whole entry is the path, permission segment included.
+	let device = parse_device("/dev/null:/dev/zero:rwm");
+	assert_eq!(device.path, "/dev/null:/dev/zero:rwm");
 }
 
 #[test]
 fn parse_device_same_path_both_sides() {
-	let parsed = parse_device("/dev/null");
-	assert_eq!(parsed.device.path, "/dev/null");
-	// No permission segment → no cgroup rule (Podman defaults to rwm).
-	assert!(parsed.cgroup_rule.is_none());
+	let device = parse_device("/dev/null");
+	assert_eq!(device.path, "/dev/null");
 }
 
 #[test]
 fn parse_device_two_part() {
-	let parsed = parse_device("/dev/null:/dev/xvda");
-	assert_eq!(parsed.device.path, "/dev/xvda");
-	assert!(parsed.cgroup_rule.is_none());
+	// The whole `host:container` text is the path, as the Podman CLI sends it:
+	// the engine resolves the host node and the container path from it.
+	let device = parse_device("/dev/null:/dev/xvda");
+	assert_eq!(device.path, "/dev/null:/dev/xvda");
 }
 
 #[test]
-fn parse_device_restricted_perm_is_preserved() {
-	// `devices: ["/dev/sda:/dev/sda:r"]` must keep the read-only restriction
-	// rather than silently becoming rwm on the live up path.
-	let parsed = parse_device("/dev/sda:/dev/sda:r");
-	assert_eq!(parsed.device.path, "/dev/sda");
-	let rule = parsed.cgroup_rule.expect("perm should yield a cgroup rule");
-	assert!(rule.allow);
-	assert_eq!(rule.access.as_deref(), Some("r"));
-	// The rule targets the same node as the device it restricts.
-	assert_eq!(rule.device_type, Some(parsed.device.device_type));
-	assert_eq!(rule.major, Some(parsed.device.major));
-	assert_eq!(rule.minor, Some(parsed.device.minor));
+fn parse_device_cdi_name_is_sent_unchanged() {
+	// A CDI qualified name has no `:` and is the path as it is.
+	let device = parse_device("nvidia.com/gpu=all");
+	assert_eq!(device.path, "nvidia.com/gpu=all");
+}
+
+#[test]
+fn parse_device_restricted_perm_is_in_the_path() {
+	// `devices: ["/dev/sda:/dev/sda:r"]` keeps the read-only restriction: the
+	// permission segment is part of the path Podman reads.
+	let device = parse_device("/dev/sda:/dev/sda:r");
+	assert_eq!(device.path, "/dev/sda:/dev/sda:r");
 }
