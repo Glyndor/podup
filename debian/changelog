@@ -1,3 +1,23 @@
+podup (8.0.0) unstable; urgency=medium
+
+  * Build contexts: a pattern without a slash in .dockerignore or .containerignore matches the context root only, as Docker does, so a build may now pack files it used to leave out.
+  * Host port ranges: a container gets one free port of its range, and a stopped container no longer keeps its port.
+  * Volume sources: an unset or empty variable in a volume source is refused, where it used to give an anonymous volume.
+  * Build-only services are named <project>-<service>:latest; the names in their build.tags are extra tags of that image.
+  * Pod mode: a pod-mode file with a host port range is refused at load, and up refuses a pod that holds a container of another project.
+  * Ignore files: an ignore file that is a link leaving the build context stops the build.
+  * An unreadable .env (a directory, or no read permission) stops every command that loads it, config --no-interpolate included: make it readable or remove it.
+  * An x-podup-egress host or tcp entry naming an address the proxy refuses (127.0.0.1, 10.0.0.5) stops every command that parses the file, down, ps and logs included: edit the entry.
+  * Exit codes: podup exec exits 141 when its reader closes while the command runs; up --wait and up --watch exit 130 on a signal.
+  * Quadlet: a restart maximum with a window allows one more start, as the same maximum without a window already did.
+  * Health waits: a healthcheck with an interval and no retries waits three intervals; set retries to choose the count.
+  * Containers: the first up after upgrading replaces, once, the containers of services that use an external secret or config whose name differs from its key.
+  * podup update to this release works from the installed versions 6.0.0 to 7.2.0; updates to those releases were rolled back by a blank line before --version.
+  * The Windows installer runs.
+  * Add podup egress events, which prints the connections that the egress proxies of a project refused.
+
+ -- Glyndor <packages@glyndor.net>  Sat, 26 Dec 2026 20:08:47 -0500
+
 podup (7.2.0) unstable; urgency=medium
 
   * x-podup-egress: a service that declares it gets a proxy of its own, generated when the file is loaded. The service joins an internal network with no route out, the proxy is its only way to the internet, and the proxy enforces the rules the service declared. A tcp: destination written by name is resolved once, at up. A declaration that could not be enforced is refused at load, naming the service and the reason.
