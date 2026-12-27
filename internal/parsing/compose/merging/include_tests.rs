@@ -331,7 +331,12 @@ fn a_relative_bind_in_an_included_file_is_anchored_to_that_file() {
 	let source = bind.strip_suffix(":/data:ro").unwrap_or(bind);
 	assert_eq!(
 		Path::new(source).components().collect::<Vec<_>>(),
-		dir.path().join("sub/data").components().collect::<Vec<_>>(),
+		crate::host_path::shown_canonical(dir.path())
+			.expect("canonical tempdir")
+			.join("sub")
+			.join("data")
+			.components()
+			.collect::<Vec<_>>(),
 		"bind must be anchored to the included folder, got {bind}"
 	);
 	assert!(
