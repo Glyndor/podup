@@ -97,8 +97,15 @@ pub fn run_fed(
 		if let Some(status) = child.0.try_wait().unwrap() {
 			break (status.success(), status.code(), false);
 		}
-		// An instrumented binary runs several times slower: the 16 MiB cap case took over 30 s there.
-		let deadline = if cfg!(coverage) { 240 } else { 15 };
+		// A guard against a hang, not a measure of speed: an instrumented binary and
+		// a slow Windows runner both take several times longer than the usual run.
+		let deadline = if cfg!(coverage) {
+			240
+		} else if cfg!(windows) {
+			90
+		} else {
+			15
+		};
 		if start.elapsed() > Duration::from_secs(deadline) {
 			break (false, None, true);
 		}
