@@ -4,6 +4,10 @@
 //! slots, and a full bounded channel leaves the overflow flag set when a
 //! real event is dropped.
 
+// The fake Podman of these tests is a Unix socket, so the module is
+// empty on Windows.
+#![cfg(unix)]
+
 use std::sync::atomic::AtomicBool;
 
 use notify::event::{

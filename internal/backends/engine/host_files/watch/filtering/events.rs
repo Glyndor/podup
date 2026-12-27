@@ -653,7 +653,7 @@ pub(super) fn forget(uploads: &Mutex<Uploads>, path: &Path) {
 	}
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "events_tests.rs"]
 mod tests;
 
