@@ -10,6 +10,8 @@ pub(in crate::backends::engine::host_files::copy) mod destination;
 pub(in crate::backends::engine::host_files::copy) mod stream;
 #[cfg(unix)]
 mod unix;
+#[cfg(any(test, not(unix)))]
+mod windows_names;
 
 #[cfg(test)]
 mod destination_tests;

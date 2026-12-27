@@ -10,6 +10,7 @@ mod bound;
 mod listing;
 mod logs;
 mod options;
+mod restart;
 mod session;
 mod utf8;
 

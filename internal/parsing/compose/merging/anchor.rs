@@ -11,6 +11,8 @@
 
 use std::path::Path;
 
+use crate::host_path::{self, PathStyle};
+
 use super::super::types::{
 	BuildConfig, ComposeFile, EnvFile, EnvFileEntry, ExtendsConfig, Service, VolumeMount,
 	VolumeType,
@@ -114,7 +116,7 @@ fn anchor_fs(path: &str, dir: &Path) -> Option<String> {
 	if path.is_empty() || path.starts_with('~') || Path::new(path).is_absolute() {
 		return None;
 	}
-	Some(dir.join(path).to_string_lossy().into_owned())
+	Some(join_anchor(dir, path))
 }
 
 /// Build contexts may be Git/URL references, which must not be anchored.
@@ -128,22 +130,32 @@ fn anchor_context(context: &str, dir: &Path) -> Option<String> {
 /// Only explicit relative bind sources (`./x`, `../x`) are anchored; named
 /// volumes, absolute paths, and `~` references are left untouched.
 fn anchor_bind(src: &str, dir: &Path) -> Option<String> {
-	src.starts_with('.')
-		.then(|| dir.join(src).to_string_lossy().into_owned())
+	src.starts_with('.').then(|| join_anchor(dir, src))
 }
 
+/// `src` anchored to `dir`, see [`join_anchor`].
+fn join_anchor(dir: &Path, src: &str) -> String {
+	host_path::join_anchor(&dir.to_string_lossy(), src, PathStyle::host())
+}
+
+/// Anchor the source of a short-form entry, `./data:/data:ro`, and keep the rest
+/// of the text as it was. Only a source that starts with `.` is anchored; a
+/// drive, a named volume or an absolute path is left as it is.
 fn anchor_short_volume(s: &str, dir: &Path) -> Option<String> {
-	let parts: Vec<&str> = s.splitn(3, ':').collect();
-	let src = parts.first()?;
-	if !src.starts_with('.') {
-		return None;
-	}
-	let mut rebuilt = dir.join(src).to_string_lossy().into_owned();
-	for part in &parts[1..] {
-		rebuilt.push(':');
-		rebuilt.push_str(part);
-	}
-	Some(rebuilt)
+	anchor_short_volume_in(s, &dir.to_string_lossy(), PathStyle::host())
+}
+
+/// [`anchor_short_volume`] with the folder text and the path rules as arguments.
+pub(super) fn anchor_short_volume_in(s: &str, dir: &str, style: PathStyle) -> Option<String> {
+	let src_end = s.find(':').unwrap_or(s.len());
+	let src = &s[..src_end];
+	src.starts_with('.').then(|| {
+		format!(
+			"{}{}",
+			host_path::join_anchor(dir, src, style),
+			&s[src_end..]
+		)
+	})
 }
 
 fn anchor_env_entry(entry: &mut EnvFileEntry, dir: &Path) {

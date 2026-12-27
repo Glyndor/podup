@@ -24,7 +24,9 @@ use crate::ui::progress::{delegate, Stop};
 
 use crate::engine::copy;
 
+use super::filtering::events::ProjectListing;
 use super::filtering::ignore_filter::RuleFilter;
+use super::filtering::replicas::running_replicas_in;
 use super::filtering::uploads::Uploads;
 use super::placement::{
 	container_rel, join_container_path, mark_dir_ensured, mkdir_p_argv, plan_sync_placement,
@@ -60,6 +62,27 @@ pub(in crate::backends::engine::host_files::watch) fn entry_is_unsyncable(name: 
 	false
 }
 
+/// Names, in one line, the replicas that keep the old image after a rebuild: the
+/// stopped ones, and the ones the walk did not reach. `failed` names the replica
+/// whose rebuild stopped the walk.
+fn warn_left_with_old_image(service_name: &str, mut left: Vec<String>, failed: Option<&str>) {
+	if left.is_empty() {
+		return;
+	}
+	// Replica names end in their index and share the rest of the name, so the
+	// shorter name is the lower index and equal lengths sort by index.
+	left.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+	let names = left.join(", ");
+	match failed {
+		None => warn!(
+			"{service_name}: not running, so not rebuilt and left with the old image: {names}"
+		),
+		Some(name) => {
+			warn!("{service_name}: the rebuild of {name} failed; left with the old image: {names}")
+		}
+	}
+}
+
 impl Engine {
 	// Each argument is a separate input of one sync step; a struct would only rename the list.
 	#[allow(clippy::too_many_arguments)]
@@ -74,6 +97,36 @@ impl Engine {
 		watched_root: &Path,
 		filter: Option<&RuleFilter>,
 		uploads: &Arc<Mutex<Uploads>>,
+	) -> Result<()> {
+		self.sync_to_container_with_refusals(
+			container,
+			root,
+			changed,
+			target,
+			ensured,
+			mounts,
+			watched_root,
+			filter,
+			uploads,
+			None,
+		)
+		.await
+	}
+
+	// Each argument is a separate input of one sync step; a struct would only rename the list.
+	#[allow(clippy::too_many_arguments)]
+	pub(in crate::backends::engine::host_files::watch) async fn sync_to_container_with_refusals(
+		&self,
+		container: &str,
+		root: &Path,
+		changed: &Path,
+		target: &str,
+		ensured: &mut HashSet<(String, String)>,
+		mounts: &[EffectiveMount],
+		watched_root: &Path,
+		filter: Option<&RuleFilter>,
+		uploads: &Arc<Mutex<Uploads>>,
+		refused: Option<&Mutex<HashSet<(String, PathBuf)>>>,
 	) -> Result<()> {
 		let SyncPlacement {
 			entry_name,
@@ -187,79 +240,24 @@ impl Engine {
 		if let (true, Ok(mut record)) = (landed.may_have_landed, uploads.lock()) {
 			record.remember_sent(root, shape, &landed.sent);
 		}
+		// An entry that may have landed is in the container now, so a refused removal
+		// recorded for its host path no longer describes it: forget it, so a later
+		// deletion is tried again.
+		if let (true, Some(refused)) = (landed.may_have_landed, refused) {
+			if let Ok(mut set) = refused.lock() {
+				for entry in &landed.sent {
+					let host = match shape {
+						RuleShape::File => root.to_path_buf(),
+						RuleShape::Directory if entry.is_empty() => continue,
+						RuleShape::Directory => root.join(entry),
+					};
+					set.remove(&(container.to_string(), host));
+				}
+			}
+		}
 		landed.outcome?;
 
 		info!("synced {} -> {target}", changed.display());
-		Ok(())
-	}
-
-	/// Mirror a host-side removal into the container.
-	///
-	/// Bounded: the path inside the container is computed from the rule's
-	/// `path` and `target` only (no caller-supplied path), and only entries
-	/// inside the target directory are issued. A removal of the target
-	/// directory itself is refused; that is a different operation (the entire
-	/// mapped area), not an entry delete, and would otherwise `rm -rf` the
-	/// destination.
-	///
-	/// `placement` is the resolved container placement the dispatch loop
-	/// already computed: passing it in keeps the guard upstream (which
-	/// short-circuits a removal whose container path maps back into the
-	/// watched tree) and the `rm` here on the same container path, so the
-	/// check and the operation cannot disagree.
-	///
-	/// The container-side deletion is a `rm -rf` exec rather than a DELETE
-	/// against the archive endpoint. libpod's archive DELETE was answered
-	/// with `405 Method Not Allowed` (measured on Podman 6.2.0, 2026-11-22; the endpoint documents
-	/// only GET/PUT/HEAD), and the engine contract here is "the file is
-	/// gone inside the container"; both paths satisfy it. Matching docker
-	/// compose's own watch handler (#17 in their tar syncer upstream), which
-	/// uses `rm -rf` for the same reason.
-	pub(in crate::backends::engine::host_files::watch) async fn remove_from_container(
-		&self,
-		container: &str,
-		placement: SyncPlacement,
-		removed: &Path,
-	) -> Result<()> {
-		let container_path = join_container_path(&placement);
-		if container_path == "/" || container_path.trim() == placement.dest_dir.trim() {
-			// Refuse to delete the rule's own target directory; see the
-			// function-level note. A single-file rule's `dest_dir` is the
-			// parent of the entry (e.g. `/app`), so this guard fires when
-			// the rule target is a bare directory and the changed path is
-			// the directory itself, which is what the function-level note
-			// describes.
-			return Err(ComposeError::Watch(format!(
-				"sync: refusing to remove the rule target directory {container_path}"
-			)));
-		}
-		// A directory rule mirrors a tree, so the removed entry can be a
-		// directory: `rm -f` refuses one ("Is a directory"), the removal
-		// never happened, and the directory stayed inside the container.
-		// `rm -rf` removes the entry and the subtree under it, and the
-		// path is bounded by the rule's `path`/`target` (the entry name is
-		// relative to the rule's root and carries no `..`), so the
-		// recursion cannot leave the mapped area. It also swallows the
-		// missing-entry case (the entry was already gone inside the
-		// container, which is fine).
-		//
-		// A single-file rule mirrors one file, and `rm -f` is enough
-		// there: the target is a file, and a directory sitting at that
-		// path is not the rule's to delete.
-		let recursive = matches!(placement.shape, RuleShape::Directory);
-		let argv = vec![
-			"rm".to_string(),
-			if recursive { "-rf" } else { "-f" }.to_string(),
-			"--".to_string(),
-			container_path.clone(),
-		];
-		self.watch_exec(container, argv)
-			.await
-			.map_err(|e| ComposeError::Watch(format!("sync: remove {container_path}: {e}")))?;
-		info!(
-			"removed {container_path} from {container} ({})",
-			removed.display()
-		);
 		Ok(())
 	}
 
@@ -295,21 +293,44 @@ impl Engine {
 		// walk: the replicas after it keep the code they had.
 		let env = self.effective_env(service)?;
 		let rebuilt = self.watched_replica_names(service_name, service).await;
-		self.warn_replicas_not_rebuilt(service_name, &rebuilt).await;
-		for container_name in rebuilt {
-			self.recreate_service(&container_name, service_name, service, file, true, &env)
-				.await?;
-			self.run_post_start_hooks(&container_name, service).await?;
+		let stopped = self.stopped_replicas(service_name, &rebuilt).await;
+		let mut recreated = 0;
+		let mut failure: Option<(String, ComposeError)> = None;
+		for container_name in &rebuilt {
+			if let Err(e) = self
+				.recreate_service(container_name, service_name, service, file, true, &env)
+				.await
+			{
+				failure = Some((container_name.clone(), e));
+				break;
+			}
+			recreated += 1;
+			if let Err(e) = self.run_post_start_hooks(container_name, service).await {
+				failure = Some((container_name.clone(), e));
+				break;
+			}
 		}
-		Ok(())
+		// The replicas the walk did not reach, and the stopped ones, keep the old image.
+		let mut left = stopped;
+		left.extend(rebuilt[recreated..].iter().cloned());
+		warn_left_with_old_image(
+			service_name,
+			left,
+			failure.as_ref().map(|(name, _)| name.as_str()),
+		);
+		match failure {
+			Some((_, e)) => Err(e),
+			None => Ok(()),
+		}
 	}
 
 	/// The entries of one rule, one per container it acts on. Each entry has
 	/// its own upload record.
-	pub(in crate::backends::engine::host_files::watch) async fn per_replica(
+	pub(in crate::backends::engine::host_files::watch) async fn per_replica_with(
 		&self,
 		template: super::RuleEntry,
 		service: &crate::compose::types::Service,
+		listing: &ProjectListing,
 	) -> Vec<super::RuleEntry> {
 		let declared = self.watched_replicas(&template.service_name, service);
 		let running_entry = |container_name: String| super::RuleEntry {
@@ -318,16 +339,12 @@ impl Engine {
 			uploads: Arc::new(Mutex::new(Uploads::default())),
 			..template.clone()
 		};
-		let started = match self.live_replica_ids(&template.service_name).await {
+		let started = match running_replicas_in(listing, &template.service_name) {
 			Some(started) => started,
 			// The listing failed: the rule acts on its declared names, as before.
 			None => return declared.into_iter().map(running_entry).collect(),
 		};
 		if started.is_empty() {
-			// A failed listing of the existing replicas keeps the declared names, as before.
-			if self.live_service_replicas().await.is_err() {
-				return declared.into_iter().map(running_entry).collect();
-			}
 			// No replica runs: one entry for the whole rule, not running, so it stays in
 			// the session. The change is made to the replicas that run when it is acted on
 			// (see `running_entries`).
@@ -366,49 +383,15 @@ impl Engine {
 		entries
 	}
 
-	/// The entries a rule of a service with no running replica acts on, as the
-	/// project lists the running replicas when the change is made: one entry for
-	/// each, in replica order. Each entry carries the session's upload record for
-	/// its container, found by the container id, so what it uploads is remembered
-	/// for the session. A replica that was replaced has a new id and starts with an
-	/// empty record. Empty when none runs, and when the listing fails.
-	pub(in crate::backends::engine::host_files::watch) async fn running_entries(
+	/// [`Self::per_replica_with`] with a listing of its own, for the tests.
+	#[cfg(test)]
+	pub(in crate::backends::engine::host_files::watch) async fn per_replica(
 		&self,
-		file: &ComposeFile,
-		entry: &super::RuleEntry,
+		template: super::RuleEntry,
+		service: &crate::compose::types::Service,
 	) -> Vec<super::RuleEntry> {
-		if file.services.get(&entry.service_name).is_none() {
-			return Vec::new();
-		}
-		self.running_replica_entries(entry).await
-	}
-
-	/// [`Self::running_entries`] without the compose file: the entries of the
-	/// replicas of the rule's service that run now, each with its session record.
-	/// The overflow resync reaches the replicas this way.
-	pub(in crate::backends::engine::host_files::watch) async fn running_replica_entries(
-		&self,
-		entry: &super::RuleEntry,
-	) -> Vec<super::RuleEntry> {
-		let Some(live) = self.live_replica_ids(&entry.service_name).await else {
-			return Vec::new();
-		};
-		let Ok(mut records) = entry.uploads.lock() else {
-			return Vec::new();
-		};
-		let uncovered: Vec<(String, String)> = live
-			.into_iter()
-			.filter(|(name, _)| !records.is_covered(name))
-			.collect();
-		uncovered
-			.into_iter()
-			.map(|(container_name, id)| super::RuleEntry {
-				container_name,
-				running: true,
-				uploads: records.replica(&id),
-				..entry.clone()
-			})
-			.collect()
+		let listing = self.project_listing().await;
+		self.per_replica_with(template, service, &listing).await
 	}
 
 	/// The running containers a rule of `service` acts on as the project lists
@@ -448,27 +431,19 @@ impl Engine {
 		live
 	}
 
-	/// Names, in one line, the replicas of `service_name` that exist and are not
-	/// among `rebuilt`: a stopped replica is not recreated, so it keeps the old
-	/// image. A listing that fails says nothing.
-	async fn warn_replicas_not_rebuilt(&self, service_name: &str, rebuilt: &[String]) {
+	/// The replicas of `service_name` that exist and are not among `rebuilt`: a
+	/// stopped replica is not recreated, so it keeps the old image. A listing
+	/// that fails gives none.
+	async fn stopped_replicas(&self, service_name: &str, rebuilt: &[String]) -> Vec<String> {
 		let mut left = match self.live_service_replicas().await {
 			Ok(mut by_service) => by_service.remove(service_name).unwrap_or_default(),
 			Err(e) => {
 				debug!("watch: listing the replicas of {service_name} failed: {e}");
-				return;
+				return Vec::new();
 			}
 		};
 		left.retain(|name| !rebuilt.contains(name));
-		if left.is_empty() {
-			return;
-		}
-		// The same order as the replicas that are rebuilt.
-		left.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
-		warn!(
-			"{service_name}: not running, so not rebuilt and left with the old image: {}",
-			left.join(", ")
-		);
+		left
 	}
 
 	/// The project lock for one action of a standalone watch. The guard is
@@ -655,7 +630,7 @@ impl Engine {
 			.map_err(ComposeError::Podman)?;
 		if let Some(code) = inspect.exit_code {
 			if code != 0 {
-				return Err(ComposeError::Watch(format!(
+				return Err(ComposeError::WatchExit(format!(
 					"`{cmd_display}` exited with status {code}"
 				)));
 			}

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use super::resolve::{anchor_env_files, path_separator, resolve_base_dir};
 use crate::cli::Cli;
+use podup::substitute::names::{self, IGNORE_CASE};
 
 /// A non-empty value of a process environment variable.
 fn process_value(name: &str) -> Option<String> {
@@ -46,13 +47,18 @@ pub(crate) fn apply(cli: &mut Cli) {
 
 	let mut vars = layer(cli, cli.file.first().map(PathBuf::as_path));
 	let get = |vars: &std::collections::HashMap<String, String>, name: &str| {
-		process_value(name).or_else(|| vars.get(name).filter(|v| !v.is_empty()).cloned())
+		process_value(name).or_else(|| {
+			names::get(vars, name, IGNORE_CASE)
+				.filter(|v| !v.is_empty())
+				.cloned()
+		})
 	};
 
 	if cli.file.is_empty() {
-		let from_files = vars.get("COMPOSE_FILE").is_some_and(|v| !v.is_empty());
+		let from_files =
+			names::get(&vars, "COMPOSE_FILE", IGNORE_CASE).is_some_and(|v| !v.is_empty());
 		let own_sep = process_value("COMPOSE_PATH_SEPARATOR").is_none()
-			&& vars.contains_key("COMPOSE_PATH_SEPARATOR");
+			&& names::get(&vars, "COMPOSE_PATH_SEPARATOR", IGNORE_CASE).is_some();
 		if from_files || own_sep {
 			if let Some(list) = get(&vars, "COMPOSE_FILE") {
 				let sep = path_separator(get(&vars, "COMPOSE_PATH_SEPARATOR").as_deref());
@@ -66,13 +72,12 @@ pub(crate) fn apply(cli: &mut Cli) {
 	}
 
 	if cli.project.is_none() && std::env::var_os("COMPOSE_PROJECT_NAME").is_none() {
-		cli.project = vars
-			.get("COMPOSE_PROJECT_NAME")
+		cli.project = names::get(&vars, "COMPOSE_PROJECT_NAME", IGNORE_CASE)
 			.filter(|v| !v.is_empty())
 			.cloned();
 	}
 	if cli.profile.is_empty() && std::env::var_os("COMPOSE_PROFILES").is_none() {
-		if let Some(list) = vars.get("COMPOSE_PROFILES") {
+		if let Some(list) = names::get(&vars, "COMPOSE_PROFILES", IGNORE_CASE) {
 			cli.profile = split(list, ",").map(str::to_string).collect();
 		}
 	}

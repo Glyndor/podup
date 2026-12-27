@@ -201,9 +201,10 @@ fn refuse_empty_volume_source(
 	if !empty {
 		return Ok(());
 	}
-	let unset = source_variable_names(entry)
-		.into_iter()
-		.find(|name| vars.get(*name).is_none_or(String::is_empty));
+	let unset = source_variable_names(entry).into_iter().find(|name| {
+		crate::substitute::names::get(vars, name, crate::substitute::names::IGNORE_CASE)
+			.is_none_or(String::is_empty)
+	});
 	match unset {
 		Some(name) => Err(crate::error::ComposeError::Invalid(format!(
 			"{path}: the source of '{}' is empty because {name} is not set",

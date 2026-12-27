@@ -16,6 +16,15 @@ use crate::compose::types::{
 /// its command line.
 const RULES_PATH: &str = "/rules";
 
+/// The user ID the proxy runs as. The image's own user, 65534, is not used: with
+/// `userns_mode: auto` that user reserves 65,535 IDs of a 65,536 range, so only
+/// one such container fits in it.
+pub(in crate::parsing::compose) const PROXY_UID: u32 = 1000;
+
+/// The size of the user-namespace ID block the proxy asks for. A block of 1024
+/// IDs covers the proxy's user and leaves room for many proxies in one range.
+pub(in crate::parsing::compose) const PROXY_ID_RANGE: u32 = 1024;
+
 /// The sysctl that lets a proxy listen on a port below 1024 without root.
 const LOW_PORTS_SYSCTL: &str = "net.ipv4.ip_unprivileged_port_start=0";
 
@@ -41,12 +50,13 @@ pub(super) fn build(owner: &str, owner_svc: &Service, rules: &[EgressRule]) -> S
 	);
 	Service {
 		image: Some(IMAGE.to_string()),
+		user: Some(format!("{PROXY_UID}:{PROXY_UID}")),
 		command: Some(Command::Exec(vec![RULES_PATH.to_string()])),
 		configs: vec![ServiceConfigRef::Long {
 			source: config_name(owner),
 			target: Some(RULES_PATH.to_string()),
-			uid: Some("65534".to_string()),
-			gid: Some("65534".to_string()),
+			uid: Some(PROXY_UID.to_string()),
+			gid: Some(PROXY_UID.to_string()),
 			mode: Some(0o444),
 		}],
 		networks: ServiceNetworks::Map(networks),
@@ -55,7 +65,7 @@ pub(super) fn build(owner: &str, owner_svc: &Service, rules: &[EgressRule]) -> S
 		security_opt: vec!["no-new-privileges:true".to_string()],
 		mem_limit: Some("64m".to_string()),
 		memswap_limit: Some("64m".to_string()),
-		userns_mode: Some("auto".to_string()),
+		userns_mode: Some(format!("auto:size={PROXY_ID_RANGE}")),
 		init: Some(true),
 		cpus: Some("0.5".to_string()),
 		pids_limit: Some(64),

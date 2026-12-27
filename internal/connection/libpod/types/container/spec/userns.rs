@@ -1,10 +1,10 @@
-//! I encode the storage options required for automatic user namespaces.
+//! I encode the storage options required for automatic and explicit user namespaces.
 
 use serde::Serialize;
 
 use super::Namespace;
 
-/// I mirror the untagged Go IDMappingOptions fields used by automatic mappings.
+/// I mirror the untagged Go IDMappingOptions fields used by user namespace mappings.
 #[derive(Serialize)]
 pub struct IdMappingOptions {
 	#[serde(rename = "HostUIDMapping")]
@@ -15,12 +15,46 @@ pub struct IdMappingOptions {
 	auto_user_ns: bool,
 	#[serde(rename = "AutoUserNsOpts")]
 	auto_user_ns_opts: AutoUserNsOptions,
+	#[serde(rename = "UIDMap", skip_serializing_if = "Vec::is_empty")]
+	uid_map: Vec<IdMap>,
+	#[serde(rename = "GIDMap", skip_serializing_if = "Vec::is_empty")]
+	gid_map: Vec<IdMap>,
 }
 
 #[derive(Default, Serialize)]
 struct AutoUserNsOptions {
 	#[serde(rename = "Size")]
 	size: u32,
+}
+
+/// I map `size` IDs starting at `container_id` inside the container onto `host_id` outside it.
+#[derive(Serialize)]
+struct IdMap {
+	container_id: u32,
+	host_id: u32,
+	size: u32,
+}
+
+impl IdMappingOptions {
+	/// I map the container's IDs 0..`size` onto the host IDs `base`..`base + size` for both
+	/// user and group, with no automatic allocation.
+	pub fn explicit(base: u32, size: u32) -> Self {
+		let map = || {
+			vec![IdMap {
+				container_id: 0,
+				host_id: base,
+				size,
+			}]
+		};
+		Self {
+			host_uid_mapping: false,
+			host_gid_mapping: false,
+			auto_user_ns: false,
+			auto_user_ns_opts: AutoUserNsOptions::default(),
+			uid_map: map(),
+			gid_map: map(),
+		}
+	}
 }
 
 impl Namespace {
@@ -51,6 +85,12 @@ impl Namespace {
 			host_gid_mapping: false,
 			auto_user_ns: true,
 			auto_user_ns_opts: options,
+			uid_map: Vec::new(),
+			gid_map: Vec::new(),
 		}))
 	}
 }
+
+#[cfg(test)]
+#[path = "userns_tests.rs"]
+mod tests;

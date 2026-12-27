@@ -42,6 +42,8 @@ thread_local! {
 	static WARN_ENABLED: Cell<bool> = const { Cell::new(true) };
 }
 
+#[doc(hidden)]
+pub mod names;
 pub(crate) mod project_budget;
 pub(crate) mod project_name;
 pub(crate) mod warnings {
@@ -211,7 +213,7 @@ pub(crate) fn substitute_depth(
 			}
 			Some(c) if is_var_start(*c) => {
 				let var = collect_var_name(&mut chars);
-				let value = match vars.get(&var) {
+				let value = match names::get(vars, &var, names::IGNORE_CASE) {
 					Some(v) => v.clone(),
 					None => {
 						warn_unset(&var, warned);
@@ -327,7 +329,9 @@ fn process_vars() -> HashMap<String, String> {
 pub fn build_vars(dir: &Path) -> HashMap<String, String> {
 	let mut vars = process_vars();
 	for (k, v) in load_dotenv(dir) {
-		vars.entry(k).or_insert(v);
+		if names::get(&vars, &k, names::IGNORE_CASE).is_none() {
+			names::put(&mut vars, &k, v, names::IGNORE_CASE);
+		}
 	}
 	project_name::apply(&mut vars);
 	vars
@@ -377,7 +381,9 @@ fn build_vars_with_env_files_inner(
 	// Process env wins over every file value.
 	let mut vars = process_vars();
 	for (k, v) in file_vars {
-		vars.entry(k).or_insert(v);
+		if names::get(&vars, &k, names::IGNORE_CASE).is_none() {
+			names::put(&mut vars, &k, v, names::IGNORE_CASE);
+		}
 	}
 	project_name::apply(&mut vars);
 	Ok(vars)

@@ -46,24 +46,42 @@ pub(crate) fn read_head_capped(path: impl AsRef<Path>, max: usize) -> io::Result
 	Ok(buf)
 }
 
+/// Read a compose document, refusing a file larger than [`MAX_FILE_BYTES`] in
+/// bytes read. The bytes are decoded afterwards: UTF-16 with a byte order mark
+/// is read, and anything else must be UTF-8.
+pub(crate) fn read_document_capped(path: impl AsRef<Path>) -> io::Result<String> {
+	let path = path.as_ref();
+	let bytes = read_capped(path)?;
+	document_text(bytes, &path.display().to_string())
+}
+
 /// Read the compose document from standard input, refusing input larger than
 /// [`MAX_FILE_BYTES`]. Backs the `-f -` form (`cat compose.yaml | podup config
 /// -f -`), which `docker compose` supports by reading the file from stdin.
-pub(crate) fn read_stdin_to_string_capped() -> io::Result<String> {
-	read_capped_from(io::stdin().lock(), MAX_FILE_BYTES, "standard input")
+pub(crate) fn read_document_stdin() -> io::Result<String> {
+	let bytes = read_bytes_capped_from(io::stdin().lock(), MAX_FILE_BYTES, "standard input")?;
+	document_text(bytes, "standard input")
+}
+
+/// Decode the bytes of a compose document. The decoded text has the same limit
+/// as the bytes read, since UTF-16 can grow when it is written as UTF-8.
+fn document_text(bytes: Vec<u8>, label: &str) -> io::Result<String> {
+	let text = crate::text_encoding::decode_document(bytes).map_err(|problem| {
+		io::Error::new(io::ErrorKind::InvalidData, format!("{label}: {problem}"))
+	})?;
+	if text.len() as u64 > MAX_FILE_BYTES {
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidData,
+			format!("{label} is larger than the {MAX_FILE_BYTES} byte limit once decoded"),
+		));
+	}
+	Ok(text)
 }
 
 /// Read any [`io::Read`] into a `String`, enforcing the `max`-byte cap on the
 /// read itself. `label` names the source for the over-limit error message.
 fn read_capped_from(reader: impl Read, max: u64, label: &str) -> io::Result<String> {
-	let mut bytes = Vec::new();
-	let read = reader.take(max + 1).read_to_end(&mut bytes)?;
-	if read as u64 > max {
-		return Err(io::Error::new(
-			io::ErrorKind::InvalidData,
-			format!("{label} is larger than the {max} byte limit"),
-		));
-	}
+	let bytes = read_bytes_capped_from(reader, max, label)?;
 	// Decoded here, not by `read_to_string`, whose error says only that "the
 	// stream" was not UTF-8 and leaves the reader to guess which file it was.
 	String::from_utf8(bytes).map_err(|e| {
@@ -75,6 +93,19 @@ fn read_capped_from(reader: impl Read, max: u64, label: &str) -> io::Result<Stri
 			),
 		)
 	})
+}
+
+/// Read the bytes of any [`io::Read`], refusing more than `max` of them.
+fn read_bytes_capped_from(reader: impl Read, max: u64, label: &str) -> io::Result<Vec<u8>> {
+	let mut bytes = Vec::new();
+	let read = reader.take(max + 1).read_to_end(&mut bytes)?;
+	if read as u64 > max {
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidData,
+			format!("{label} is larger than the {max} byte limit"),
+		));
+	}
+	Ok(bytes)
 }
 
 /// Read a file to a `Vec<u8>`, refusing inputs larger than [`MAX_FILE_BYTES`].

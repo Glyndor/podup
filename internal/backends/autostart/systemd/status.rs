@@ -6,8 +6,14 @@ use std::path::PathBuf;
 
 use super::super::guards::{current_user, linger_enabled};
 use super::super::install::detect::{installed_mode, InstalledMode};
-use super::super::paths::{file_mode, unit_file_name, unit_path};
+use super::super::paths::{file_mode, unit_dir, unit_file_name, unit_path};
 use super::super::quadlet::{installed_units, quadlet_dir};
+use super::super::unit_files::owner::{legacy_role, Role};
+use super::super::unit_files::service::{
+	legacy_update_service_file_name, legacy_update_timer_file_name, update_service_file_name,
+	update_timer_file_name,
+};
+use super::support::refusal;
 
 /// Whether the network-ordering the generated units declare is real.
 ///
@@ -209,8 +215,57 @@ fn collect_quadlet_status<S: super::super::systemctl::SystemCtl>(
 	})
 }
 
+/// The files an earlier install left for `project`, which `uninstall` removes: the
+/// service-mode unit and its update pair, the legacy pair when it is this project's,
+/// and the quadlet units. Read from disk only, so it runs without systemd.
+pub(crate) fn leftover_files(project: &str) -> crate::Result<Vec<PathBuf>> {
+	let dir = unit_dir();
+	let mut files: Vec<PathBuf> = [
+		unit_path(project),
+		dir.join(update_service_file_name(project)),
+		dir.join(update_timer_file_name(project)),
+	]
+	.into_iter()
+	.filter(|path| path.exists())
+	.collect();
+	for (name, role) in [
+		(legacy_update_timer_file_name(project), Role::UpdateTimer),
+		(
+			legacy_update_service_file_name(project),
+			Role::UpdateService,
+		),
+	] {
+		let path = dir.join(name);
+		if legacy_role(&path) == Some(role) {
+			files.push(path);
+		}
+	}
+	files.extend(installed_units(project)?);
+	Ok(files)
+}
+
+/// `status` on a host that cannot run systemd: autostart is not supported here, and
+/// the files an earlier version left are listed, since `uninstall` removes them.
+fn status_without_systemd(project: &str, why: &str) -> crate::Result<()> {
+	let row = |label: &str, value: &str| -> crate::Result<()> {
+		Ok(crate::ui::print_labelled(label, value)?)
+	};
+	row("autostart", &format!("not supported here: {why}"))?;
+	let files = leftover_files(project)?;
+	if files.is_empty() {
+		return row("left over", "none");
+	}
+	for path in &files {
+		row("left over", &path.display().to_string())?;
+	}
+	row("uninstall", "podup autostart uninstall")
+}
+
 /// Print the autostart status for a project.
 pub fn status<S: super::super::systemctl::SystemCtl>(sc: &S, project: &str) -> crate::Result<()> {
+	if let Some(why) = refusal(sc.os(), sc.systemctl_found()) {
+		return status_without_systemd(project, &why);
+	}
 	let r = collect_status(sc, project)?;
 	// Every line here is a yes/no an operator is scanning for, and the whole
 	// screen was one colour, so "is it actually running?" meant reading six

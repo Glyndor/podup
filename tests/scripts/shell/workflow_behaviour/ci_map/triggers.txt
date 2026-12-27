@@ -165,6 +165,8 @@ internal/backends/engine/host_files/copy/extract/mod.rs	binary-budget,debian-bui
 internal/backends/engine/host_files/copy/extract/race_tests.rs	binary-budget,debian-build
 internal/backends/engine/host_files/copy/extract/stream.rs	binary-budget,debian-build
 internal/backends/engine/host_files/copy/extract/stream_tests.rs	binary-budget,debian-build
+internal/backends/engine/host_files/copy/extract/windows_names.rs	binary-budget,debian-build,fuzz
+internal/backends/engine/host_files/copy/extract/windows_names_tests.rs	binary-budget,debian-build
 internal/backends/engine/host_files/copy/extract/unix/*	binary-budget,debian-build
 internal/backends/engine/host_files/copy/from_container.rs	binary-budget,debian-build
 internal/backends/engine/host_files/copy/from_container_cap_tests.rs	binary-budget,debian-build

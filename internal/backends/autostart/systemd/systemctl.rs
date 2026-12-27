@@ -24,6 +24,14 @@ pub trait SystemCtl {
 	fn cleanup(&self, command: &str) -> io::Result<Output> {
 		Command::new("/bin/sh").args(["-c", command]).output()
 	}
+	/// The OS, as [`std::env::consts::OS`] names it. systemd exists only on Linux.
+	fn os(&self) -> &str {
+		std::env::consts::OS
+	}
+	/// Whether `systemctl` is on `PATH`.
+	fn systemctl_found(&self) -> bool {
+		true
+	}
 }
 
 /// The production [`SystemCtl`]: invokes the real `systemctl --user` and
@@ -38,6 +46,19 @@ impl SystemCtl for RealSystemCtl {
 	fn loginctl(&self, args: &[&str]) -> io::Result<Output> {
 		Command::new("loginctl").args(args).output()
 	}
+
+	fn systemctl_found(&self) -> bool {
+		std::env::var_os("PATH").is_some_and(|path| super::support::on_path("systemctl", &path))
+	}
+}
+
+/// Reload the user manager, when this host has one. Without systemd there is
+/// nothing to reload.
+pub(in super::super) fn reload<S: SystemCtl>(sc: &S) -> crate::Result<()> {
+	if !super::support::has_systemd(sc) {
+		return Ok(());
+	}
+	checked(sc.systemctl(&["daemon-reload"]), "daemon-reload")
 }
 
 /// Turn a `systemctl` invocation result into a `Result`, mapping a launch failure

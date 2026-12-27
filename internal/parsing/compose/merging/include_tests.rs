@@ -301,3 +301,45 @@ fn a_few_includes_stay_within_the_budget() {
 	);
 	assert!(parse_main(&main).is_ok());
 }
+
+#[test]
+fn a_relative_bind_in_an_included_file_is_anchored_to_that_file() {
+	// The included file lives in `sub/`. Its `./data` bind is relative to
+	// `sub/`, not to the main file, so the merged service must carry the
+	// anchored path. Before the anchor this bind stayed `./data` and was
+	// resolved against the project folder by `config`.
+	let dir = tempfile::tempdir().expect("tempdir");
+	let sub = dir.path().join("sub");
+	std::fs::create_dir(&sub).expect("sub dir");
+	write_file(
+		&sub.join("inc.yml"),
+		"services:\n  app:\n    image: nginx\n    volumes:\n      - ./data:/data:ro\n",
+	);
+	let main = dir.path().join("compose.yml");
+	write_file(&main, "include:\n  - ./sub/inc.yml\n");
+	let parsed = parse_main(&main).expect("include with a relative bind must parse");
+	let vols = &parsed.services["app"].volumes;
+	assert_eq!(vols.len(), 1, "the bind of the included service is kept");
+	let crate::compose::types::volume::VolumeMount::Short(bind) = &vols[0] else {
+		panic!("expected a short bind, got {:?}", vols[0]);
+	};
+	// Posix keeps the `./` segments of the join on purpose (they feed the
+	// container config hash), so compare the source as components, which ignore `.`.
+	// The source is everything before the `:/data:ro` suffix: a drive letter
+	// (`C:\...`) carries a colon of its own, so splitting at the first colon
+	// would cut it.
+	let source = bind.strip_suffix(":/data:ro").unwrap_or(bind);
+	assert_eq!(
+		Path::new(source).components().collect::<Vec<_>>(),
+		dir.path().join("sub/data").components().collect::<Vec<_>>(),
+		"bind must be anchored to the included folder, got {bind}"
+	);
+	assert!(
+		bind.ends_with("data:/data:ro"),
+		"bind keeps its target and mode, got {bind}"
+	);
+	assert!(
+		!bind.starts_with("./"),
+		"a relative bind must not stay relative, got {bind}"
+	);
+}

@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::backends::engine::host_files::watch::overflow_tests::{
-	answer, exec_argvs, listing_of, scaled_file,
+use crate::backends::engine::host_files::watch::overflow::overflow_tests::{
+	answer, exec_argvs, listing_of,
 };
+use crate::backends::engine::host_files::watch::overflow::scaled_tests::scaled_file;
 use crate::backends::engine::host_files::watch::RuleEntry;
 use crate::engine::fake_podman::{self, FakePodman, FakeReply};
 use crate::engine::Engine;
@@ -78,7 +79,7 @@ async fn session(
 	let file = scaled_file();
 	let rules = engine
 		.per_replica(
-			super::super::overflow_tests::rule(&src),
+			super::super::overflow::overflow_tests::rule(&src),
 			&file.services["web"],
 		)
 		.await;
@@ -114,7 +115,7 @@ async fn a_file_packed_and_deleted_before_the_record_is_removed_from_the_contain
 	let file = scaled_file();
 	let rules = engine
 		.per_replica(
-			super::super::overflow_tests::rule(&src),
+			super::super::overflow::overflow_tests::rule(&src),
 			&file.services["web"],
 		)
 		.await;
@@ -331,7 +332,7 @@ async fn a_refused_batch_is_tried_path_by_path_once() {
 	let file = scaled_file();
 	let rules = engine
 		.per_replica(
-			super::super::overflow_tests::rule(&src),
+			super::super::overflow::overflow_tests::rule(&src),
 			&file.services["web"],
 		)
 		.await;

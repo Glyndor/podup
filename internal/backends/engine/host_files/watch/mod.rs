@@ -16,13 +16,15 @@
 
 mod actions;
 mod filtering;
+mod links;
 mod matching;
 mod placement;
+mod removal;
 pub(in crate::backends::engine) mod sync;
 #[cfg(feature = "test-helpers")]
 mod test_helpers;
 
-use filtering::events;
+use filtering::events::{self, ProjectListing, INITIAL_SYNC};
 use filtering::ignore_filter;
 use filtering::uploads::Uploads;
 use filtering::writeback;
@@ -41,6 +43,7 @@ use tracing::{debug, info, warn};
 use crate::compose::types::{ComposeFile, WatchAction, WatchRule};
 use crate::error::{ComposeError, Result};
 
+use links::{finish, link_lines, start_link_scans, LinkScan, LINK_SCAN_WAIT};
 use placement::{
 	is_dispatch_event, join_container_path, plan_sync_placement, reached_without_links,
 	read_only_target_warning, rule_shape, validate_sync_target, RuleShape,
@@ -95,6 +98,9 @@ struct RuleEntry {
 	/// The host paths this rule has uploaded and not yet seen removed. Each
 	/// entry has its own record, so replicas of one rule do not share it.
 	uploads: Arc<Mutex<Uploads>>,
+	/// The removals the container refused, as (container name, host path). An overflow
+	/// does not try such a removal again until an event names its path.
+	refused_removals: Arc<Mutex<HashSet<(String, PathBuf)>>>,
 }
 
 /// The state a watch session carries across its batches: which
@@ -157,25 +163,6 @@ fn watcher_config() -> notify::Config {
 	notify::Config::default().with_follow_symlinks(false)
 }
 
-/// The symlinked directories inside `root`, each as a path under `root`. The
-/// links themselves are read with `symlink_metadata`, so a link to a directory
-/// outside the tree is named, not opened.
-fn linked_directories(root: &Path) -> Vec<PathBuf> {
-	let mut out = Vec::new();
-	let Ok(entries) = std::fs::read_dir(root) else {
-		return out;
-	};
-	for entry in entries.flatten() {
-		let path = entry.path();
-		match std::fs::symlink_metadata(&path) {
-			Ok(meta) if meta.file_type().is_symlink() => out.push(path),
-			Ok(meta) if meta.is_dir() => out.extend(linked_directories(&path)),
-			_ => {}
-		}
-	}
-	out
-}
-
 // ---------------------------------------------------------------------------
 // Public watch command
 // ---------------------------------------------------------------------------
@@ -200,10 +187,13 @@ impl Engine {
 		self.watch_session(file, true).await
 	}
 
-	/// One watch session. `lock_per_action` is set when the caller does not
-	/// hold the project lock.
-	async fn watch_session(&self, file: &ComposeFile, lock_per_action: bool) -> Result<()> {
-		self.pull_preflight(file)?;
+	/// The entries of the watch rules of `file`, one for each container a rule acts
+	/// on, read from `listing`. Fails when the file has no rule.
+	async fn rule_entries_of(
+		&self,
+		file: &ComposeFile,
+		listing: &ProjectListing,
+	) -> Result<Vec<RuleEntry>> {
 		let mut rule_entries: Vec<RuleEntry> = Vec::new();
 
 		// Pre-compute the effective mounts per service. One `EffectiveMount`
@@ -229,7 +219,7 @@ impl Engine {
 					// failure (e.g. a not-yet-existing single-file rule), so
 					// the watcher can still set up.
 					let joined = self.base_dir.join(&rule.path);
-					let abs = std::fs::canonicalize(&joined).unwrap_or(joined);
+					let abs = crate::host_path::shown_path(&joined);
 
 					// A service with a local `build:` carries a `.dockerignore`
 					// the rule should pick up as implicit ignore content, per
@@ -249,7 +239,7 @@ impl Engine {
 					// One entry per replica: a sync, restart or exec has to reach every
 					// container of the service, not only the first one.
 					rule_entries.extend(
-						self.per_replica(
+						self.per_replica_with(
 							RuleEntry {
 								running: true,
 								service_name: name.clone(),
@@ -261,8 +251,10 @@ impl Engine {
 								mounts,
 								shape,
 								uploads: Arc::new(Mutex::new(Uploads::default())),
+								refused_removals: Default::default(),
 							},
 							service,
+							listing,
 						)
 						.await,
 					);
@@ -275,6 +267,17 @@ impl Engine {
 				"no develop.watch rules configured".into(),
 			));
 		}
+
+		Ok(rule_entries)
+	}
+
+	/// One watch session. `lock_per_action` is set when the caller does not
+	/// hold the project lock.
+	async fn watch_session(&self, file: &ComposeFile, lock_per_action: bool) -> Result<()> {
+		self.pull_preflight(file)?;
+		// One listing of the project serves the rules and the initial sync of the session.
+		let listing = self.project_listing().await;
+		let rule_entries = self.rule_entries_of(file, &listing).await?;
 
 		// Startup warning: a sync rule whose root would write back through one
 		// of the service's bind mounts. The copy itself is dropped per-path by
@@ -306,37 +309,10 @@ impl Engine {
 			}
 		}
 
-		// Each rule is named once, however many replicas it has, with every
-		// symlinked directory under its root: the watcher does not report what
-		// lies under a link.
-		let mut linked_warned: HashSet<(String, String)> = HashSet::new();
-		for entry in &rule_entries {
-			if !matches!(entry.shape, RuleShape::Directory) {
-				continue;
-			}
-			if !linked_warned.insert((entry.service_name.clone(), entry.rule.path.clone())) {
-				continue;
-			}
-			let root = entry.abs_path.clone();
-			let links = match tokio::task::spawn_blocking(move || linked_directories(&root)).await {
-				Ok(links) => links,
-				Err(e) => {
-					warn!(
-						"{service}: could not look for links under {root}: {e}",
-						service = entry.service_name,
-						root = entry.abs_path.display(),
-					);
-					Vec::new()
-				}
-			};
-			for link in links {
-				warn!(
-					"{service}: {link} is a link and the watcher does not follow links, so changes under it are not synced",
-					service = entry.service_name,
-					link = link.display(),
-				);
-			}
-		}
+		// The link scans start now and are collected after the watchers are
+		// registered, so a slow scan does not delay the registration.
+		let deadline = tokio::time::Instant::now() + LINK_SCAN_WAIT;
+		let link_scans = start_link_scans(&rule_entries);
 
 		// The state the session carries across its batches: which
 		// (container, dest) directories have been ensured so the best-effort
@@ -432,7 +408,18 @@ impl Engine {
 				.map_err(|e| ComposeError::Watch(e.to_string()))?;
 		}
 
-		self.sync_all(&rule_entries, &mut state.ensured, "initial sync")
+		for scan in link_scans {
+			let LinkScan {
+				service,
+				root,
+				scan,
+			} = scan;
+			for line in link_lines(&service, &root, finish(scan), deadline).await {
+				warn!("{line}");
+			}
+		}
+
+		self.sync_all_with(&rule_entries, &mut state.ensured, INITIAL_SYNC, &listing)
 			.await;
 
 		info!("watching {} rule(s); Ctrl+C to stop", rule_entries.len());
@@ -531,7 +518,8 @@ impl Engine {
 		state: &mut WatchState,
 		done: &mut HashSet<matching::DoneKey>,
 	) {
-		self.refresh_owners(rule_entries).await;
+		// One listing of the project serves every path of the batch.
+		let listing = self.refresh_owners(rule_entries).await;
 		// The services whose change of this batch was not copied, each named once.
 		let mut unsent: HashSet<String> = HashSet::new();
 		for path in paths {
@@ -559,7 +547,7 @@ impl Engine {
 				let targets = if matched_entry.running {
 					vec![matched_entry.clone()]
 				} else {
-					self.running_entries(file, matched_entry).await
+					self.running_entries(file, matched_entry, &listing)
 				};
 				if targets.is_empty() {
 					// The replicas that ran at the start have their own entries, which act on them.
@@ -624,6 +612,10 @@ impl Engine {
 		ensured: &mut HashSet<(String, String)>,
 		per_action_lock: bool,
 	) -> Result<()> {
+		// The path has an event again, so a removal the container refused for it is tried again.
+		if let Ok(mut refused) = entry.refused_removals.lock() {
+			refused.remove(&(entry.container_name.clone(), path.to_path_buf()));
+		}
 		match &entry.rule.action {
 			WatchAction::Sync => {
 				self.maybe_sync(entry, path, ensured).await?;
@@ -674,10 +666,7 @@ mod filter_sync_tests;
 mod actions_lock_tests;
 
 #[cfg(all(test, unix))]
-mod overflow_tests;
-
-#[cfg(all(test, unix))]
-mod covered_tests;
+mod overflow;
 
 #[cfg(test)]
 mod single_file_watch_tests;

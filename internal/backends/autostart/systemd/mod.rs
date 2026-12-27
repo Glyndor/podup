@@ -3,4 +3,5 @@
 
 pub(super) mod guards;
 pub(super) mod status;
+pub(super) mod support;
 pub(super) mod systemctl;

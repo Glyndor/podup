@@ -245,7 +245,11 @@ fn pack_pinned_tree<W: Write>(
 	walked.map_err(walk_err)?;
 	if let Some(name) = prefix {
 		let mut header = tar::Header::new_gnu();
-		header.set_metadata(&root);
+		crate::engine::context::tar_stream::set_host_metadata(
+			&mut header,
+			&root,
+			crate::engine::context::tar_stream::HOST_HAS_UNIX_MODES,
+		);
 		header.set_entry_type(tar::EntryType::Directory);
 		header.set_size(0);
 		tar.append_data(&mut header, name, std::io::empty())

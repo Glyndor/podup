@@ -266,7 +266,11 @@ pub(in crate::backends::engine) fn append_pinned<W: Write>(
 		}
 		walk::Entry::Directory(metadata) => {
 			let mut header = tar::Header::new_gnu();
-			header.set_metadata(&metadata);
+			crate::engine::context::tar_stream::set_host_metadata(
+				&mut header,
+				&metadata,
+				crate::engine::context::tar_stream::HOST_HAS_UNIX_MODES,
+			);
 			header.set_entry_type(tar::EntryType::Directory);
 			header.set_size(0);
 			tar.append_data(&mut header, &name, std::io::empty())

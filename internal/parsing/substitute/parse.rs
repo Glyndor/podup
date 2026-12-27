@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::names;
 use crate::error::{ComposeError, Result};
 
 pub(super) fn is_var_start(c: char) -> bool {
@@ -224,7 +225,7 @@ pub(super) fn resolve_modifier(
 	spent: &mut usize,
 	warned: &mut HashSet<String>,
 ) -> Result<String> {
-	let value = vars.get(&var);
+	let value = names::get(vars, &var, names::IGNORE_CASE);
 
 	match modifier {
 		Modifier::None => match value {

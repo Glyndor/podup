@@ -97,7 +97,9 @@ pub fn run_fed(
 		if let Some(status) = child.0.try_wait().unwrap() {
 			break (status.success(), status.code(), false);
 		}
-		if start.elapsed() > Duration::from_secs(15) {
+		// An instrumented binary runs several times slower: the 16 MiB cap case took over 30 s there.
+		let deadline = if cfg!(coverage) { 240 } else { 15 };
+		if start.elapsed() > Duration::from_secs(deadline) {
 			break (false, None, true);
 		}
 		std::thread::sleep(Duration::from_millis(5));

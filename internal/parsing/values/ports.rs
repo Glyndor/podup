@@ -388,6 +388,14 @@ fn expand_port_range(s: &str) -> Result<Vec<u16>> {
 	if let Some(idx) = s.find('-') {
 		let start = parse_port_num(&s[..idx])?;
 		let end = parse_port_num(&s[idx + 1..])?;
+		// A range bound of 0 is runtime-assigned, not a port: `0-0:8080` would
+		// publish a random port. A single `0` (`0:80`) is left as it is.
+		if start == 0 || end == 0 {
+			return Err(ComposeError::InvalidPort(format!(
+				"port range bound 0 is not valid in a range; leave the host port out to get a random one: {}",
+				shown(s)
+			)));
+		}
 		if start > end {
 			return Err(ComposeError::InvalidPort(format!(
 				"start > end in range: {}",

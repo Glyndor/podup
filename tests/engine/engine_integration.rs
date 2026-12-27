@@ -355,5 +355,9 @@ mod userns_pod;
 #[path = "engine_integration/workload/userns/keep_id_replicas.rs"]
 mod keep_id_replicas;
 
+#[cfg(unix)]
+#[path = "engine_integration/workload/userns/egress_keep_id.rs"]
+mod egress_keep_id;
+
 #[path = "engine_integration/php_deployment.rs"]
 mod php_deployment;

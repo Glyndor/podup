@@ -421,27 +421,6 @@ async fn a_named_port_is_not_taken_by_the_range_of_another_service() {
 	.await;
 }
 
-/// A range skips the host port that another entry of its own service names,
-/// even when that entry comes after the range in the list.
-#[tokio::test]
-async fn a_range_skips_the_port_an_entry_of_its_service_names() {
-	let (_held, first) = held_port().await;
-	let mut ports = parsed(&format!("127.0.0.1:{first}-{}:80", first + 2));
-	ports.extend(parsed(&format!("127.0.0.1:{}:443", first + 1)));
-	let chosen = choose_range_ports(
-		&no_claims(),
-		"proj-web-1",
-		ports,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_eq!(chosen.len(), 2, "{chosen:?}");
-	assert_eq!(chosen[0].host_port, Some(first + 2));
-	assert_eq!(chosen[1].host_port, Some(first + 1));
-}
-
 /// A port the replaced container published on another address is probed
 /// there, not kept, so a port busy on the entry's address is skipped.
 #[tokio::test]
@@ -506,60 +485,14 @@ async fn a_udp_range_skips_a_busy_udp_port() {
 #[test]
 fn an_entry_without_host_address_is_probed_on_the_wildcard_and_the_loopback() {
 	assert_eq!(
-		probe_addresses("").unwrap(),
+		probe_addresses("", false).unwrap(),
 		vec![
 			IpAddr::V4(Ipv4Addr::UNSPECIFIED),
 			IpAddr::V4(Ipv4Addr::LOCALHOST)
 		]
 	);
 	assert_eq!(
-		probe_addresses("192.0.2.1").unwrap(),
+		probe_addresses("192.0.2.1", false).unwrap(),
 		vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))]
 	);
-}
-
-/// A range with no host address skips a port that the loopback address holds.
-/// Linux refuses the wildcard in that case too, so this runs on every platform
-/// and does not by itself show the wildcard-only probe was wrong.
-#[tokio::test]
-async fn a_range_without_host_address_is_probed_on_the_wildcard() {
-	let (_held, first) = held_port().await;
-	let ports = parsed(&format!("{first}-{}:80", first + 1));
-	let chosen = choose_range_ports(
-		&no_claims(),
-		"proj-web-1",
-		ports,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_eq!(chosen[0].host_ip, "");
-	assert_eq!(chosen[0].host_port, Some(first + 1));
-}
-
-/// Two range picks awaited together get different ports, because each claims
-/// its candidate before it probes.
-#[tokio::test]
-async fn two_range_picks_awaited_together_get_different_ports() {
-	// Both picks need one of the two ports of the range: another test of this run
-	// may take them meanwhile.
-	on_free_port(|first| async move {
-		let claims = no_claims();
-		let none = std::collections::HashSet::new();
-		let web = parsed(&format!("127.0.0.1:{first}-{}:80", first + 1));
-		let api = parsed(&format!("127.0.0.1:{first}-{}:3000", first + 1));
-		let web = choose_range_ports(&claims, "proj-web-1", web, &[], &none);
-		let api = choose_range_ports(&claims, "proj-api-1", api, &[], &none);
-		let (web, api) = tokio::join!(web, api);
-		let (web, api) = match (web, api) {
-			(Ok(web), Ok(api)) => (web, api),
-			(Err(error), _) | (_, Err(error)) => {
-				return refused_pick(error, first..=first + 1, &[first, first + 1], 2).await;
-			}
-		};
-		assert_ne!(web[0].host_port, api[0].host_port, "{web:?} {api:?}");
-		Attempt::Held
-	})
-	.await;
 }

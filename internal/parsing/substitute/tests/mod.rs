@@ -9,6 +9,7 @@ fn vars(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 
 mod budgets;
 mod dotenv;
+mod dotenv_encoding;
 mod dotenv_links;
 mod env_files;
 mod expansion;

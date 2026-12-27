@@ -31,14 +31,18 @@ impl Engine {
 		let mut members: Vec<(String, String)> = entries
 			.into_iter()
 			.filter(|entry| entry.pod_name == pod && !entry.is_infra)
-			.filter_map(|entry| {
-				let name = entry.names.first()?.trim_start_matches('/').to_string();
-				let project = entry
-					.labels
-					.get(POD_PROJECT_LABEL)
-					.cloned()
-					.unwrap_or_default();
-				Some((name, project))
+			.map(|entry| match entry.names.first() {
+				Some(name) => {
+					let project = entry
+						.labels
+						.get(POD_PROJECT_LABEL)
+						.cloned()
+						.unwrap_or_default();
+					(name.trim_start_matches('/').to_string(), project)
+				}
+				// A container the listing gives no name is not one of ours, whatever
+				// its labels say: it is refused with the members of other projects.
+				None => (format!("unnamed container {}", entry.id), String::new()),
 			})
 			.collect();
 		members.sort();

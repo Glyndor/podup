@@ -5,6 +5,7 @@
 //! colon so it is not mistaken for the `src:dst` separator.
 
 use crate::compose::types::{BindOptions, VolumeOptions};
+use crate::host_path::{has_drive_letter, volume_drive_len};
 use crate::libpod::types::container::{Mount, NamedVolume};
 
 /// Parse a short-form volume string `"src:dst"` or `"src:dst:opts"`.
@@ -68,28 +69,20 @@ fn is_consistency_hint(opt: &str) -> bool {
 	matches!(opt, "cached" | "delegated" | "consistent")
 }
 
-/// Whether `s` begins with a Windows drive-letter prefix (e.g. `C:`), so the
-/// colon that follows is part of the path rather than a `src:dst` separator.
-fn has_windows_drive_prefix(s: &str) -> bool {
-	let b = s.as_bytes();
-	b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
-}
-
 /// Classify a short-form volume source. A leading `/`, `.` or `~` marks a host
 /// path bind; a Windows drive prefix (`C:\...`) does too. Anything else is a
 /// named volume.
 fn is_bind_source(src: &str) -> bool {
-	src.starts_with('/')
-		|| src.starts_with('.')
-		|| src.starts_with('~')
-		|| has_windows_drive_prefix(src)
+	// A `\\?\` verbatim prefix names the same drive, so it is read past.
+	let plain = src.strip_prefix(r"\\?\").unwrap_or(src);
+	src.starts_with('/') || src.starts_with('.') || src.starts_with('~') || has_drive_letter(plain)
 }
 
 /// Whether a short-form spec carries a `src:dst` separator, i.e. at least one
 /// colon outside a leading Windows drive prefix. A spec with none is a single
 /// in-container path (anonymous volume) rather than a `src:dst` pair.
 fn spec_has_separator(s: &str) -> bool {
-	let scan_from = if has_windows_drive_prefix(s) { 2 } else { 0 };
+	let scan_from = volume_drive_len(s);
 	s.bytes().skip(scan_from).any(|b| b == b':')
 }
 
@@ -98,7 +91,7 @@ fn spec_has_separator(s: &str) -> bool {
 /// the source path. The destination is always an in-container (Unix) path, so
 /// only the source can carry a drive letter.
 fn split_volume_spec(s: &str) -> (&str, &str, &str) {
-	let scan_from = if has_windows_drive_prefix(s) { 2 } else { 0 };
+	let scan_from = volume_drive_len(s);
 	let seps: Vec<usize> = s
 		.bytes()
 		.enumerate()

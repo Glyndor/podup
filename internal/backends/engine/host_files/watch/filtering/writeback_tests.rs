@@ -429,6 +429,7 @@ async fn a_synced_file_is_remembered_until_its_removal_reaches_the_container() {
 		mounts: std::sync::Arc::new(Vec::new()),
 		shape: crate::backends::engine::host_files::watch::RuleShape::Directory,
 		uploads: Default::default(),
+		refused_removals: Default::default(),
 	};
 	let mut ensured = std::collections::HashSet::new();
 

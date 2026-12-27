@@ -21,8 +21,10 @@ mod stop;
 pub(in super::super) use installed::{installed_units, unit_owner};
 
 use super::guards::emit_guards;
+use super::install::written_note;
 use super::paths::{config_home, unit_dir, unit_path};
-use super::systemctl::{checked, SystemCtl};
+use super::support::{has_systemd, require_systemd};
+use super::systemctl::{checked, reload, SystemCtl};
 
 /// `${XDG_CONFIG_HOME:-~/.config}/containers/systemd/`, where Quadlet reads a
 /// user's units from. The same directory `generate quadlet` documents.
@@ -183,6 +185,7 @@ pub fn install_quadlet<S: SystemCtl>(
 	no_start: bool,
 	dry_run: bool,
 ) -> crate::Result<()> {
+	require_systemd(sc)?;
 	// Refuse to stack on top of a service-mode unit for the same project: both
 	// would bring the same stack up at boot.
 	let service = unit_path(project);
@@ -277,8 +280,10 @@ pub fn install_quadlet<S: SystemCtl>(
 	for path in written.iter().chain(&written_drop_ins) {
 		crate::ui::errln!("podup: wrote {}", path.display())?;
 	}
+	let all_written: Vec<PathBuf> = written.iter().chain(&written_drop_ins).cloned().collect();
 	// Load protection for existing services before any obsolete service is stopped.
-	checked(sc.systemctl(&["daemon-reload"]), "daemon-reload")?;
+	checked(sc.systemctl(&["daemon-reload"]), "daemon-reload")
+		.map_err(|e| written_note(e, &all_written))?;
 
 	// The units of the services the compose file no longer has are retired
 	// here, so a re-install leaves no unit behind that would start a
@@ -293,7 +298,8 @@ pub fn install_quadlet<S: SystemCtl>(
 		})
 		.cloned()
 		.collect();
-	retire_obsolete_units(sc, project, &obsolete, &result.units, &drop_ins)?;
+	retire_obsolete_units(sc, project, &obsolete, &result.units, &drop_ins)
+		.map_err(|e| written_note(e, &all_written))?;
 
 	// Build the images before the container services start. Building is not
 	// "starting the stack": `--no-start` still does it, because without it the
@@ -316,7 +322,8 @@ pub fn install_quadlet<S: SystemCtl>(
 		checked(
 			sc.systemctl(&build_args),
 			&format!("restart {}", build_services.join(" ")),
-		)?;
+		)
+		.map_err(|e| written_note(e, &all_written))?;
 		crate::ui::errln!(
 			"podup: built {} image(s) for '{project}'",
 			build_services.len()
@@ -339,7 +346,8 @@ pub fn install_quadlet<S: SystemCtl>(
 		checked(
 			sc.systemctl(&args),
 			&format!("start {}", services.join(" ")),
-		)?;
+		)
+		.map_err(|e| written_note(e, &all_written))?;
 		crate::ui::errln!(
 			"podup: started {} container service(s) for '{project}'",
 			services.len()
@@ -353,8 +361,13 @@ pub fn install_quadlet<S: SystemCtl>(
 /// service that was never started, or a file already gone, is not an error.
 ///
 /// A failed stop or cleanup retains the units and their protection for retry.
+/// On a host without systemd nothing is stopped or reloaded: the units are removed.
 pub fn uninstall_quadlet<S: SystemCtl>(sc: &S, project: &str) -> crate::Result<()> {
 	let units = installed_units(project)?;
+	if !has_systemd(sc) {
+		crate::ui::errln!("podup: no systemd on this host, so no service had to be stopped")?;
+		return remove_units(project, &units);
+	}
 	let protection = drop_ins::existing(project, &units)?;
 	drop_ins::check(project, &protection)?;
 	drop_ins::write(&protection)?;
@@ -377,8 +390,15 @@ pub fn uninstall_quadlet<S: SystemCtl>(sc: &S, project: &str) -> crate::Result<(
 	if let Some(e) = first_err {
 		return Err(e);
 	}
+	remove_units(project, &units)?;
+	reload(sc)
+}
+
+/// Remove the unit files in `units` and the owned drop-in of each container and pod
+/// service among them. Says so when there was nothing to remove.
+fn remove_units(project: &str, units: &[PathBuf]) -> crate::Result<()> {
 	let mut removed = 0usize;
-	for path in &units {
+	for path in units {
 		std::fs::remove_file(path).map_err(|e| drop_ins::cannot("remove", path, e))?;
 		crate::ui::errln!("podup: removed {}", path.display())?;
 		removed += 1;
@@ -393,7 +413,6 @@ pub fn uninstall_quadlet<S: SystemCtl>(sc: &S, project: &str) -> crate::Result<(
 	if removed == 0 {
 		crate::ui::errln!("podup: no quadlet autostart units for '{project}' (already removed)")?;
 	}
-	checked(sc.systemctl(&["daemon-reload"]), "daemon-reload")?;
 	Ok(())
 }
 
@@ -413,6 +432,7 @@ pub fn rebuild_quadlet<S: SystemCtl>(
 	project: &str,
 	service: Option<&str>,
 ) -> crate::Result<()> {
+	require_systemd(sc)?;
 	let prefix = format!("{project}-");
 	let builds: Vec<String> = installed_units(project)?
 		.iter()

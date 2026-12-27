@@ -32,6 +32,47 @@ struct Host {
 	cgroup_version: String,
 	#[serde(rename = "cgroupControllers", default)]
 	cgroup_controllers: Vec<String>,
+	#[serde(default)]
+	security: Security,
+	#[serde(rename = "idMappings", default)]
+	id_mappings: IdMappings,
+}
+
+#[derive(Deserialize, Default, Clone)]
+struct Security {
+	#[serde(default)]
+	rootless: bool,
+}
+
+#[derive(Deserialize, Default, Clone)]
+struct IdMappings {
+	#[serde(default)]
+	uidmap: Vec<IdRange>,
+	#[serde(default)]
+	gidmap: Vec<IdRange>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+struct IdRange {
+	#[serde(default)]
+	size: u64,
+}
+
+impl Info {
+	/// Whether the daemon runs rootless.
+	pub(in crate::backends::engine) fn rootless(&self) -> bool {
+		self.host.security.rootless
+	}
+
+	/// The number of IDs the host's user namespace range offers beyond the
+	/// first, root, entry: the smaller of the UID and GID totals.
+	pub(in crate::backends::engine) fn unused_id_total(&self) -> u64 {
+		let total = |map: &[IdRange]| {
+			let sum: u64 = map.iter().map(|range| range.size).sum();
+			sum.saturating_sub(map.first().map_or(0, |range| range.size))
+		};
+		total(&self.host.id_mappings.uidmap).min(total(&self.host.id_mappings.gidmap))
+	}
 }
 
 /// The cgroup facts the daemon reports about its host.

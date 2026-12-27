@@ -101,6 +101,11 @@ fn ensure_bind_source(abs: &str) -> BindSource {
 /// without a word. An absolute source is written on purpose and stays quiet.
 fn create_bind_source(src: &str, base_dir: &Path) {
 	let abs = crate::engine::container::resolve_bind_source(src, base_dir);
+	if !crate::host_path::is_host_path(&abs, crate::host_path::PathStyle::host()) {
+		// A path inside the Podman machine is not on this computer's disk, so
+		// there is no folder here for podup to create.
+		return;
+	}
 	match ensure_bind_source(&abs) {
 		BindSource::Failed(msg) => tracing::warn!("{msg}"),
 		BindSource::Created if !Path::new(src).is_absolute() => {

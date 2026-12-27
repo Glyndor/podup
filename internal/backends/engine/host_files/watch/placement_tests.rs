@@ -403,6 +403,7 @@ async fn an_event_reached_through_a_link_in_the_rule_dispatches_nothing() {
 		mounts: Arc::new(Vec::new()),
 		shape: RuleShape::Directory,
 		uploads: Arc::new(std::sync::Mutex::new(Uploads::default())),
+		refused_removals: Default::default(),
 	}];
 	let mut state = WatchState {
 		ensured: HashSet::new(),

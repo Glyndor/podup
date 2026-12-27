@@ -3,7 +3,7 @@
 // itself. The opt-out is scoped to this test file.
 #![allow(unsafe_code)]
 
-use super::{read_capped_from, read_capped_with, read_to_string_capped_with};
+use super::{document_text, read_capped_from, read_capped_with, read_to_string_capped_with};
 
 #[test]
 fn read_capped_from_reads_within_limit() {
@@ -139,4 +139,16 @@ fn read_with_mode_returns_the_read_and_write_bits_of_the_file_it_read() {
 		assert_eq!(mode, want, "host mode {host:o}");
 	}
 	assert!(super::read_capped_with_mode(dir.path().join("missing"), 1024).is_err());
+}
+
+/// A UTF-16 document on standard input (`-f -`) is decoded like a file: the
+/// same bytes give the same text.
+#[test]
+fn a_utf16_document_on_standard_input_is_decoded() {
+	let text = "services:\n  web:\n    image: alpine\n";
+	let mut bytes = vec![0xFF, 0xFE];
+	for unit in text.encode_utf16() {
+		bytes.extend_from_slice(&unit.to_le_bytes());
+	}
+	assert_eq!(document_text(bytes, "standard input").unwrap(), text);
 }

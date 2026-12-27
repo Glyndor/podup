@@ -17,7 +17,7 @@ pub(super) mod detect;
 pub(super) mod files;
 pub(super) mod options;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::guards::emit_guards;
 use super::paths::{unit_dir, unit_file_name, unit_path};
@@ -27,7 +27,8 @@ use super::service::{
 	update_timer_file_name,
 };
 use super::start::{render_start_unit, validate_start_unit_opts, StartUnitOpts};
-use super::systemctl::{checked, SystemCtl};
+use super::support::{has_systemd, require_systemd};
+use super::systemctl::{checked, reload, SystemCtl};
 use super::unit_files::owner::{legacy_role, owner_of_file, Role};
 use options::InstallOptions;
 
@@ -39,6 +40,7 @@ use options::InstallOptions;
 /// `<unit>.update.timer` (the schedule that fires it). Removal takes all
 /// three down together, see [`uninstall`].
 pub fn install<S: SystemCtl>(sc: &S, opts: &InstallOptions) -> crate::Result<()> {
+	require_systemd(sc)?;
 	let project = &opts.unit.project;
 	// The destinations are checked before anything is read or written: a unit
 	// at a symbolic link is refused here rather than read through, and a
@@ -93,6 +95,7 @@ pub fn install_start<S: SystemCtl>(
 	dry_run: bool,
 	no_start: bool,
 ) -> crate::Result<()> {
+	require_systemd(sc)?;
 	let project = &opts.project;
 	// The destination is checked before anything is read or written: a unit
 	// at a symbolic link is refused here rather than read through.
@@ -141,14 +144,17 @@ fn place_unit<S: SystemCtl>(
 		.map_err(|e| ComposeError::Autostart(format!("cannot write {}: {e}", path.display())))?;
 	crate::ui::errln!("podup: wrote {}", path.display())?;
 
-	checked(sc.systemctl(&["daemon-reload"]), "daemon-reload")?;
+	let written = [path.clone()];
+	checked(sc.systemctl(&["daemon-reload"]), "daemon-reload")
+		.map_err(|e| written_note(e, &written))?;
 	if no_start {
 		crate::ui::errln!("podup: installed {unit_name} (not enabled; --no-start)")?;
 	} else {
 		checked(
 			sc.systemctl(&["enable", "--now", &unit_name]),
 			&format!("enable --now {unit_name}"),
-		)?;
+		)
+		.map_err(|e| written_note(e, &written))?;
 		crate::ui::errln!("podup: enabled and started {unit_name}")?;
 	}
 	Ok(())
@@ -202,18 +208,21 @@ fn place_update_units<S: SystemCtl>(
 		ComposeError::Autostart(format!("cannot write {}: {e}", timer_path.display()))
 	})?;
 	crate::ui::errln!("podup: wrote {}", timer_path.display())?;
+	let written = [service_path.clone(), timer_path.clone()];
 
 	// The pair an older release wrote under the legacy names is retired here,
 	// so the timer that used to fire `up -d` against the default socket and
 	// the default project directory does not keep firing beside the new one.
-	retire_legacy_update_units(sc, project)?;
+	retire_legacy_update_units(sc, project).map_err(|e| written_note(e, &written))?;
 
-	checked(sc.systemctl(&["daemon-reload"]), "daemon-reload")?;
+	checked(sc.systemctl(&["daemon-reload"]), "daemon-reload")
+		.map_err(|e| written_note(e, &written))?;
 	if !no_start {
 		checked(
 			sc.systemctl(&["enable", "--now", &timer_name]),
 			&format!("enable --now {timer_name}"),
-		)?;
+		)
+		.map_err(|e| written_note(e, &written))?;
 		crate::ui::errln!("podup: enabled and started {timer_name}")?;
 	} else {
 		crate::ui::errln!(
@@ -221,6 +230,21 @@ fn place_update_units<S: SystemCtl>(
 		)?;
 	}
 	Ok(())
+}
+
+/// Name the files an install already wrote when a later step fails, and the command
+/// that removes them, so the failure does not leave units on disk without a way out.
+pub(super) fn written_note(e: ComposeError, written: &[PathBuf]) -> ComposeError {
+	match e {
+		ComposeError::Autostart(msg) if !written.is_empty() => {
+			let files: Vec<String> = written.iter().map(|p| p.display().to_string()).collect();
+			ComposeError::Autostart(format!(
+				"{msg}; the files already written are {}; `podup autostart uninstall` removes them",
+				files.join(", ")
+			))
+		}
+		other => other,
+	}
 }
 
 /// Refuse to write a unit over a file that belongs to another project.
@@ -289,6 +313,9 @@ fn retire_legacy_update_units<S: SystemCtl>(sc: &S, project: &str) -> crate::Res
 /// "I could not ask" is to attempt the disable anyway and let `checked` report
 /// whatever happens, never to assume there is nothing to do.
 fn unit_is_known<S: SystemCtl>(sc: &S, unit: &str) -> bool {
+	if !has_systemd(sc) {
+		return false;
+	}
 	sc.systemctl(&["is-active", "--quiet", unit])
 		.map(|o| o.status.code() != Some(4))
 		.unwrap_or(true)
@@ -309,6 +336,9 @@ fn unit_is_known<S: SystemCtl>(sc: &S, unit: &str) -> bool {
 pub fn uninstall<S: SystemCtl>(sc: &S, project: &str) -> crate::Result<()> {
 	let unit_name = unit_file_name(project);
 	let path = unit_path(project);
+	if !has_systemd(sc) {
+		crate::ui::errln!("podup: no systemd on this host, so no service had to be stopped")?;
+	}
 
 	// Disable whenever systemd knows the unit, whether or not its file is still
 	// there. `disable --now` is idempotent across every state it can be in
@@ -374,6 +404,5 @@ pub fn uninstall<S: SystemCtl>(sc: &S, project: &str) -> crate::Result<()> {
 	// this project's uninstall.
 	retire_legacy_update_units(sc, project)?;
 
-	checked(sc.systemctl(&["daemon-reload"]), "daemon-reload")?;
-	Ok(())
+	reload(sc)
 }

@@ -1,5 +1,8 @@
 use std::path::Path;
 
+use super::{is_overwritten, removal_for, undo_message, Removal};
+use crate::error::ComposeError;
+
 /// Build an uncompressed tar archive with a single entry at `path`. The name
 /// is written straight into the GNU header so a hostile `..` path can be
 /// forged (the safe `set_path`/`append_data` helpers reject `..`).
@@ -305,4 +308,56 @@ fn absolute_entry_name_cannot_chmod_a_file_outside_the_destination() {
 		"a file outside the destination must keep its mode: dst.join(absolute) discards the base"
 	);
 	assert_eq!(std::fs::read(&victim).expect("read"), b"private");
+}
+
+/// A symbolic link to a directory is removed with `remove_dir`: on Windows
+/// `remove_file` refuses it, and a copy that created one could not undo itself.
+#[test]
+fn a_symbolic_link_to_a_directory_is_removed_as_a_directory() {
+	assert_eq!(removal_for(false, true, true), Removal::Dir);
+	assert_eq!(removal_for(true, false, false), Removal::Dir);
+}
+
+/// A file and a symbolic link to a file are removed with `remove_file`, and a
+/// link whose target is missing too.
+#[test]
+fn a_file_or_a_link_to_a_file_is_removed_as_a_file() {
+	assert_eq!(removal_for(false, false, false), Removal::File);
+	assert_eq!(removal_for(false, true, false), Removal::File);
+}
+
+/// The message of a failed copy names the existing files it overwrote and says
+/// they are not restored, and does not claim that everything written was removed.
+#[test]
+fn the_failure_names_the_files_it_overwrote() {
+	let error = ComposeError::Copy("cp error: boom".into());
+	let text = undo_message(error, &[], &["/d/a.txt".to_string()]).to_string();
+	assert!(text.contains("/d/a.txt"), "{text}");
+	assert!(text.contains("overwritten and are not restored"), "{text}");
+	assert!(
+		!text.contains("the entries written before it were removed"),
+		"{text}"
+	);
+}
+
+/// With nothing overwritten, the failure keeps saying that the entries written
+/// before it were removed.
+#[test]
+fn the_failure_says_the_written_entries_were_removed_when_nothing_was_overwritten() {
+	let error = ComposeError::Copy("cp error: boom".into());
+	let text = undo_message(error, &[], &[]).to_string();
+	assert!(
+		text.contains("the entries written before it were removed"),
+		"{text}"
+	);
+}
+
+/// An entry replaces an existing file only when that file is not a directory
+/// and the entry is not one either.
+#[test]
+fn an_entry_overwrites_only_an_existing_file() {
+	assert!(is_overwritten(Some(false), false));
+	assert!(!is_overwritten(Some(true), false));
+	assert!(!is_overwritten(Some(false), true));
+	assert!(!is_overwritten(None, false));
 }

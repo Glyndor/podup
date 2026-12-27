@@ -59,6 +59,7 @@ pub(in crate::backends::engine::host_files::copy) fn extract_archive(
 	// the "not an existing directory" branch below.
 	if let Ok(meta) = destination_metadata(dst) {
 		if meta.is_dir() {
+			super::windows_names::check_archive(tar_bytes, cfg!(windows))?;
 			return extract_tar_guarded(tar_bytes, dst);
 		}
 	}
@@ -106,6 +107,7 @@ pub(in crate::backends::engine::host_files::copy) fn extract_archive(
 	// source's contents in. The libpod archive is tarred under the source's
 	// basename, so extract through the zip-slip guard, then collapse that single
 	// wrapper level to leave the contents directly under `dst`.
+	super::windows_names::check_archive(tar_bytes, cfg!(windows))?;
 	std::fs::create_dir_all(dst).map_err(ComposeError::Io)?;
 	extract_tar_guarded(tar_bytes, dst)?;
 	flatten_single_wrapper_dir(dst)
@@ -220,10 +222,37 @@ fn unpacked_path(dst_dir: &Path, rel: &Path) -> Option<std::path::PathBuf> {
 /// `crate::fuzz_api`.
 #[cfg(not(unix))]
 pub fn extract_tar_guarded<R: std::io::Read>(src: R, dst_dir: &Path) -> Result<()> {
+	let mut created = Vec::new();
+	let mut overwritten = Vec::new();
+	extract_entries(src, dst_dir, &mut created, &mut overwritten)
+		.map_err(|error| undo_created(&created, &overwritten, error))
+}
+
+/// Unpack every entry of `src` under `dst_dir`. Each path this makes that did
+/// not exist before is pushed to `created`, parents before children, so that a
+/// failure can take them back out. An existing file that a non-directory entry
+/// replaces is pushed to `overwritten`: undo cannot restore it.
+#[cfg(not(unix))]
+fn extract_entries<R: std::io::Read>(
+	src: R,
+	dst_dir: &Path,
+	created: &mut Vec<std::path::PathBuf>,
+	overwritten: &mut Vec<std::path::PathBuf>,
+) -> Result<()> {
 	let mut archive = tar::Archive::new(src);
+	let mut names = super::windows_names::NameCheck::new(cfg!(windows));
 	for entry in archive.entries().map_err(ComposeError::Io)? {
 		let mut entry = entry.map_err(ComposeError::Io)?;
-		let rel = entry.path().map(|p| p.into_owned()).ok();
+		let path = entry.path().map_err(ComposeError::Io)?;
+		names.check(&path).map_err(ComposeError::Copy)?;
+		let rel = path.into_owned();
+		note_missing(dst_dir, &rel, created);
+		let entry_is_dir = entry.header().entry_type().is_dir();
+		let target = dst_dir.join(&rel);
+		let existing = target.symlink_metadata().ok().map(|m| m.is_dir());
+		if is_overwritten(existing, entry_is_dir) {
+			overwritten.push(target);
+		}
 		let mode = entry.header().mode().ok();
 		if !entry.unpack_in(dst_dir).map_err(ComposeError::Io)? {
 			let p = entry
@@ -234,17 +263,132 @@ pub fn extract_tar_guarded<R: std::io::Read>(src: R, dst_dir: &Path) -> Result<(
 				"cp: refusing archive entry that escapes destination: {p}"
 			)));
 		}
-		match (rel, mode) {
-			(Some(rel), Some(mode)) => match unpacked_path(dst_dir, &rel) {
+		match mode {
+			Some(mode) => match unpacked_path(dst_dir, &rel) {
 				Some(path) => sanitize_extracted_mode(&path, mode),
 				None => {
 					tracing::warn!("cp: entry with no usable path component; mode not sanitized")
 				}
 			},
-			_ => tracing::warn!("cp: unreadable entry path or mode; mode not sanitized"),
+			None => tracing::warn!("cp: unreadable entry mode; mode not sanitized"),
 		}
 	}
 	Ok(())
+}
+
+/// Whether an entry replaces an existing file. `existing` is `Some(is_dir)` for
+/// a path that is on disk, and `None` for one that is not.
+#[cfg(any(not(unix), test))]
+pub(super) const fn is_overwritten(existing: Option<bool>, entry_is_dir: bool) -> bool {
+	matches!(existing, Some(false)) && !entry_is_dir
+}
+
+/// Record the parents of `rel` under `dst_dir`, and `rel` itself, that are not
+/// on disk yet.
+#[cfg(not(unix))]
+fn note_missing(dst_dir: &Path, rel: &Path, created: &mut Vec<std::path::PathBuf>) {
+	let mut path = dst_dir.to_path_buf();
+	for component in rel.components() {
+		if let std::path::Component::Normal(part) = component {
+			path.push(part);
+			if path.symlink_metadata().is_err() {
+				created.push(path.clone());
+			}
+		}
+	}
+}
+
+/// How a path this copy created is taken back out. On Windows a symbolic link to
+/// a directory is removed only by `remove_dir`, so it is a directory here.
+#[cfg(any(not(unix), test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Removal {
+	/// Removed with `remove_dir`.
+	Dir,
+	/// Removed with `remove_file`.
+	File,
+}
+
+/// How to remove a path: `is_dir` and `is_symlink` describe the path itself,
+/// `target_is_dir` what a symbolic link points at.
+#[cfg(any(not(unix), test))]
+pub(super) const fn removal_for(is_dir: bool, is_symlink: bool, target_is_dir: bool) -> Removal {
+	if is_dir || (is_symlink && target_is_dir) {
+		Removal::Dir
+	} else {
+		Removal::File
+	}
+}
+
+/// The error an extraction reports once undo ran: what it created and could not
+/// remove (`left`), and what it overwrote and cannot restore (`overwritten`).
+#[cfg(any(not(unix), test))]
+pub(super) fn undo_message(
+	error: ComposeError,
+	left: &[String],
+	overwritten: &[String],
+) -> ComposeError {
+	if left.is_empty() && overwritten.is_empty() {
+		return match error {
+			ComposeError::Copy(text) => ComposeError::Copy(format!(
+				"{text}; the entries written before it were removed"
+			)),
+			error => error,
+		};
+	}
+	let text = if left.is_empty() {
+		let shown = match error {
+			ComposeError::Copy(text) => text,
+			other => other.to_string(),
+		};
+		format!("{shown}; the entries it created were removed")
+	} else {
+		format!(
+			"cp: {error}; these entries written by this copy could not be removed: {}",
+			left.join(", ")
+		)
+	};
+	if overwritten.is_empty() {
+		ComposeError::Copy(text)
+	} else {
+		ComposeError::Copy(format!(
+			"{text}; these existing files were overwritten and are not restored: {}",
+			overwritten.join(", ")
+		))
+	}
+}
+
+/// Remove what an extraction created before it failed, children first, and
+/// name what it overwrote, which undo cannot restore.
+#[cfg(not(unix))]
+fn undo_created(
+	created: &[std::path::PathBuf],
+	overwritten: &[std::path::PathBuf],
+	error: ComposeError,
+) -> ComposeError {
+	let left: Vec<String> = created
+		.iter()
+		.rev()
+		.filter(|path| {
+			let removed = match std::fs::symlink_metadata(path) {
+				Ok(meta) => {
+					let target_is_dir = path.metadata().is_ok_and(|m| m.is_dir());
+					match removal_for(meta.is_dir(), meta.file_type().is_symlink(), target_is_dir) {
+						Removal::Dir => std::fs::remove_dir(path),
+						Removal::File => std::fs::remove_file(path),
+					}
+				}
+				Err(_) => Ok(()),
+			};
+			removed.is_err() && path.symlink_metadata().is_ok()
+		})
+		.map(|path| path.display().to_string())
+		.collect();
+	let overwritten: Vec<String> = overwritten
+		.iter()
+		.map(|p| p.display().to_string())
+		.collect();
+	undo_message(error, &left, &overwritten)
 }
 
 /// Write the single regular-file entry of `tar_bytes` to exactly `dst`,

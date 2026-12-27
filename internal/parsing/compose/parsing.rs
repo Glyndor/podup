@@ -20,7 +20,7 @@ pub(super) fn dir_of(path: &Path) -> PathBuf {
 	if is_stdin(path) {
 		return std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 	}
-	let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+	let abs = crate::host_path::shown_path(path);
 	abs.parent().unwrap_or(Path::new(".")).to_path_buf()
 }
 
@@ -53,7 +53,7 @@ pub fn parse_file_with_env_files_interp(
 	// this was done in two places, the second of which silently skipped
 	// stdin and let a `cat typo.yaml | podup config -f -` lose its warning.
 	let stdin = if is_stdin(path) {
-		Some(crate::filesystem::read_stdin_to_string_capped().map_err(ComposeError::Io)?)
+		Some(crate::filesystem::read_document_stdin().map_err(ComposeError::Io)?)
 	} else {
 		None
 	};
@@ -96,7 +96,7 @@ pub(crate) fn parse_file_with_env_files_interp_with_stdin(
 	let (abs, dir) = if is_stdin(path) {
 		(PathBuf::from("-"), dir_of(path))
 	} else {
-		let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+		let abs = crate::host_path::shown_path(path);
 		let dir = abs.parent().unwrap_or(Path::new(".")).to_path_buf();
 		(abs, dir)
 	};
@@ -206,7 +206,7 @@ pub fn parse_files_with_project_in(
 	// a piped file with a typo would lose its warning because the
 	// diagnostic path re-reads from disk and stdin cannot be re-read.
 	let stdin = if paths.iter().any(|p| is_stdin(p)) {
-		Some(crate::filesystem::read_stdin_to_string_capped().map_err(ComposeError::Io)?)
+		Some(crate::filesystem::read_document_stdin().map_err(ComposeError::Io)?)
 	} else {
 		None
 	};
@@ -312,9 +312,9 @@ pub(super) fn interpolated_yaml_text(
 	interpolate: bool,
 	project_dir: Option<&Path>,
 ) -> Result<String> {
-	let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+	let abs = crate::host_path::shown_path(path);
 	let dir = abs.parent().unwrap_or(Path::new(".")).to_path_buf();
-	let content = crate::filesystem::read_to_string_capped(&abs).map_err(|e| {
+	let content = crate::filesystem::read_document_capped(&abs).map_err(|e| {
 		if e.kind() == std::io::ErrorKind::NotFound {
 			ComposeError::FileNotFound(abs.display().to_string())
 		} else {
@@ -488,11 +488,19 @@ pub(super) fn merge_override(
 /// `extends: { file: ... }` and `include:` directives are not resolved;
 /// use [`parse_file_with_env_files`] for that.
 pub fn parse_str(content: &str) -> Result<ComposeFile> {
+	parse_str_in(content, Path::new("."))
+}
+
+/// [`parse_str`] with the `.env` read from `dir` rather than the working
+/// directory. The document does not name that file, so a `.env` that cannot be
+/// read is left out, as it was before 8.0.0; a command that loads a compose file
+/// still refuses one (see `docs/docker-migration.md`).
+pub(crate) fn parse_str_in(content: &str, dir: &Path) -> Result<ComposeFile> {
 	// A document of its own: it counts against a budget of its own, not against
 	// a project that happens to be loading on this thread when a callback calls
 	// this.
 	let _budget = substitute::project_budget::Scope::open();
-	let vars = substitute::build_vars(Path::new("."));
+	let vars = substitute::build_vars(dir);
 	let mut file = merge::deserialize_with_merge_interp(content, Some(&vars))?;
 	jobs::check_structure(&file)?;
 	extends::resolve_extends_same_file(&mut file)?;
@@ -537,10 +545,10 @@ pub(crate) fn parse_file_inner_with_stdin(
 	let content = if is_stdin(path) {
 		match stdin_content {
 			Some(c) => c.to_string(),
-			None => crate::filesystem::read_stdin_to_string_capped().map_err(ComposeError::Io)?,
+			None => crate::filesystem::read_document_stdin().map_err(ComposeError::Io)?,
 		}
 	} else {
-		crate::filesystem::read_to_string_capped(path).map_err(|e| {
+		crate::filesystem::read_document_capped(path).map_err(|e| {
 			if e.kind() == std::io::ErrorKind::NotFound {
 				ComposeError::FileNotFound(path.display().to_string())
 			} else {

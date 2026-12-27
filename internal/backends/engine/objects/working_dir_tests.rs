@@ -1,6 +1,7 @@
 //! The project directory is recorded on what podup creates, and a project
 //! used from another directory is reported.
 
+use super::same_dir;
 use std::sync::{Arc, Mutex};
 
 use crate::engine::fake_podman;
@@ -234,4 +235,24 @@ async fn directories_that_are_not_utf8_keep_distinct_labels() {
 	let lb = Engine::with_base_dir(fake.client(), "proj".into(), b).working_dir_label();
 	assert_ne!(la, lb);
 	assert!(la.ends_with("\\xff") && lb.ends_with("\\xfe"), "{la} {lb}");
+}
+
+#[test]
+fn a_label_in_the_verbatim_form_names_the_same_directory() {
+	use crate::host_path::PathStyle;
+	assert!(same_dir(
+		r"\\?\C:\work\app",
+		r"C:\work\app",
+		PathStyle::Windows
+	));
+	assert!(!same_dir(
+		r"\\?\C:\work\app",
+		r"C:\work\other",
+		PathStyle::Windows
+	));
+	assert!(!same_dir(
+		r"\\?\C:\work\app",
+		r"C:\work\app",
+		PathStyle::Posix
+	));
 }

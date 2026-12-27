@@ -318,11 +318,8 @@ fn restart_requested(info: &ContainerInspect) -> bool {
 		.as_ref()
 		.and_then(|host| host.restart_policy.as_ref())
 		.and_then(|policy| policy.name.as_deref());
-	match policy {
-		Some("always" | "unless-stopped") => true,
-		Some("on-failure") => info.state.as_ref().and_then(|s| s.exit_code).unwrap_or(0) != 0,
-		_ => false,
-	}
+	let exit_code = info.state.as_ref().and_then(|s| s.exit_code);
+	super::super::restart::policy_restarts(policy, exit_code)
 }
 
 /// The wall clock as an RFC 3339 stamp in UTC, with nanoseconds: the form

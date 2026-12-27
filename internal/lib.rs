@@ -53,7 +53,7 @@ pub(crate) use errors::error;
 #[doc(hidden)]
 pub use errors::service_hint;
 pub use input::env_file;
-pub(crate) use input::{dotenv, filesystem};
+pub(crate) use input::{dotenv, filesystem, host_path, text_encoding};
 pub use values::{ports, size};
 pub(crate) use values::{timestamp, units};
 
@@ -72,10 +72,10 @@ pub use engine::{
 	resolve_image_digests, resolve_network_name, retain_active_profiles,
 	retain_active_profiles_with_targets, retain_up_scope, surface_host_modes,
 	validate_stop_timeout, AttachOptions, AttachOutcome, AttachSummary, BuildOptions,
-	CommitOptions, ContainerSnapshot, CpOptions, Engine, EventsOptions, ExecOptions, ImagesOptions,
-	LogsDisplay, LogsOptions, LsOptions, ProjectLock, PsDisplayOptions, PsFilterOptions, PsOptions,
-	PullOptions, PushOptions, RunOptions, RunOverrides, StatsOptions, VolumesDisplayOptions,
-	VolumesOptions, DEFAULT_LOG_TAIL,
+	CommitOptions, ContainerSnapshot, CpOptions, Engine, EventsOptions, ExecOptions, ImageFormat,
+	ImagesOptions, LogsDisplay, LogsOptions, LsOptions, ProjectLock, PsDisplayOptions,
+	PsFilterOptions, PsOptions, PullOptions, PushOptions, RunOptions, RunOverrides, StatsOptions,
+	VolumesDisplayOptions, VolumesOptions, DEFAULT_LOG_TAIL,
 };
 /// The image reference a service runs: its `image:`, or for a build-only service
 /// the tag the build step gives it (`{project}-{service}:latest`).
@@ -203,6 +203,31 @@ pub fn effective_pids_limit(service: &crate::compose::types::Service) -> Option<
 #[doc(hidden)]
 pub fn resolve_bind_source(src: &str, base_dir: &std::path::Path) -> String {
 	crate::engine::container::resolve_bind_source(src, base_dir)
+}
+/// The length of the Windows drive prefix that opens a short-form volume entry
+/// (`C:` or `\\?\C:`), or 0. The engine and the binary's audit read entries
+/// through this one rule. Not a supported library interface.
+#[doc(hidden)]
+pub fn volume_drive_prefix_len(entry: &str) -> usize {
+	crate::host_path::volume_drive_len(entry)
+}
+/// The canonical path of `path` in the plain form podup shows and stores
+/// (`C:\work`, not the verbatim `\\?\C:\work`). Shared with the binary;
+/// not a supported library interface.
+#[doc(hidden)]
+pub fn shown_canonical(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+	crate::host_path::shown_canonical(path)
+}
+/// [`shown_canonical`], or the path as given when it cannot be canonicalized.
+#[doc(hidden)]
+pub fn shown_path(path: &std::path::Path) -> std::path::PathBuf {
+	crate::host_path::shown_path(path)
+}
+/// Whether `text` starts with a drive letter and its colon. Shared with the
+/// binary's audit; not a supported library interface.
+#[doc(hidden)]
+pub fn has_drive_letter(text: &str) -> bool {
+	crate::host_path::has_drive_letter(text)
 }
 /// Write the mode of every secret, config and tmpfs of a rendered `config`
 /// document as text with its leading zero (`"0644"`), the spelling that reads

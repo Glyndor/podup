@@ -75,6 +75,9 @@ pub enum ComposeError {
 	Include(String),
 	/// The `watch` command failed (filesystem watch or sync action).
 	Watch(String),
+	/// A command run in a watched container exited with a non-zero status: the
+	/// removal it was for was refused, not interrupted.
+	WatchExit(String),
 	/// A compose feature is recognized but unsupported on Podman/podup.
 	Unsupported(String),
 	/// Something the user wrote is not valid: a name that breaks the rules, a
@@ -374,7 +377,7 @@ impl fmt::Display for ComposeError {
 			Self::Copy(s) => write!(f, "cp error: {s}"),
 			Self::Extends(s) => write!(f, "extends error: {s}"),
 			Self::Include(s) => write!(f, "include error: {s}"),
-			Self::Watch(s) => write!(f, "watch error: {s}"),
+			Self::Watch(s) | Self::WatchExit(s) => write!(f, "watch error: {s}"),
 			Self::Unsupported(s) => write!(f, "unsupported feature: {s}"),
 			Self::Invalid(s) => write!(f, "{s}"),
 			Self::Job(s) => write!(f, "job error: {s}"),

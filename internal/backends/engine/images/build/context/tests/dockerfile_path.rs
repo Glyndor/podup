@@ -37,3 +37,42 @@ fn a_dockerfile_in_a_dot_folder_survives_a_blanket_ignore() {
 	);
 	assert!(!names.iter().any(|n| n == "docker/notes.txt"), "{names:?}");
 }
+
+/// A Dockerfile in a subfolder named as `sub/Dockerfile.dev` reaches the
+/// builder under a blanket ignore, and the rest of its folder does not.
+#[test]
+fn a_dockerfile_in_a_subfolder_survives_a_blanket_ignore() {
+	let dir = tempdir().unwrap();
+	fs::create_dir(dir.path().join("sub")).unwrap();
+	fs::write(dir.path().join("sub/Dockerfile.dev"), b"FROM alpine\n").unwrap();
+	fs::write(dir.path().join("sub/notes.txt"), b"notes").unwrap();
+	fs::write(dir.path().join(".dockerignore"), b"*\n").unwrap();
+
+	let bytes = build_context_tar(dir.path(), "sub/Dockerfile.dev", &[]).unwrap();
+	let names: Vec<String> = tar_entries(&bytes).into_iter().map(|(n, _, _)| n).collect();
+	assert!(
+		names.iter().any(|n| n == "sub/Dockerfile.dev"),
+		"the Dockerfile must reach the builder: {names:?}"
+	);
+	assert!(!names.iter().any(|n| n == "sub/notes.txt"), "{names:?}");
+}
+
+/// The same Dockerfile written with a backslash, as a Windows user writes it
+/// (`sub\Dockerfile.dev`), is found and sent under the same name.
+#[cfg(windows)]
+#[test]
+fn a_windows_dockerfile_written_with_a_backslash_reaches_the_builder() {
+	let dir = tempdir().unwrap();
+	fs::create_dir(dir.path().join("sub")).unwrap();
+	fs::write(dir.path().join("sub/Dockerfile.dev"), b"FROM alpine\n").unwrap();
+	fs::write(dir.path().join("sub/notes.txt"), b"notes").unwrap();
+	fs::write(dir.path().join(".dockerignore"), b"*\n").unwrap();
+
+	let bytes = build_context_tar(dir.path(), r"sub\Dockerfile.dev", &[]).unwrap();
+	let names: Vec<String> = tar_entries(&bytes).into_iter().map(|(n, _, _)| n).collect();
+	assert!(
+		names.iter().any(|n| n == "sub/Dockerfile.dev"),
+		"the Dockerfile must reach the builder: {names:?}"
+	);
+	assert!(!names.iter().any(|n| n == "sub/notes.txt"), "{names:?}");
+}
