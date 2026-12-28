@@ -4,4 +4,4 @@
 // by digest, because a tag can be moved. The digest is the one the image's
 // release workflow reports for the version it published. A new version of the
 // image is a new digest here.
-pub(super) const IMAGE: &str = "ghcr.io/glyndor/podup-ingress@sha256:9fc4125ae1f4b510fe974b9ec496df945eff88e9ff1d416ca8d6a122312f0aff";
+pub(super) const IMAGE: &str = "ghcr.io/glyndor/podup-ingress@sha256:56e8a203b24bf7ccf2800f8d4e67731746ec04e9699d2164b99cd43207c51c73";
