@@ -32,7 +32,11 @@ fn posted_restart(request: &str, name: &str) -> bool {
 /// no longer matches the declaration, and refuses everything else.
 #[cfg(unix)]
 fn stale_container_daemon(name: &'static str) -> fake_podman::FakePodman {
+	let started = std::sync::atomic::AtomicBool::new(false);
 	fake_podman::start(move |method, target| {
+		if let Some(answer) = crate::engine::fake_podman::proxy_answer(method, target, &started) {
+			return answer;
+		}
 		if method == "GET" && target.contains("/containers/json") {
 			(
 				200,
@@ -177,7 +181,11 @@ async fn egress_refuses_no_recreate_over_an_old_proxy_container() {
 /// every other call as the stale-container daemon does.
 #[cfg(unix)]
 fn current_container_daemon(name: &'static str, hash: String) -> fake_podman::FakePodman {
+	let started = std::sync::atomic::AtomicBool::new(false);
 	fake_podman::start(move |method, target| {
+		if let Some(answer) = crate::engine::fake_podman::proxy_answer(method, target, &started) {
+			return answer;
+		}
 		if method == "GET" && target.contains("/containers/json") {
 			(
 				200,
@@ -258,7 +266,11 @@ pub(super) fn listing_daemon(containers: Vec<(String, String)>) -> fake_podman::
 pub(super) fn listing_daemon_in_states(
 	containers: Vec<(String, String, String)>,
 ) -> fake_podman::FakePodman {
+	let started = std::sync::atomic::AtomicBool::new(false);
 	fake_podman::start(move |method, target| {
+		if let Some(answer) = crate::engine::fake_podman::proxy_answer(method, target, &started) {
+			return answer;
+		}
 		if method == "GET" && target.contains("/containers/json") {
 			let entries: Vec<String> = containers
 				.iter()

@@ -63,6 +63,67 @@ pub(in super::super) fn declared_list_keys(
 	out
 }
 
+/// A null declaration read from the raw document: the section its service or
+/// job is in, its name, and the index of the init step it is in when it is one
+/// (`None` for the service or job itself).
+struct NullDeclaration {
+	section: &'static str,
+	name: String,
+	step: Option<usize>,
+}
+
+/// The null declarations of the raw document. The typed field cannot tell an
+/// absent key from a key whose value is null, and a null declaration is still a
+/// declaration: it asks for a filter whose policy podup cannot read, so it must
+/// be refused rather than read as "no filter".
+///
+/// Any tag over a null is a declaration, except `!reset`: that is the operator
+/// asking for the key to be removed.
+fn null_ingress_declarations(raw: &serde_yaml::Value) -> Vec<NullDeclaration> {
+	fn is_null(fields: &serde_yaml::Mapping) -> bool {
+		match fields.get("x-podup-ingress") {
+			Some(serde_yaml::Value::Null) => true,
+			Some(serde_yaml::Value::Tagged(tagged)) => {
+				tagged.tag != "!reset" && tagged.value.is_null()
+			}
+			_ => false,
+		}
+	}
+	let mut out = Vec::new();
+	for section in ["services", "jobs"] {
+		let Some(entries) = raw.get(section).and_then(serde_yaml::Value::as_mapping) else {
+			continue;
+		};
+		for (name, entry) in entries {
+			let (Some(name), Some(fields)) = (name.as_str(), entry.as_mapping()) else {
+				continue;
+			};
+			if is_null(fields) {
+				out.push(NullDeclaration {
+					section,
+					name: name.to_string(),
+					step: None,
+				});
+			}
+			let steps = fields
+				.get("pre_start")
+				.and_then(serde_yaml::Value::as_sequence)
+				.into_iter()
+				.flatten();
+			for (index, step) in steps.enumerate() {
+				if step.as_mapping().is_some_and(is_null) {
+					out.push(NullDeclaration {
+						section,
+						name: name.to_string(),
+						step: Some(index),
+					});
+				}
+			}
+		}
+	}
+	out
+}
+
 /// Parse `content` into a [`ComposeFile`], optionally interpolating `${VAR}`
 /// references at the scalar level once the YAML document has been parsed.
 ///
@@ -89,6 +150,10 @@ pub(in super::super) fn deserialize_with_merge_interp(
 	let umask_resets = super::super::tags::umask_resets(&value);
 	super::super::tags::drop_entry_resets(&mut value);
 	super::super::nested_resets::drop_nested_resets(&mut value);
+	// Read after the removals above, so every declaration recorded belongs to an
+	// entry the typed model will hold, and before the tags are stripped, so a
+	// `!reset` on the key is still a tag here.
+	let null_ingress = null_ingress_declarations(&value);
 	super::super::tags::strip(&mut value);
 	super::super::types::service::umask::apply_resets(&mut value, &umask_resets);
 	super::super::types::service::umask::validate(&value)?;
@@ -112,6 +177,34 @@ pub(in super::super) fn deserialize_with_merge_interp(
 	for (name, job) in &mut file.jobs {
 		if let Some(keys) = declared_keys.get(name) {
 			job.service.declared_keys = keys.clone();
+		}
+	}
+	// Each recorded declaration is placed on the typed element it was read from,
+	// by section and name, and a declaration that finds no element refuses the
+	// file rather than being dropped.
+	for declaration in null_ingress {
+		let service = match declaration.section {
+			"services" => file.services.get_mut(&declaration.name),
+			_ => file
+				.jobs
+				.get_mut(&declaration.name)
+				.map(|job| &mut job.service),
+		};
+		let Some(service) = service else {
+			return Err(crate::compose::ingress::validate::null_declaration(
+				&declaration.name,
+			));
+		};
+		match declaration.step {
+			None => service.ingress_declared = true,
+			Some(index) => {
+				let Some(step) = service.pre_start.get_mut(index) else {
+					return Err(crate::compose::ingress::validate::null_declaration(
+						&declaration.name,
+					));
+				};
+				step.ingress_declared = true;
+			}
 		}
 	}
 	for (name, service) in &mut file.services {

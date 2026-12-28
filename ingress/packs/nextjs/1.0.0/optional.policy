@@ -27,3 +27,9 @@ deny next.no-chunked-rewrite method=DELETE,OPTIONS chunked prefix=/api/
 # a segment, such as a literal Next.js route name like /[slug], is refused. Change: copy it only when no request for the
 # application names a bracketed segment.
 deny next.path-placeholder segment-prefix=[ segment-suffix=]
+# Refuses a request that repeats a query parameter name, such as ?tag=a&tag=b. Cost: an array parameter that the
+# application repeats by design is refused. Change: copy this rule only when the application reads one value per name.
+deny next.unique-query repeated-query
+# Refuses HEAD on a streaming route. Example value: replace /stream/ with the prefix of the routes the application
+# streams. Cost: a HEAD request for those routes is refused. Change: copy this rule only for the routes that stream.
+deny next.no-head-streaming method=HEAD prefix=/stream/

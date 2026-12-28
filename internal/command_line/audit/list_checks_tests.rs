@@ -57,6 +57,7 @@ const EXPECTED_ID_SEVERITIES: &[(&str, Severity)] = &[
 	("host_namespace", Severity::Critical),
 	("mount_missing_hardening", Severity::Low),
 	("network_not_internal", Severity::Medium),
+	("nextjs_without_ingress_filter", Severity::Low),
 	("no_cap_drop_all", Severity::High),
 	("no_cpu_limit", Severity::Low),
 	("no_health_action", Severity::Low),
@@ -199,8 +200,25 @@ fn check_registry_contains_an_entry_for_every_finding_id_the_audit_emits() {
 	// half of the drift contract would slip past (`#1881`).
 	let file = parse_str(DIRTY_COMPOSE).expect("dirty compose parses");
 	let report = audit_file(&file, ALL_OPT_IN);
+	// `nextjs_without_ingress_filter` reads the build context from disk, and
+	// `audit_file` uses a directory that does not exist, so it is fired by a
+	// second pass over a temporary project that lists `next`.
+	let project = tempfile::tempdir().expect("temporary project directory");
+	std::fs::write(
+		project.path().join("package.json"),
+		r#"{"dependencies":{"next":"14.2.0"}}"#,
+	)
+	.expect("package.json written");
+	let next_file = parse_str(NEXTJS_COMPOSE).expect("nextjs compose parses");
+	let next_report = super::audit_containers(
+		&next_file,
+		&next_file,
+		project.path(),
+		&super::audited_containers(&next_file),
+		ALL_OPT_IN,
+	);
 	let mut found: std::collections::BTreeSet<&'static str> = std::collections::BTreeSet::new();
-	for f in &report.findings {
+	for f in report.findings.iter().chain(next_report.findings.iter()) {
 		assert!(
 			CHECK_REGISTRY.iter().any(|c| c.id == f.check),
 			"the audit emitted `{}` but the registry does not name it; \
@@ -218,6 +236,16 @@ fn check_registry_contains_an_entry_for_every_finding_id_the_audit_emits() {
 		 drift detector cannot miss a registry entry whose run no longer fires"
 	);
 }
+
+/// A published Next.js service with a build context; the drift test writes
+/// a `package.json` listing `next` into that context.
+const NEXTJS_COMPOSE: &str = "\
+services:
+  app:
+    build: .
+    ports:
+      - \"127.0.0.1:3000:3000\"
+";
 
 /// An opt-in check that is not enabled on this run must not appear in
 /// the findings list, even when its bad-shape input is present in the

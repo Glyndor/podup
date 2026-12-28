@@ -108,7 +108,10 @@ egress/tests/*	R B B R N
 egress/Containerfile	R B B R N
 egress/*	R B B R V
 wire/*	R B B R V
-ingress/*	R B B R N
+ingress/src/main.rs	R B B R N
+ingress/tests/*	R B B R N
+ingress/Containerfile	R B B R N
+ingress/*	R B B R V
 fuzz/*	R N B R N
 install.ps1	R N B R N
 install.sh	R N B R N

@@ -278,6 +278,13 @@ pub fn parse_files_with_project_in(
 		validate::validate(&merged)?;
 		// Add generated egress proxies after validating the user declaration.
 		super::egress::add_proxies(&mut merged)?;
+		// The ingress filters come after the proxies: a service that declares
+		// both gets its proxy and the filter that stands in front of it. The
+		// policy path of the declaration resolves against the project
+		// directory, the one the first file sits in unless the operator named
+		// another.
+		let base_dir = project_dir.as_deref().unwrap_or_else(|| Path::new("."));
+		super::ingress::add_ingress(&mut merged, base_dir)?;
 	}
 	for warning in diagnostics::collect(&merged) {
 		diagnostics::emit_diagnostic(&warning);

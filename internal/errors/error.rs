@@ -131,6 +131,25 @@ pub enum ComposeError {
 		/// collide this way.
 		ports: Vec<u16>,
 	},
+	/// A sidecar podup generated (the ingress filter or the egress proxy) did not
+	/// stay up after its start. The service that depends on it stays unpublished.
+	SidecarNotStarted {
+		/// The container name Podman reported.
+		container: String,
+		/// Why it is not up, from its state.
+		reason: String,
+		/// The last log lines the sidecar wrote, raw; escaped when shown.
+		tail: Vec<String>,
+		/// The file to look at.
+		hint: String,
+	},
+	/// A sidecar podup generated was not running within the bound.
+	SidecarNotReady {
+		/// The container name Podman reported.
+		container: String,
+		/// The bound, in seconds.
+		seconds: u64,
+	},
 	/// A container being waited on (`up`/`start --wait`, or a `service_healthy`
 	/// dependency) exited non-zero before becoming ready.
 	WaitServiceExited {
@@ -411,6 +430,23 @@ impl fmt::Display for ComposeError {
 					 replica\n  - put the service behind a reverse proxy and publish only the \
 					 proxy's port\n  - reduce the service to a single replica"
 				)
+			}
+			Self::SidecarNotStarted {
+				container,
+				reason,
+				tail,
+				hint,
+			} => {
+				let container = sanitize_name(container);
+				write!(f, "{container} did not start: {reason}")?;
+				for line in tail {
+					write!(f, "\n  | {}", sanitize_name(line))?;
+				}
+				write!(f, "\n  check {hint}")
+			}
+			Self::SidecarNotReady { container, seconds } => {
+				let container = sanitize_name(container);
+				write!(f, "{container} did not become ready in {seconds} s")
 			}
 			Self::WaitServiceExited { container, code } => {
 				let container = sanitize_name(container);

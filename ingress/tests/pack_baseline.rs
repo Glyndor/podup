@@ -275,7 +275,52 @@ const NAMED: &[(&str, &str)] = &[
 		"GET /.env HTTP/1.1\r\nHost: www.example.com\r\n\r\n",
 		"base.env",
 	),
+	// base.identity
+	(
+		"GET /login HTTP/1.1\r\nHost: www.example.com\r\nRemote-User: admin\r\n\r\n",
+		"base.identity",
+	),
+	(
+		"GET /login HTTP/1.1\r\nHost: www.example.com\r\nRemote_User: admin\r\n\r\n",
+		"base.identity",
+	),
+	(
+		"GET /login HTTP/1.1\r\nHost: www.example.com\r\nX-Remote-User: admin\r\n\r\n",
+		"base.identity-x-remote-user",
+	),
+	(
+		"GET /login HTTP/1.1\r\nHost: www.example.com\r\nX-Forwarded-User: admin\r\n\r\n",
+		"base.identity-x-forwarded-user",
+	),
+	(
+		"GET /login HTTP/1.1\r\nHost: www.example.com\r\nX-Authenticated-User: admin\r\n\r\n",
+		"base.identity-x-authenticated-user",
+	),
+	(
+		"GET /login HTTP/1.1\r\nHost: www.example.com\r\nX-WEBAUTH-USER: admin\r\n\r\n",
+		"base.identity-x-webauth-user",
+	),
 ];
+
+#[test]
+fn the_baseline_refuses_a_request_that_carries_a_remote_user_header() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, &rules());
+	for name in ["Remote-User", "Remote_User"] {
+		let request =
+			format!("GET /login HTTP/1.1\r\nHost: www.example.com\r\n{name}: admin\r\n\r\n");
+		let bytes = upstream.received().len();
+		let connections = upstream.connections();
+		assert_eq!(status(&filter.send(request.as_bytes())), 403, "{name}");
+		assert_eq!(upstream.connections(), connections, "{name}");
+		assert_eq!(upstream.received().len(), bytes, "{name}");
+		let line = filter.line("\"event\":\"refused\"");
+		assert!(
+			line.contains("\"rule\":\"base.identity\",\"status\":403,"),
+			"{name}: {line}"
+		);
+	}
+}
 
 #[test]
 fn every_rule_of_the_baseline_refuses_what_it_names() {
@@ -290,11 +335,42 @@ fn every_rule_of_the_baseline_refuses_what_it_names() {
 			assert!(upstream.received().len() > bytes, "{request:?}");
 		} else {
 			assert_eq!(upstream.connections(), connections, "{request:?}");
+			assert_eq!(upstream.received().len(), bytes, "{request:?}");
 			let line = filter.line("\"event\":\"refused\"");
 			let named = format!("\"rule\":\"{rule}\",\"status\":{want},");
 			assert!(line.contains(&named), "{request:?}: {line}");
 		}
 	}
+}
+
+#[test]
+fn the_path_forms_of_the_double_slash_and_dot_rules_refuse_and_login_passes() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, &rules());
+	// Each form is refused by the rule that names it: the double-slash rule for the two slashes, the dot-segment rule
+	// for `/a/../login`. The rule id is checked so that a 403 from another rule cannot hide a rule that is off.
+	let refused = [
+		("//login", "base.double-slash"),
+		("/%2Flogin", "base.double-slash"),
+		("/a/../login", "base.dot-segment"),
+		("/a//b", "base.double-slash"),
+	];
+	for (path, rule) in refused {
+		let request = format!("GET {path} HTTP/1.1\r\nHost: www.example.com\r\n\r\n");
+		let bytes = upstream.received().len();
+		let connections = upstream.connections();
+		let got = filter.send(request.as_bytes());
+		assert_eq!(status(&got), 403, "{path}");
+		assert_eq!(upstream.connections(), connections, "{path}");
+		assert_eq!(upstream.received().len(), bytes, "{path}");
+		let line = filter.line("\"event\":\"refused\"");
+		let named = format!("\"rule\":\"{rule}\",\"status\":403,");
+		assert!(line.contains(&named), "{path}: {line}");
+	}
+	let bytes = upstream.received().len();
+	let request = "GET /login HTTP/1.1\r\nHost: www.example.com\r\n\r\n";
+	assert_eq!(status(&filter.send(request.as_bytes())), 200);
+	assert!(upstream.received().len() > bytes);
 }
 
 #[test]

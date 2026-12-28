@@ -29,7 +29,7 @@ use super::service::{
 use super::start::{render_start_unit, validate_start_unit_opts, StartUnitOpts};
 use super::support::{has_systemd, require_systemd};
 use super::systemctl::{checked, reload, SystemCtl};
-use super::unit_files::owner::{legacy_role, owner_of_file, Role};
+use super::unit_files::owner::{legacy_role_for, owner_of_file, Role};
 use options::InstallOptions;
 
 /// Install (and, unless `no_start`, enable + start) the service-mode autostart
@@ -281,7 +281,7 @@ fn retire_legacy_update_units<S: SystemCtl>(sc: &S, project: &str) -> crate::Res
 		(&timer_name, dir.join(&timer_name), Role::UpdateTimer),
 		(&service_name, dir.join(&service_name), Role::UpdateService),
 	] {
-		if legacy_role(&path) != Some(role) {
+		if legacy_role_for(&path, project) != Some(role) {
 			continue;
 		}
 		if unit_is_known(sc, name) {
@@ -319,6 +319,64 @@ fn unit_is_known<S: SystemCtl>(sc: &S, unit: &str) -> bool {
 	sc.systemctl(&["is-active", "--quiet", unit])
 		.map(|o| o.status.code() != Some(4))
 		.unwrap_or(true)
+}
+
+/// The `--dry-run` of `uninstall`: the `disable --now` calls and file removals it
+/// would make, one line each. Probes systemd and reads the files; changes nothing.
+pub fn plan_uninstall<S: SystemCtl>(sc: &S, project: &str) -> crate::Result<Vec<String>> {
+	let mut lines = Vec::new();
+	if !has_systemd(sc) {
+		lines.push("# no systemd on this host, so no service would be stopped".to_owned());
+	}
+	let mut units: Vec<(String, PathBuf)> = vec![(unit_file_name(project), unit_path(project))];
+	let dir = unit_dir();
+	units.push((
+		update_service_file_name(project),
+		dir.join(update_service_file_name(project)),
+	));
+	units.push((
+		update_timer_file_name(project),
+		dir.join(update_timer_file_name(project)),
+	));
+	for (name, path) in &units {
+		if unit_is_known(sc, name) {
+			lines.push(format!(
+				"# would run: systemctl --user disable --now {name}"
+			));
+		}
+		if path.exists() {
+			lines.push(format!("# would remove {}", path.display()));
+		} else if path == &unit_path(project) {
+			lines.push(format!(
+				"# no unit file at {} (already removed)",
+				path.display()
+			));
+		}
+	}
+	// The legacy pair is touched only when the file itself proves it is this project's.
+	let legacy = [
+		(legacy_update_timer_file_name(project), Role::UpdateTimer),
+		(
+			legacy_update_service_file_name(project),
+			Role::UpdateService,
+		),
+	];
+	for (name, role) in legacy {
+		let path = dir.join(&name);
+		if legacy_role_for(&path, project) != Some(role) {
+			continue;
+		}
+		if unit_is_known(sc, &name) {
+			lines.push(format!(
+				"# would run: systemctl --user disable --now {name}"
+			));
+		}
+		lines.push(format!("# would remove the legacy unit {}", path.display()));
+	}
+	if has_systemd(sc) {
+		lines.push("# would run: systemctl --user daemon-reload".to_owned());
+	}
+	Ok(lines)
 }
 
 /// Uninstall the service-mode autostart unit: disable + stop it, remove the unit

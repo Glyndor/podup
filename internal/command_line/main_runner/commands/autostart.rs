@@ -43,18 +43,13 @@ pub(crate) async fn dispatch(
 	file: &ComposeFile,
 	kind: &AutostartCommands,
 ) -> podup::Result<()> {
-	// Install and rebuild need systemd: refuse a host without it before anything else,
-	// Podman included, is looked at. A dry-run install only judges the operating
-	// system. Rebuild has no dry run and always needs `systemctl`. Uninstall and
-	// status run anywhere.
-	match kind {
-		AutostartCommands::Install { .. } => {
-			podup::autostart::require_systemd(&podup::autostart::RealSystemCtl, env.dry_run)?;
-		}
-		AutostartCommands::Rebuild { .. } => {
-			podup::autostart::require_systemd(&podup::autostart::RealSystemCtl, false)?;
-		}
-		_ => {}
+	// Install needs systemd: refuse a host without it before anything else, Podman
+	// included, is looked at. A dry-run install only judges the operating system.
+	// Rebuild, uninstall and status are judged by their own code: a dry run of them
+	// prints the plan and changes nothing, so it never refuses on a missing systemctl
+	// on Linux.
+	if let AutostartCommands::Install { .. } = kind {
+		podup::autostart::require_systemd(&podup::autostart::RealSystemCtl, env.dry_run)?;
 	}
 	match kind {
 		AutostartCommands::Install {
@@ -77,7 +72,7 @@ pub(crate) async fn dispatch(
 			// Only the services the active profiles select are part of the
 			// project: a unit for a service behind an inactive profile would
 			// start a container the operator's own run never starts.
-			let selected = selected_services(file, env.profile);
+			let selected = quadlet_selected(file, env.profile)?;
 			podup::autostart::install_quadlet(
 				&podup::autostart::RealSystemCtl,
 				&selected,
@@ -155,6 +150,27 @@ pub(crate) async fn dispatch(
 				*no_start,
 			)
 		}
+		AutostartCommands::Uninstall { purge } if env.dry_run => {
+			// The dry run prints the same plan the real uninstall would follow. It
+			// reads the unit folder and probes systemd, and never connects to Podman:
+			// the `--purge` teardown is named here but not run.
+			let lines = match podup::autostart::installed_mode(&project)? {
+				podup::autostart::InstalledMode::Quadlet => {
+					podup::autostart::plan_uninstall_quadlet(
+						&podup::autostart::RealSystemCtl,
+						&project,
+					)?
+				}
+				_ => podup::autostart::plan_uninstall(&podup::autostart::RealSystemCtl, &project)?,
+			};
+			for line in &lines {
+				podup::ui::outln!("{line}")?;
+			}
+			if *purge {
+				podup::ui::outln!("# would run: podman down -v for {project}")?;
+			}
+			Ok(())
+		}
 		AutostartCommands::Uninstall { purge } => {
 			// Remove whichever mode is installed; the two never coexist, and asking
 			// the user to name the mode only risks a no-op against the wrong one.
@@ -190,6 +206,17 @@ pub(crate) async fn dispatch(
 		AutostartCommands::Status => {
 			podup::autostart::status(&podup::autostart::RealSystemCtl, &project)
 		}
+		AutostartCommands::Rebuild { service } if env.dry_run => {
+			let lines = podup::autostart::plan_rebuild_quadlet(
+				&podup::autostart::RealSystemCtl,
+				&project,
+				service.as_deref(),
+			)?;
+			for line in &lines {
+				podup::ui::outln!("{line}")?;
+			}
+			Ok(())
+		}
 		AutostartCommands::Rebuild { service } => podup::autostart::rebuild_quadlet(
 			&podup::autostart::RealSystemCtl,
 			&project,
@@ -208,6 +235,15 @@ fn selected_services(file: &ComposeFile, profiles: &[String]) -> ComposeFile {
 	let mut selected = file.clone();
 	podup::retain_active_profiles(&mut selected, profiles);
 	selected
+}
+
+/// The compose file a Quadlet install writes units from, as the profiles select
+/// it. The refusal is checked on the whole file first: the profile filter could
+/// drop the service that declares, and the install would then write the
+/// networks podup generated for it with nothing that explains them.
+fn quadlet_selected(file: &ComposeFile, profiles: &[String]) -> podup::Result<ComposeFile> {
+	podup::quadlet::refuse_unexportable(file)?;
+	Ok(selected_services(file, profiles))
 }
 
 /// The service-mode unit options for what the CLI resolved: the executable,

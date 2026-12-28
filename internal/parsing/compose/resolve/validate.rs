@@ -380,6 +380,7 @@ fn check_port_text(service: &str, text: &str) -> Result<()> {
 pub(in super::super) fn validate(file: &ComposeFile) -> Result<()> {
 	super::rules::names::validate_resource_names(file)?;
 	validate_services(file)?;
+	crate::compose::ingress::validate::validate(file)?;
 	validate_networks(file)?;
 	super::rules::volumes::validate_volumes(file)?;
 	Ok(())

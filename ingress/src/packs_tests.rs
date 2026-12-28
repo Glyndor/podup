@@ -6,8 +6,8 @@ use crate::policy::{Clause, Form, PathTest, Policy, Source, SourceKind};
 /// The policy of the operator the tests compose with the pack.
 const P0: &str = "podup-ingress 1\nlisten 8080\nupstream app 3000\npublic-host www.example.com\n";
 
-/// The ids of the twelve deny rules of the baseline, in the order the judge reads them.
-const DENY_IDS: [&str; 12] = [
+/// The ids of the seventeen deny rules of the baseline, in the order the judge reads them.
+const DENY_IDS: [&str; 17] = [
 	"base.alternate-stream",
 	"base.dot-segment",
 	"base.double-encoding",
@@ -15,6 +15,11 @@ const DENY_IDS: [&str; 12] = [
 	"base.encoded-control",
 	"base.encoded-separator",
 	"base.env",
+	"base.identity",
+	"base.identity-x-authenticated-user",
+	"base.identity-x-forwarded-user",
+	"base.identity-x-remote-user",
+	"base.identity-x-webauth-user",
 	"base.invalid-utf8",
 	"base.repository",
 	"base.repository-stream",
@@ -139,6 +144,41 @@ fn every_rule_of_the_baseline_carries_the_clause_it_names() {
 			(
 				"base.env".to_string(),
 				Clause::Path(PathTest::SegmentPrefix, vec![".env".to_string()])
+			),
+			(
+				"base.identity".to_string(),
+				Clause::Header {
+					name: "remote-user".to_string(),
+					value: None
+				}
+			),
+			(
+				"base.identity-x-authenticated-user".to_string(),
+				Clause::Header {
+					name: "x-authenticated-user".to_string(),
+					value: None
+				}
+			),
+			(
+				"base.identity-x-forwarded-user".to_string(),
+				Clause::Header {
+					name: "x-forwarded-user".to_string(),
+					value: None
+				}
+			),
+			(
+				"base.identity-x-remote-user".to_string(),
+				Clause::Header {
+					name: "x-remote-user".to_string(),
+					value: None
+				}
+			),
+			(
+				"base.identity-x-webauth-user".to_string(),
+				Clause::Header {
+					name: "x-webauth-user".to_string(),
+					value: None
+				}
 			),
 			(
 				"base.invalid-utf8".to_string(),
@@ -414,7 +454,7 @@ fn the_baseline_strips_exactly_the_fifteen_identity_headers() {
 }
 
 #[test]
-fn an_exception_removes_the_strip_and_keeps_the_twelve_deny_rules() {
+fn an_exception_removes_the_strip_and_keeps_the_seventeen_deny_rules() {
 	let text = format!("{P0}except base.client-identity test\n");
 	let policy = Policy::compose(&[operator(&text), baseline()]).expect("the two compose");
 	assert!(
@@ -486,7 +526,7 @@ fn the_rules_are_lf_text_without_trailing_blanks() {
 }
 
 #[test]
-fn the_pack_composed_first_gives_the_same_twelve_ids() {
+fn the_pack_composed_first_gives_the_same_seventeen_ids() {
 	let policy = Policy::compose(&[baseline(), operator(P0)]).expect("the two compose");
 	let ids: Vec<&str> = policy.denies.iter().map(|rule| rule.id.as_str()).collect();
 	assert_eq!(ids, DENY_IDS);
@@ -503,3 +543,6 @@ mod nextjs;
 
 #[path = "packs_php_tests.rs"]
 mod php;
+
+#[path = "packs_baseline_tests.rs"]
+mod baseline;

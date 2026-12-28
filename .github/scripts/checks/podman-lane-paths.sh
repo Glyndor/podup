@@ -39,9 +39,9 @@ while IFS= read -r f; do
 		# The proxy's own entry point, its integration tests and its container file are compiled only into the
 		# proxy's package, never into podup. Its library is linked into podup, so the rest of egress/ boots.
 		egress/src/main.rs | egress/tests/* | egress/Containerfile) ;;
-		# The filter under ingress/ is compiled only into its own package. The exemption holds only while the
-		# root package does not depend on it: the guard in podman-lane-paths.test.sh fails the day it does.
-		ingress/*) ;;
+		# The proxy's entry point, its integration tests and its container file are compiled only into the
+		# filter's own package. The root package links its library (podup-ingress), so the rest of ingress/ boots.
+		ingress/src/main.rs | ingress/tests/* | ingress/Containerfile) ;;
 		# The image of that proxy is built by a workflow of its own, which the
 		# VM does not read either.
 		.github/workflows/egress-image.yml) ;;

@@ -4,7 +4,7 @@
 
 ## Platforms
 
-Autostart is for Linux only, because it needs systemd. `install` and `rebuild` stop before they write anything, with exit code 1, on Windows and macOS, and on a Linux host where `systemctl` is not on `PATH`. `install --dry-run` stops only on Windows and macOS: on a Linux host without `systemctl` it prints the units without calling `systemctl`, so the units can be reviewed there. `status` says that autostart is not supported on the host and lists any files an earlier version left. `uninstall` removes those files on every platform; where there is no systemd, no service has to be stopped. `generate quadlet` works everywhere: its output can be copied to a Linux server.
+Autostart is for Linux only, because it needs systemd. `install` and `rebuild` stop before they write anything, with exit code 1, on Windows and macOS, and on a Linux host where `systemctl` is not on `PATH`. `install --dry-run` stops only on Windows and macOS: on a Linux host without `systemctl` it prints the units without calling `systemctl`, so the units can be reviewed there. `status` says that autostart is not supported on the host and lists any files an earlier version left. `rebuild --dry-run` prints the `systemctl` actions it would run and changes nothing; like `rebuild`, it stops on Windows and macOS, and on a Linux host without `systemctl` it still prints. `uninstall --dry-run` prints the stops and file removals it would make on every platform and changes nothing. `uninstall --purge --dry-run` names the `podman down -v` teardown but does not connect to Podman or take the stack down. `uninstall` removes those files on every platform; where there is no systemd, no service has to be stopped. `generate quadlet` works everywhere: its output can be copied to a Linux server.
 
 Where there is no systemd, the alternative is to start the machine at sign-in and give the services `restart: always`, then run `podup up -d` once.
 
@@ -56,6 +56,8 @@ podup autostart install --mode start             # start mode (single-service on
 # install flags
 podup autostart install --no-start               # write the unit(s) but do not start yet
 podup autostart install --dry-run                # print what would be written/run
+podup autostart rebuild --dry-run                # print the builds and restarts it would run
+podup autostart uninstall --dry-run              # print the stops and removals it would make
 podup autostart install --mode service --auto-update daily   # service mode + a sibling timer
 
 # shared operations
@@ -100,7 +102,7 @@ Pod cleanup checks all members, including stopped containers and the infra conta
 
 ### Upgrading an existing service-mode install
 
-A unit keeps the `ExecStart` it was written with. Units written by 5.10.5 or earlier run `podup up -d` at boot, which builds or pulls a missing image. After upgrading `podup`, run `podup autostart install` again with the original flags: it overwrites the unit in place and leaves it enabled, so the unit picks up `up -d --no-build --pull never`. `podup autostart install --dry-run` prints the unit it would write.
+A unit keeps the `ExecStart` it was written with. Units written by 5.10.5 or earlier run `podup up -d` at boot, which builds or pulls a missing image. After upgrading `podup`, run `podup autostart install` again with the original flags: it overwrites the unit in place and leaves it enabled, so the unit picks up `up -d --no-build --pull never`. `podup autostart install --dry-run` prints the unit it would write. `podup autostart rebuild --dry-run` and `podup autostart uninstall --dry-run` print what they would run and remove, and change nothing.
 
 ## Why `--user` and `default.target`
 

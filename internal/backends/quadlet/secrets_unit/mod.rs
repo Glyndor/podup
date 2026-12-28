@@ -556,6 +556,9 @@ mod egress_refusal_tests;
 #[cfg(test)]
 #[path = "hardening_tests.rs"]
 mod hardening_tests;
+#[cfg(test)]
+#[path = "ingress_refusal_tests.rs"]
+mod ingress_refusal_tests;
 #[cfg(all(test, unix))]
 #[path = "real_guard_tests.rs"]
 mod real_guard_tests;

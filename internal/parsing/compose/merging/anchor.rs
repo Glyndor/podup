@@ -2,8 +2,9 @@
 //!
 //! A service pulled in via `include:` or an external `extends: { file: ... }`
 //! carries paths (build context, env_file, bind-mount sources, secret/config
-//! files) that the compose spec resolves relative to the directory of the file
-//! that defined them, not the top-level project directory. The engine resolves
+//! files, the policy of an `x-podup-ingress` declaration) that the compose spec
+//! resolves relative to the directory of the file that defined them, not the
+//! top-level project directory. The engine resolves
 //! every relative path against a single project base directory, so before such
 //! content is merged we rewrite its relative paths to absolute paths anchored at
 //! the imported file's directory. Absolute paths then pass through the engine's
@@ -57,6 +58,13 @@ pub(in super::super) fn anchor_service(svc: &mut Service, dir: &Path) {
 					*context = Some(a);
 				}
 			}
+		}
+	}
+	// The policy of the filter is a file the declaration names, anchored like the
+	// build context and the env files above.
+	if let Some(spec) = svc.ingress.as_mut() {
+		if let Some(anchored) = anchor_fs(&spec.policy, dir) {
+			spec.policy = anchored;
 		}
 	}
 

@@ -148,5 +148,10 @@ pub(crate) fn apply_nested_resets(service: &mut Service, paths: &[Vec<String>]) 
 	// the merge, and the write-out above drops them too.
 	rebuilt.declared_keys = std::mem::take(&mut service.declared_keys);
 	rebuilt.profile_filled = std::mem::take(&mut service.profile_filled);
+	// The presence flags are `#[serde(skip)]`, so the round trip above drops them.
+	rebuilt.ingress_declared = service.ingress_declared;
+	for (step, old) in rebuilt.pre_start.iter_mut().zip(&service.pre_start) {
+		step.ingress_declared = old.ingress_declared;
+	}
 	*service = rebuilt;
 }

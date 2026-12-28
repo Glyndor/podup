@@ -423,7 +423,22 @@ networks:
 x-podup-private-ports:
   web: [\"5432/tcp\"]
 ";
-	let path = write_compose(body);
+	// `nextjs_without_ingress_filter` reads the build context from disk, so it
+	// fires only in a project that lists `next`. This fixture gets one with a
+	// built, published service, as the unit test beside it does.
+	let project = tempfile::tempdir().expect("temporary project directory");
+	fs::write(
+		project.path().join("package.json"),
+		r#"{"dependencies":{"next":"14.2.0"}}"#,
+	)
+	.expect("package.json written");
+	let body = body.replacen(
+		"services:\n",
+		"services:\n  next_app:\n    build: .\n    ports: [\"3100:3000\"]\n",
+		1,
+	);
+	let path = project.path().join("compose.yaml");
+	fs::write(&path, body).expect("compose written");
 	let p = path.to_str().unwrap();
 	let findings = Command::new(bin())
 		.args([

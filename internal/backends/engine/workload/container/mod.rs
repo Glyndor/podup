@@ -39,6 +39,7 @@ pub(crate) use fields::{
 pub(crate) use host_mode::check_host_mode;
 pub(crate) use security::parse_device_cgroup_rule;
 
+use crate::backends::engine::workload::readiness::sidecar::Origin;
 use crate::engine::container_config::{
 	build_healthcheck, build_healthcheck_inheriting, build_log_config, build_resource_limits,
 	build_restart_policy, build_ulimits,
@@ -113,9 +114,14 @@ impl Engine {
 		let result = match created {
 			Ok(_) if start => {
 				start_attempted = true;
-				self.start_surviving_timeout(container_name)
-					.await
-					.map_err(ComposeError::Podman)
+				match self.start_surviving_timeout(container_name).await {
+					Err(e) => Err(ComposeError::Podman(e)),
+					// A generated sidecar is checked after its start; nothing else is.
+					Ok(()) => {
+						self.settle_sidecar(container_name, service, Origin::StartedNow)
+							.await
+					}
+				}
 			}
 			Ok(_) => Ok(()),
 			Err(e) => Err(e),

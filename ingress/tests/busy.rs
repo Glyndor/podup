@@ -4,8 +4,9 @@ mod support;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::time::Instant;
 
-use support::{status, Filter, Upstream, OK};
+use support::{status, Filter, Upstream, OK, WAIT};
 
 const GOOD: &[u8] = b"GET / HTTP/1.1\r\nHost: www.example.com\r\n\r\n";
 
@@ -27,4 +28,26 @@ fn a_refusal_past_the_cap_on_answers_is_closed_unanswered() {
 		}
 	}
 	assert_eq!((answered, silent), (64, 1));
+}
+
+#[test]
+fn one_more_than_the_connection_limit_is_refused_until_a_seat_is_freed() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, "limit connections 2\n");
+	let first = filter.connect();
+	let _second = filter.connect();
+	let mut third = filter.connect();
+	let _ = third.write_all(GOOD);
+	let mut got = Vec::new();
+	let _ = third.read_to_end(&mut got);
+	assert_eq!(status(&got), 503);
+	assert_eq!(upstream.connections(), 0);
+	let line = filter.line("\"event\":\"refused\"");
+	assert!(line.contains("\"status\":503,"), "{line}");
+	drop(first);
+	let until = Instant::now() + WAIT;
+	while status(&filter.send(GOOD)) != 200 {
+		assert!(Instant::now() < until, "the freed seat was never taken");
+		std::thread::yield_now();
+	}
 }

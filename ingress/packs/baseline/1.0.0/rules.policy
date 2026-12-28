@@ -25,3 +25,12 @@ deny base.repository-stream segment-prefix=.git:,.svn:,.hg:
 deny base.alternate-stream segment-suffix=:$DATA
 deny base.env segment-prefix=.env
 strip base.client-identity client-ip true-client-ip cf-connecting-ip x-client-ip x-cluster-client-ip fly-client-ip fastly-client-ip x-original-forwarded-for x-originating-ip x-real-client-ip x-forwarded-client-ip x-envoy-external-address x-appengine-user-ip cloudfront-viewer-address cloudfront-forwarded-for
+# The identity headers that an authenticating proxy writes for the user it has authenticated, and the names applications
+# read them by. No client of the application sends them, and the filter is the only thing in front of the application, so
+# a request that carries one is refused. The underscore form of each name is the same header to the filter. A rule id is
+# given once in a policy, so each of the four relatives has its own id, base.identity-<name>.
+deny base.identity header=remote-user
+deny base.identity-x-remote-user header=x-remote-user
+deny base.identity-x-forwarded-user header=x-forwarded-user
+deny base.identity-x-authenticated-user header=x-authenticated-user
+deny base.identity-x-webauth-user header=x-webauth-user

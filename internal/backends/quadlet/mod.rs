@@ -65,7 +65,7 @@ pub(crate) fn job_unit_files(project: &str, job: &str) -> Vec<String> {
 
 /// Validate compose data before writing Quadlet units.
 pub fn validate_for_quadlet(file: &ComposeFile) -> Result<()> {
-	refuse_egress(file)?;
+	refuse_unexportable(file)?;
 	// A pod is refused here as `up` refuses it: the `.pod` unit is written from
 	// this file, and a shape the pod cannot run on would otherwise be written as a
 	// bridge pod beside containers that need pasta.
@@ -226,6 +226,17 @@ pub fn validate_for_quadlet(file: &ComposeFile) -> Result<()> {
 		// broken `Pull=` line: same root cause, same fix.
 	}
 	Ok(())
+}
+
+/// Refuse, on the whole file, the declarations the Quadlet export cannot write:
+/// `x-podup-egress` and `x-podup-ingress`, with the proxy and the filter they
+/// generate. A command that filters services by profile calls it before the
+/// filter: the filter could drop the service that declares, and leave podup's
+/// networks behind with nothing that explains them. `validate_for_quadlet`
+/// calls it too, so both refusals stay in one place.
+pub fn refuse_unexportable(file: &ComposeFile) -> Result<()> {
+	refuse_egress(file)?;
+	refuse_ingress(file)
 }
 
 /// [`validate_for_quadlet`] for the command that writes the units: it also checks
@@ -646,6 +657,59 @@ fn refuse_egress(file: &ComposeFile) -> Result<()> {
 				 x-podup-egress",
 				crate::error::sanitize_name(name)
 			)));
+		}
+		// An init step is refused like the container it belongs to, and named
+		// by its own place in the file.
+		for (step_name, step) in crate::compose::pre_start::declared_steps(name, svc) {
+			if step.egress.is_some() {
+				return Err(ComposeError::Unsupported(format!(
+					"'{}' declares x-podup-egress, and its rules are inline content that the Quadlet \
+					 export does not write yet; export with podup up, or remove x-podup-egress",
+					crate::error::sanitize_name(&step_name)
+				)));
+			}
+		}
+	}
+	Ok(())
+}
+
+/// A service that asks for an ingress filter cannot be exported: its generated
+/// filter mounts its policy as inline content, which no unit writes. Checked
+/// here, in the one validator the export, the autostart install and
+/// `generate` all pass.
+fn refuse_ingress(file: &ComposeFile) -> Result<()> {
+	for (name, svc) in file
+		.services
+		.iter()
+		.chain(file.jobs.iter().map(|(n, j)| (n, &j.service)))
+	{
+		if svc.ingress.is_some() {
+			return Err(ComposeError::Unsupported(format!(
+				"service '{}' declares x-podup-ingress, and the policy of its filter is inline \
+				 content that the Quadlet export does not write yet; run the project with podup \
+				 up, or remove x-podup-ingress",
+				crate::error::sanitize_name(name)
+			)));
+		}
+		if svc.unknown.contains_key(crate::compose::ingress::MARK) {
+			return Err(ComposeError::Unsupported(format!(
+				"service '{}' is a generated ingress filter, and its policy is inline content \
+				 that the Quadlet export does not write yet; run the project with podup up, or \
+				 remove x-podup-ingress from the service it stands in front of",
+				crate::error::sanitize_name(name)
+			)));
+		}
+		// An init step is read the same way as the container it belongs to, so a
+		// step that declares the filter is refused here too, and named.
+		for (step_name, step) in crate::compose::pre_start::declared_steps(name, svc) {
+			if step.ingress.is_some() {
+				return Err(ComposeError::Unsupported(format!(
+					"'{}' declares x-podup-ingress, and the policy of its filter is inline content \
+					 that the Quadlet export does not write yet; run the project with podup up, or \
+					 remove x-podup-ingress",
+					crate::error::sanitize_name(&step_name)
+				)));
+			}
 		}
 	}
 	Ok(())

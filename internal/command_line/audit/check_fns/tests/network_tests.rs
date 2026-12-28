@@ -2,6 +2,7 @@
 //! `network_not_internal` and `external_network_unknown`. Each test enables
 //! the three flags, because the checks are silent without them.
 
+use podup::compose::types::ComposeFile;
 use podup::parse_str;
 
 use crate::audit::{audit_file, Finding};
@@ -270,4 +271,93 @@ fn network_checks_stay_off_without_their_flags() {
 			"`{check}` is opt-in and must stay silent: {findings:#?}"
 		);
 	}
+}
+
+/// A project whose service `app` declares the ingress filter, loaded by the
+/// public loader, which generates the filter as `app-ingress`.
+fn filter_project() -> ComposeFile {
+	let dir = tempfile::tempdir().expect("tempdir");
+	std::fs::write(
+		dir.path().join("ingress.policy"),
+		"podup-ingress 1\npublic-host www.example.com\n",
+	)
+	.expect("the policy is written");
+	let path = dir.path().join("docker-compose.yaml");
+	std::fs::write(
+		&path,
+		"services:\n  app:\n    image: x\n    networks: [inside]\n    x-podup-ingress:\n      policy: \
+		 ./ingress.policy\n      port: 3000\n      publish: \"127.0.0.1:8080\"\nnetworks:\n  inside:\n    \
+		 internal: true\n",
+	)
+	.expect("the compose file is written");
+	// The public loader generates the filter; the library's generator is not
+	// reachable from the binary.
+	podup::compose::parse_files_with_project_in(
+		std::slice::from_ref(&path),
+		&[],
+		true,
+		Some(dir.path()),
+		None,
+	)
+	.expect("the declaration loads")
+}
+
+/// The generated filter of a service is not a container with a route out of
+/// the project: it is the way in, and the service that declares it says what
+/// it may reach.
+#[test]
+fn a_generated_filter_is_not_reported_as_a_container_with_a_route_out() {
+	let file = filter_project();
+	let findings =
+		super::check_undeclared_outbound("app-ingress", &file.services["app-ingress"], &file);
+	assert!(findings.is_empty(), "{findings:?}");
+}
+
+/// A filter keeps its exemption only while its owner declares the filter. Once
+/// the declaration is gone, the marked filter is audited like any container.
+#[test]
+fn a_marked_filter_is_reported_once_its_owner_drops_the_declaration() {
+	let mut file = filter_project();
+	file.services.get_mut("app").expect("the owner").ingress = None;
+	let findings =
+		super::check_undeclared_outbound("app-ingress", &file.services["app-ingress"], &file);
+	assert!(
+		findings.iter().any(|f| f.check == "undeclared_outbound"),
+		"{findings:?}"
+	);
+}
+
+/// The mark must name the service the filter stands in front of. A filter
+/// marked with another service's name is not excused.
+#[test]
+fn a_filter_marked_with_another_owner_is_reported() {
+	let mut file = filter_project();
+	file.services
+		.get_mut("app-ingress")
+		.expect("the filter")
+		.unknown
+		.insert(
+			"x-podup-ingress-proxy".to_string(),
+			serde_yaml::Value::String("other".to_string()),
+		);
+	let findings =
+		super::check_undeclared_outbound("app-ingress", &file.services["app-ingress"], &file);
+	assert!(
+		findings.iter().any(|f| f.check == "undeclared_outbound"),
+		"{findings:?}"
+	);
+}
+
+/// A service whose name looks like a filter is not one without the mark, so
+/// its route out is reported.
+#[test]
+fn a_service_named_like_a_filter_without_the_mark_is_reported() {
+	let file = parse_str("services:\n  web:\n    image: nginx\n  web-ingress:\n    image: nginx\n")
+		.expect("compose parses");
+	let findings =
+		super::check_undeclared_outbound("web-ingress", &file.services["web-ingress"], &file);
+	assert!(
+		findings.iter().any(|f| f.check == "undeclared_outbound"),
+		"{findings:?}"
+	);
 }

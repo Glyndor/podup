@@ -3,4 +3,5 @@
 
 mod health;
 mod lifecycle_hooks;
+pub(in crate::backends::engine) mod sidecar;
 mod stability;

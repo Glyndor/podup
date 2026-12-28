@@ -52,6 +52,8 @@ async fn read_stream(reply: FakeReply) -> (Vec<serde_json::Value>, Option<String
 		// A hook's attached session is not a response body either: the client talks
 		// to it, and this helper does not measure it.
 		FakeReply::HookStream { .. } => FakeReply::Body(200, String::new()),
+		// A delayed reply is not a body shape of its own; this helper measures none.
+		FakeReply::Delayed(..) => FakeReply::Body(200, String::new()),
 	});
 	let client = fake.client();
 	let resp = client

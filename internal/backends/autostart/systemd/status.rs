@@ -8,7 +8,7 @@ use super::super::guards::{current_user, linger_enabled};
 use super::super::install::detect::{installed_mode, InstalledMode};
 use super::super::paths::{file_mode, unit_dir, unit_file_name, unit_path};
 use super::super::quadlet::{installed_units, quadlet_dir};
-use super::super::unit_files::owner::{legacy_role, Role};
+use super::super::unit_files::owner::{legacy_role_for, Role};
 use super::super::unit_files::service::{
 	legacy_update_service_file_name, legacy_update_timer_file_name, update_service_file_name,
 	update_timer_file_name,
@@ -236,7 +236,7 @@ pub(crate) fn leftover_files(project: &str) -> crate::Result<Vec<PathBuf>> {
 		),
 	] {
 		let path = dir.join(name);
-		if legacy_role(&path) == Some(role) {
+		if legacy_role_for(&path, project) == Some(role) {
 			files.push(path);
 		}
 	}

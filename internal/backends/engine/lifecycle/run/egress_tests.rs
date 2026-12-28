@@ -365,7 +365,11 @@ fn an_owner_one_off_uploads_without_its_own_rules() {
 /// answers with an id.
 #[cfg(unix)]
 fn fresh_run_daemon() -> crate::engine::fake_podman::FakePodman {
-	crate::engine::fake_podman::start(|method, target| {
+	let started = std::sync::atomic::AtomicBool::new(false);
+	crate::engine::fake_podman::start(move |method, target| {
+		if let Some(answer) = crate::engine::fake_podman::proxy_answer(method, target, &started) {
+			return answer;
+		}
 		if method == "POST" && target.contains("/wait") {
 			// A step's container exits with status 0.
 			(200, "0".to_string())
