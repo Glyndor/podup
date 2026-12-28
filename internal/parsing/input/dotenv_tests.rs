@@ -365,3 +365,18 @@ fn the_raw_value_keeps_its_leading_blank() {
 		vec![("KEY".to_string(), " value".to_string())]
 	);
 }
+
+/// A `:` ends a name only in the strict reader. After the quoted `A`, the line
+/// `epp{A:-${B}}\` has no `=` for the lenient reader, which drops it, while the
+/// strict reader reads the name `epp{A` and the value `-${B}}\`.
+#[test]
+fn a_colon_ends_a_name_only_in_the_strict_reader() {
+	let text = "A=\"\\n\\t\\u{11000u{110000}\\x\\\\\"\nepporx\\\\\"\nepp{A:-${B}}\\\n  more\n";
+	let lenient = parse(text);
+	let strict = super::parse_strict(text).unwrap();
+	assert_eq!(lenient.len(), 1, "{lenient:?}");
+	assert_eq!(lenient[0].0, "A");
+	assert_eq!(strict.len(), 2, "{strict:?}");
+	assert_eq!(strict[0], lenient[0]);
+	assert_eq!(strict[1], ("epp{A".to_string(), "-${B}}\\".to_string()));
+}

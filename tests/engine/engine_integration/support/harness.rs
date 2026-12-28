@@ -60,6 +60,36 @@ pub(crate) fn proj(tag: &str) -> String {
 	format!("t{}-{}", std::process::id(), tag)
 }
 
+/// Remove `tag` with `podman rmi -f` and check that it is gone. Parallel tests
+/// share layers, so one removal can fail while another holds them: the tag is
+/// retried every 200 ms, up to 25 attempts, and a tag still present after the
+/// last one panics with that attempt's stderr, so the failure says why.
+pub(crate) fn remove_image(tag: &str) {
+	const ATTEMPTS: usize = 25;
+	for attempt in 1..=ATTEMPTS {
+		let removal = std::process::Command::new("podman")
+			.args(["rmi", "-f", tag])
+			.output();
+		let stderr = match &removal {
+			Ok(out) => String::from_utf8_lossy(&out.stderr).into_owned(),
+			Err(e) => format!("could not run podman rmi: {e}"),
+		};
+		// An error from `image exists` counts as present: keep trying, and the
+		// last attempt's stderr reports the rest.
+		let present = std::process::Command::new("podman")
+			.args(["image", "exists", tag])
+			.status()
+			.map_or(true, |status| status.code() != Some(1));
+		if !present {
+			return;
+		}
+		if attempt == ATTEMPTS {
+			panic!("image {tag} still exists after {ATTEMPTS} rmi attempts; last podman rmi stderr: {stderr}");
+		}
+		std::thread::sleep(std::time::Duration::from_millis(200));
+	}
+}
+
 /// One shared mutex for every test that creates a `--userns=auto` allocation:
 /// any test that brings up a container or pod with `userns_mode: auto` takes
 /// this lock before it calls `up` and holds it through teardown, so two lanes

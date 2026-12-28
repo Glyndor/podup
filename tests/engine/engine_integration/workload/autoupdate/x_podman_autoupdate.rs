@@ -65,12 +65,6 @@ fn build_two(dir: &std::path::Path, tag: &str) -> (String, String) {
 	(v1_id, v2_id)
 }
 
-fn rmi(tag: &str) {
-	let _ = std::process::Command::new("podman")
-		.args(["rmi", "-f", tag])
-		.output();
-}
-
 /// A service declaring `x-podman-autoupdate: registry` is created with
 /// `io.containers.autoupdate=registry` stamped onto the container, and
 /// `podman inspect` reads it back (#1656).
@@ -194,9 +188,9 @@ async fn up_with_autoupdate_registry_recreates_after_the_tag_moved_without_pull_
 		.trim()
 		.to_string();
 	engine.down(&file).await.unwrap();
-	rmi(&tag);
-	rmi(&format!("{tag}-v1"));
-	rmi(&format!("{tag}-v2"));
+	remove_image(&tag);
+	remove_image(&format!("{tag}-v1"));
+	remove_image(&format!("{tag}-v2"));
 
 	assert_eq!(
 		version.trim(),
