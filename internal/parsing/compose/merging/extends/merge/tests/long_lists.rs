@@ -6,16 +6,55 @@ use std::time::{Duration, Instant};
 /// they are a fraction of a second.
 const ENTRIES: usize = 20_000;
 
-fn merged(base: &str, over: &str) -> crate::compose::types::Service {
-	let base = parse_str(base).unwrap();
+/// Merge time is judged by growth, not by the clock: the merge of `ENTRIES`
+/// must take less than this many times the merge of `ENTRIES / 10`. Linear
+/// growth gives about 10 and pairwise about 100, so 40 tells them apart even
+/// on a slow, instrumented runner.
+const MAX_GROWTH: f64 = 40.0;
+
+/// The small merge is divided by at least this, so timer noise on a very
+/// short merge cannot inflate the ratio.
+const FLOOR: Duration = Duration::from_millis(1);
+
+/// Parses both sides (outside the clock), then times the merge alone.
+fn timed_merge(base: &str, over: &str) -> (Duration, crate::compose::types::Service) {
+	let base_file = parse_str(base).unwrap();
 	let over_file = parse_str(over).unwrap();
 	let raw: serde_yaml::Value = serde_yaml::from_str(over).unwrap();
 	let directives = crate::compose::tags::collect(&raw);
-	crate::compose::extends::merge_service_tagged(
-		base.services["web"].clone(),
+	let started = Instant::now();
+	let out = crate::compose::extends::merge_service_tagged(
+		base_file.services["web"].clone(),
 		over_file.services["web"].clone(),
 		directives.get("web"),
-	)
+	);
+	(started.elapsed(), out)
+}
+
+/// `inputs(n)` gives the base and override YAML with `n` entries each. The
+/// small merge counts the fastest of its three runs; the full-size merge
+/// runs once. Returns the full-size result for the caller to check.
+fn merged_in_linear_time(
+	inputs: impl Fn(usize) -> (String, String),
+) -> crate::compose::types::Service {
+	let small_n = ENTRIES / 10;
+	let small = (0..3)
+		.map(|_| {
+			let (base, over) = inputs(small_n);
+			timed_merge(&base, &over).0
+		})
+		.min()
+		.unwrap()
+		.max(FLOOR);
+	let (base, over) = inputs(ENTRIES);
+	let (large, out) = timed_merge(&base, &over);
+	let growth = large.as_secs_f64() / small.as_secs_f64();
+	assert!(
+		growth < MAX_GROWTH,
+		"merging {ENTRIES} entries took {large:?} and {small_n} entries took {small:?}: \
+		 growth {growth:.1}x, limit {MAX_GROWTH}x"
+	);
+	out
 }
 
 fn service_with(key: &str, items: impl Iterator<Item = String>) -> String {
@@ -26,25 +65,38 @@ fn service_with(key: &str, items: impl Iterator<Item = String>) -> String {
 	text
 }
 
-fn within_the_budget(started: Instant) {
-	assert!(
-		started.elapsed() < Duration::from_secs(10),
-		"merging two lists of {ENTRIES} entries took {:?}",
-		started.elapsed()
+fn dns_inputs(n: usize) -> (String, String) {
+	let base = service_with("dns", (0..n).map(|i| format!("a{i}.example")));
+	// Half of the override repeats the base, half is new.
+	let over = service_with("dns", (n / 2..n + n / 2).map(|i| format!("a{i}.example")));
+	(base, over)
+}
+
+fn volume_inputs(n: usize) -> (String, String) {
+	let base = service_with("volumes", (0..n).map(|i| format!("/h{i}:/c{i}")));
+	// The override remaps the first half to another host path and adds new targets.
+	let over = service_with(
+		"volumes",
+		(0..n + n / 2).map(|i| format!("/other{i}:/c{i}")),
 	);
+	(base, over)
+}
+
+fn port_inputs(n: usize) -> (String, String) {
+	let base = service_with(
+		"ports",
+		(0..n).map(|i| format!("{}:{}", 1000 + i % 60000, i)),
+	);
+	let over = service_with(
+		"ports",
+		(0..n).map(|i| format!("{}:{}", 1000 + i % 60000, i)),
+	);
+	(base, over)
 }
 
 #[test]
 fn two_long_dns_lists_merge_without_rescanning() {
-	let base = service_with("dns", (0..ENTRIES).map(|i| format!("a{i}.example")));
-	// Half of the override repeats the base, half is new.
-	let over = service_with(
-		"dns",
-		(ENTRIES / 2..ENTRIES + ENTRIES / 2).map(|i| format!("a{i}.example")),
-	);
-	let started = Instant::now();
-	let out = merged(&base, &over);
-	within_the_budget(started);
+	let out = merged_in_linear_time(dns_inputs);
 	let list = out.dns.to_list();
 	assert_eq!(list.len(), ENTRIES + ENTRIES / 2);
 	assert_eq!(list[0], "a0.example");
@@ -53,15 +105,7 @@ fn two_long_dns_lists_merge_without_rescanning() {
 
 #[test]
 fn two_long_volume_lists_merge_by_target_without_rescanning() {
-	let base = service_with("volumes", (0..ENTRIES).map(|i| format!("/h{i}:/c{i}")));
-	// The override remaps the first half to another host path and adds new targets.
-	let over = service_with(
-		"volumes",
-		(0..ENTRIES + ENTRIES / 2).map(|i| format!("/other{i}:/c{i}")),
-	);
-	let started = Instant::now();
-	let out = merged(&base, &over);
-	within_the_budget(started);
+	let out = merged_in_linear_time(volume_inputs);
 	assert_eq!(out.volumes.len(), ENTRIES + ENTRIES / 2);
 	let first = serde_yaml::to_string(&out.volumes[0]).unwrap();
 	assert!(
@@ -72,16 +116,6 @@ fn two_long_volume_lists_merge_by_target_without_rescanning() {
 
 #[test]
 fn two_long_lists_of_a_serialised_kind_merge_without_rescanning() {
-	let base = service_with(
-		"ports",
-		(0..ENTRIES).map(|i| format!("{}:{}", 1000 + i % 60000, i)),
-	);
-	let over = service_with(
-		"ports",
-		(0..ENTRIES).map(|i| format!("{}:{}", 1000 + i % 60000, i)),
-	);
-	let started = Instant::now();
-	let out = merged(&base, &over);
-	within_the_budget(started);
+	let out = merged_in_linear_time(port_inputs);
 	assert_eq!(out.ports.len(), ENTRIES, "exact duplicates are dropped");
 }

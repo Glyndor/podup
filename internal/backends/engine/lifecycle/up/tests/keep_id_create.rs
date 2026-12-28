@@ -70,6 +70,13 @@ impl InFlight {
 	}
 }
 
+/// How long a start waits for a peer before giving up. It only costs time when
+/// the test is going to fail: a healthy run releases every start as soon as two
+/// are in flight, so the limit must be long enough for a slow runner to get the
+/// second start there at all.
+#[cfg(unix)]
+const START_PEER_WAIT: Duration = Duration::from_secs(60);
+
 /// `up` a three-replica service with the given `userns_mode` and return the
 /// most creates and the most starts that were in flight at once.
 #[cfg(unix)]
@@ -86,7 +93,7 @@ async fn max_in_flight(userns_mode: Option<&str>) -> (usize, usize) {
 			c.hold(Duration::from_millis(100));
 			(200, "{}".to_string())
 		} else if method == "POST" && target.contains("/start") {
-			s.hold_until(2, Duration::from_secs(10));
+			s.hold_until(2, START_PEER_WAIT);
 			(200, String::new())
 		} else {
 			(404, r#"{"message":"not found"}"#.to_string())
