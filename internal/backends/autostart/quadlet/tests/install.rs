@@ -286,3 +286,33 @@ fn egress_install_writes_nothing() {
 		});
 	}
 }
+
+/// Autostart refuses a file whose service declares the ingress filter before it
+/// writes a unit or calls systemd: the filter's policy is inline content.
+#[test]
+fn ingress_install_writes_nothing() {
+	let policy = tempfile::tempdir().unwrap();
+	std::fs::write(
+		policy.path().join("ingress.policy"),
+		"podup-ingress 1\npublic-host www.example.com\n",
+	)
+	.unwrap();
+	let mut file = parse_str(
+		"services:\n  web:\n    image: img\n    networks: [inside]\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"127.0.0.1:8080\"\nnetworks:\n  inside:\n    internal: true\n",
+	)
+	.unwrap();
+	crate::compose::normalize_default_network(&mut file);
+	crate::compose::ingress::add_ingress(&mut file, policy.path()).unwrap();
+	with_env(|root| {
+		let sc = FakeCtl::new();
+		let err = install_quadlet(&sc, &file, "proj", Path::new(BASE), false, false)
+			.expect_err("a declaring file is not exported");
+		let msg = format!("{err}");
+		assert!(msg.contains("'web'"), "{msg}");
+		assert!(msg.contains("x-podup-ingress"), "{msg}");
+		let units = root.join("containers/systemd");
+		let written = std::fs::read_dir(&units).map(|d| d.count()).unwrap_or(0);
+		assert_eq!(written, 0, "no unit is written");
+		assert!(sc.log().is_empty(), "no systemctl call: {:?}", sc.log());
+	});
+}

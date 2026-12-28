@@ -227,6 +227,20 @@ pub(super) fn write(drop_ins: &[DropIn]) -> crate::Result<Vec<PathBuf>> {
 /// in it. A drop-in that is not there is nothing to remove. One that cannot be proven to be this
 /// project's (a link, a file that cannot be read, one without a marker) is left where it is with a
 /// warning: stopping there would leave the rest of the units behind.
+/// The drop-in that `remove_units` deletes after `service`'s unit, as a read-only plan. In systemd
+/// mode `written` holds the drop-ins `write` puts there first, all this project's, so each one is
+/// deleted. Otherwise only a drop-in that already carries this project's marker is.
+pub(super) fn planned_removal(project: &str, service: &str, written: &[DropIn]) -> Option<PathBuf> {
+	let path = path_for(service);
+	if written.iter().any(|drop_in| drop_in.service == service) {
+		return Some(path);
+	}
+	match owner(&path) {
+		Ok(Some(Some(found))) if found == project => Some(path),
+		_ => None,
+	}
+}
+
 pub(super) fn remove(project: &str, service: &str) -> crate::Result<()> {
 	let path = path_for(service);
 	match owner(&path) {

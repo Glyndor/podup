@@ -7,12 +7,13 @@ use sha2::{Digest, Sha256};
 
 use super::host::info::Info;
 use crate::backends::engine::Engine;
+use crate::compose::sidecar::ids::{is_generated_sidecar, SIDECAR_ID_RANGE};
 use crate::compose::types::Service;
 use crate::libpod::types::container::{IdMappingOptions, Namespace};
 use crate::libpod::PodmanError;
 
 /// The number of IDs in the block a generated service is given.
-const BLOCK: u32 = 1024;
+const BLOCK: u32 = SIDECAR_ID_RANGE;
 
 /// The text Podman answers with when the user namespace has no unused IDs left.
 const NO_UNUSED_IDS: &str = "not enough unused IDs in user namespace";
@@ -67,7 +68,7 @@ impl Engine {
 			} if message.contains(NO_UNUSED_IDS) => message.clone(),
 			_ => return Err(error),
 		};
-		if !service.unknown.contains_key(crate::compose::egress::MARK) {
+		if !is_generated_sidecar(service) {
 			if service
 				.userns_mode
 				.as_deref()

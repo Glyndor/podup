@@ -99,12 +99,14 @@ pub(in super::super) fn owner_of_file(path: &Path) -> Option<Owner> {
 	owner_of_text(&text)
 }
 
-/// The role of a unit written before the marker existed, when the file proves
-/// one. A marked file has no role to report: the marker says who owns it, not
-/// what it was written for.
-pub(in super::super) fn legacy_role(path: &Path) -> Option<Role> {
+/// The role of the legacy unit at `path`, but only when its file names `project`
+/// as the owner: another project's legacy file is never this project's to retire.
+pub(in super::super) fn legacy_role_for(path: &Path, project: &str) -> Option<Role> {
 	match owner_of_file(path) {
-		Some(Owner::Legacy { role, .. }) => Some(role),
+		Some(Owner::Legacy {
+			project: owner,
+			role,
+		}) if owner == project => Some(role),
 		_ => None,
 	}
 }

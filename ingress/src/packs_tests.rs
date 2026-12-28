@@ -503,3 +503,6 @@ mod nextjs;
 
 #[path = "packs_php_tests.rs"]
 mod php;
+
+#[path = "packs_baseline_tests.rs"]
+mod baseline;

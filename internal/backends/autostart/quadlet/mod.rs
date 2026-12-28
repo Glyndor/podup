@@ -433,6 +433,24 @@ pub fn rebuild_quadlet<S: SystemCtl>(
 	service: Option<&str>,
 ) -> crate::Result<()> {
 	require_systemd(sc, false)?;
+	let targets = rebuild_targets(project, service)?;
+	for stem in &targets {
+		checked(
+			sc.systemctl(&["restart", &format!("{stem}-build.service")]),
+			&format!("restart {stem}-build.service"),
+		)?;
+		checked(
+			sc.systemctl(&["restart", &format!("{stem}.service")]),
+			&format!("restart {stem}.service"),
+		)?;
+		crate::ui::errln!("podup: rebuilt {stem}")?;
+	}
+	Ok(())
+}
+
+/// The unit stems (`<project>-<service>`) a rebuild restarts: every built service,
+/// or the one named. Reads the installed units only.
+fn rebuild_targets(project: &str, service: Option<&str>) -> crate::Result<Vec<String>> {
 	let prefix = format!("{project}-");
 	let builds: Vec<String> = installed_units(project)?
 		.iter()
@@ -446,7 +464,7 @@ pub fn rebuild_quadlet<S: SystemCtl>(
 			 must be installed first (`podup autostart install --mode quadlet`)."
 		)));
 	}
-	let targets: Vec<String> = match service {
+	match service {
 		Some(svc) => {
 			let stem = format!("{prefix}{svc}");
 			if !builds.contains(&stem) {
@@ -459,22 +477,87 @@ pub fn rebuild_quadlet<S: SystemCtl>(
 					names.join(", ")
 				)));
 			}
-			vec![stem]
+			Ok(vec![stem])
 		}
-		None => builds,
-	};
-	for stem in &targets {
-		checked(
-			sc.systemctl(&["restart", &format!("{stem}-build.service")]),
-			&format!("restart {stem}-build.service"),
-		)?;
-		checked(
-			sc.systemctl(&["restart", &format!("{stem}.service")]),
-			&format!("restart {stem}.service"),
-		)?;
-		crate::ui::errln!("podup: rebuilt {stem}")?;
+		None => Ok(builds),
 	}
-	Ok(())
+}
+
+/// The `--dry-run` of `rebuild_quadlet`: the restarts it would run, one line each.
+/// Changes nothing and calls no state-changing `systemctl`.
+pub fn plan_rebuild_quadlet<S: SystemCtl>(
+	sc: &S,
+	project: &str,
+	service: Option<&str>,
+) -> crate::Result<Vec<String>> {
+	require_systemd(sc, true)?;
+	let mut lines = Vec::new();
+	for stem in rebuild_targets(project, service)? {
+		lines.push(format!(
+			"# would run: systemctl --user restart {stem}-build.service"
+		));
+		lines.push(format!(
+			"# would run: systemctl --user restart {stem}.service"
+		));
+	}
+	lines.push("# no unit file is written by rebuild".to_owned());
+	Ok(lines)
+}
+
+/// The `--dry-run` of `uninstall_quadlet`: what it would stop, write and remove.
+/// Reads the units and the drop-ins, changes nothing.
+pub fn plan_uninstall_quadlet<S: SystemCtl>(sc: &S, project: &str) -> crate::Result<Vec<String>> {
+	let units = installed_units(project)?;
+	if units.is_empty() {
+		return Ok(vec![format!(
+			"# nothing to remove: no quadlet autostart units for '{project}'"
+		)]);
+	}
+	let mut lines = Vec::new();
+	let systemd = has_systemd(sc);
+	let protection = if systemd {
+		drop_ins::existing(project, &units)?
+	} else {
+		Vec::new()
+	};
+	if systemd {
+		drop_ins::check(project, &protection)?;
+		for drop_in in &protection {
+			lines.push(format!("# would write drop-in {}", drop_in.relative()));
+		}
+		if !protection.is_empty() {
+			lines.push("# would run: systemctl --user daemon-reload".to_owned());
+		}
+		for path in &units {
+			if let Some(service) = path
+				.file_name()
+				.and_then(|n| n.to_str())
+				.and_then(drop_ins::service_of)
+			{
+				lines.push(format!("# would run: systemctl --user stop {service}"));
+			}
+		}
+	} else {
+		lines.push("# no systemd on this host, so no service would be stopped".to_owned());
+	}
+	// Same order as `remove_units`: each unit, then the owned drop-in of its service.
+	for path in &units {
+		lines.push(format!("# would remove {}", path.display()));
+		let Some(service) = path
+			.file_name()
+			.and_then(|n| n.to_str())
+			.and_then(drop_ins::service_of)
+		else {
+			continue;
+		};
+		if let Some(owned) = drop_ins::planned_removal(project, &service, &protection) {
+			lines.push(format!("# would remove {}", owned.display()));
+		}
+	}
+	if systemd {
+		lines.push("# would run: systemctl --user daemon-reload".to_owned());
+	}
+	Ok(lines)
 }
 
 // Unix-gated: the fake `SystemCtl` builds `Output`s via `os::unix` and the paths

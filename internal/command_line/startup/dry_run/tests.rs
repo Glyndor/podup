@@ -80,7 +80,6 @@ fn every_command_that_changes_something_is_refused() {
 		"--dry-run top web",
 		"--dry-run export web",
 		"--dry-run watch",
-		"--dry-run autostart uninstall",
 	] {
 		let message = verdict(line).unwrap_or_else(|| panic!("{line} was not refused"));
 		assert!(message.contains("--dry-run"), "{line}: {message}");
@@ -96,8 +95,21 @@ fn a_command_that_would_write_a_file_is_refused_with_an_output_path() {
 fn the_message_names_the_command_the_operator_typed() {
 	let message = verdict("--dry-run down -v").expect("refused");
 	assert!(message.contains("`down`"), "{message}");
-	let message = verdict("--dry-run autostart uninstall").expect("refused");
-	assert!(message.contains("`autostart uninstall`"), "{message}");
+}
+
+#[test]
+fn every_autostart_subcommand_is_admitted_under_dry_run() {
+	// All four `autostart` subcommands now stop before a change, so none is refused.
+	for line in [
+		"--dry-run autostart install",
+		"--dry-run autostart status",
+		"--dry-run autostart rebuild",
+		"--dry-run autostart rebuild web",
+		"--dry-run autostart uninstall",
+		"--dry-run autostart uninstall --purge",
+	] {
+		assert!(verdict(line).is_none(), "{line} was refused");
+	}
 }
 
 #[test]

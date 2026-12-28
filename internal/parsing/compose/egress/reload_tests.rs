@@ -10,9 +10,9 @@ fn as_config_output(file: &mut ComposeFile) {
 	for cfg in file.configs.values_mut() {
 		cfg.content = Some(crate::compose::types::REDACTED_PLACEHOLDER.to_string());
 	}
-	for net in file.networks.values_mut() {
+	for (key, net) in file.networks.iter_mut() {
 		let net = net.get_or_insert_with(Default::default);
-		net.name = Some("project_net".to_string());
+		net.name = Some(format!("project_{key}"));
 	}
 }
 #[test]

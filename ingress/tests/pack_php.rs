@@ -83,6 +83,11 @@ fn check_file(file: &str, cases: &[Case]) {
 			let line = filter.line("\"event\":\"refused\"");
 			let named = format!("\"rule\":\"{rule}\",\"status\":{want},");
 			assert!(line.contains(&named), "{request:?}: {line}");
+			assert_eq!(
+				upstream.received().len(),
+				bytes,
+				"{request:?}: no byte of a refused request reaches the upstream"
+			);
 		}
 	}
 }
@@ -90,6 +95,99 @@ fn check_file(file: &str, cases: &[Case]) {
 /// Checks the cases against the rules in force with `extra` written after them.
 fn check(extra: &str, cases: &[Case]) {
 	check_file(&(in_force() + extra), cases);
+}
+
+/// One row per rule of the pack: the rule, an attack it refuses, a control it lets through, and the status and rule the
+/// attack gets once only that rule is excepted. An empty rule there means the attack is served. A PHP file under the
+/// uploads folder is also an entry-rule refusal, so excepting the upload rule alone leaves it refused by the entry rule.
+const ROWS: [(&str, &str, &str, &str); 4] = [
+	("php.entry", "/admin.php", "/index.php", ""),
+	(
+		"php.upload-script",
+		"/uploads/a.php",
+		"/uploads/a.jpg",
+		"php.entry",
+	),
+	("php.manifests", "/composer.lock", "/about", ""),
+	("php.server-config", "/.htaccess", "/about", ""),
+];
+
+#[test]
+fn every_rule_of_the_pack_refuses_its_attack_passes_its_control_and_is_the_one_refusing() {
+	for (rule, attack, control, by_other) in ROWS {
+		check("", &[refused(attack, rule), passes(control)]);
+		let excepted = if by_other.is_empty() {
+			passes(attack)
+		} else {
+			refused(attack, by_other)
+		};
+		check(&format!("except {rule} test\n"), &[excepted]);
+	}
+}
+
+#[test]
+fn the_entry_rule_refuses_an_upper_or_mixed_case_script_path() {
+	check(
+		"",
+		&[
+			passes("/index.php"),
+			refused("/INDEX.PHP", "php.entry"),
+			refused("/Index.Php", "php.entry"),
+			refused("/index.PhAr", "php.entry"),
+			refused("/Admin.PHTML", "php.entry"),
+		],
+	);
+}
+
+#[test]
+fn the_upload_rule_refuses_an_upper_or_mixed_case_script_under_the_uploads() {
+	check(
+		"",
+		&[
+			passes("/uploads/a.jpg"),
+			refused("/uploads/A.PHP", "php.upload-script"),
+			refused("/uploads/a.Phar", "php.upload-script"),
+			refused("/uploads/x.PhTmL", "php.upload-script"),
+		],
+	);
+}
+
+#[test]
+fn the_double_encoded_dot_of_a_script_is_refused_by_the_baseline() {
+	check(
+		"",
+		&[
+			passes("/index.php"),
+			refused("/index%252ephp", "base.double-encoding"),
+			refused("/uploads/a%252ephp", "base.double-encoding"),
+			refused("/%252e%252e/uploads/a.php", "base.double-encoding"),
+		],
+	);
+}
+
+#[test]
+fn an_encoded_separator_cannot_hide_a_script_under_the_uploads() {
+	check(
+		"",
+		&[
+			passes("/uploads/a.jpg"),
+			refused("/uploads%2Fa.php", "base.encoded-separator"),
+			refused("/uploads%2fa.php", "base.encoded-separator"),
+		],
+	);
+}
+
+#[test]
+fn the_path_info_after_an_entry_point_is_refused_as_a_script() {
+	check(
+		"",
+		&[
+			passes("/index.php?a=/extra"),
+			refused("/index.php/extra", "php.entry"),
+			refused("/index.php/extra.php", "php.entry"),
+			refused("/index.php/uploads/a.jpg", "php.entry"),
+		],
+	);
 }
 
 #[test]

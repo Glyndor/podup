@@ -135,40 +135,40 @@ def judge_repo(script, repo, base, head):
 def answers(files):
     """file -> (rust, build, debian, lint, vm)."""
     result = {}
-    work = tempfile.mkdtemp()
-    repo = os.path.join(work, "repo")
-    os.makedirs(repo)
-    git(repo, "init", "-q", "-b", "main")
-    git(repo, "config", "user.email", "m@example.invalid")
-    git(repo, "config", "user.name", "m")
-    open(os.path.join(repo, "README.md"), "w").write("base\n")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "base")
-    base = git(repo, "rev-parse", "HEAD")
-    for f in files:
-        git(repo, "reset", "-q", "--hard", base)
-        git(repo, "clean", "-qfdx")
-        path = os.path.join(repo, f)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path, "w").write("changed\n")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+        repo = os.path.join(work, "repo")
+        os.makedirs(repo)
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "config", "user.email", "m@example.invalid")
+        git(repo, "config", "user.name", "m")
+        open(os.path.join(repo, "README.md"), "w").write("base\n")
         git(repo, "add", "-A")
-        git(repo, "commit", "-q", "-m", "c")
-        head = git(repo, "rev-parse", "HEAD")
-        rust = judge_repo(os.path.join(CHECKS, "rust-ci-inputs.sh"), repo, base, head)
-        if rust.get("run") == "false":
-            r = "N"
-        elif rust.get("docs_only") == "true":
-            r = "D"
-        elif rust.get("ci_only") == "true":
-            r = "C"
-        else:
-            r = "R"
-        deb = judge_repo(os.path.join(CHECKS, "debian-ci-inputs.sh"), repo, base, head)
-        lint = judge_repo(os.path.join(CHECKS, "workflow-lint-inputs.sh"), repo, base, head)
-        b = subprocess.run(["bash", os.path.join(CHECKS, "rust-build-inputs.sh"), f], capture_output=True).returncode
-        v = subprocess.run(["bash", os.path.join(CHECKS, "podman-lane-paths.sh"), f], capture_output=True).returncode
-        result[f] = (r, "N" if b == 0 else "B", "N" if deb.get("run") == "false" else "B",
-                     "N" if lint.get("run") == "false" else "R", "N" if v == 0 else "V")
+        git(repo, "commit", "-q", "-m", "base")
+        base = git(repo, "rev-parse", "HEAD")
+        for f in files:
+            git(repo, "reset", "-q", "--hard", base)
+            git(repo, "clean", "-qfdx")
+            path = os.path.join(repo, f)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").write("changed\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "-m", "c")
+            head = git(repo, "rev-parse", "HEAD")
+            rust = judge_repo(os.path.join(CHECKS, "rust-ci-inputs.sh"), repo, base, head)
+            if rust.get("run") == "false":
+                r = "N"
+            elif rust.get("docs_only") == "true":
+                r = "D"
+            elif rust.get("ci_only") == "true":
+                r = "C"
+            else:
+                r = "R"
+            deb = judge_repo(os.path.join(CHECKS, "debian-ci-inputs.sh"), repo, base, head)
+            lint = judge_repo(os.path.join(CHECKS, "workflow-lint-inputs.sh"), repo, base, head)
+            b = subprocess.run(["bash", os.path.join(CHECKS, "rust-build-inputs.sh"), f], capture_output=True).returncode
+            v = subprocess.run(["bash", os.path.join(CHECKS, "podman-lane-paths.sh"), f], capture_output=True).returncode
+            result[f] = (r, "N" if b == 0 else "B", "N" if deb.get("run") == "false" else "B",
+                         "N" if lint.get("run") == "false" else "R", "N" if v == 0 else "V")
     return result
 
 

@@ -14,6 +14,9 @@ mod fake_engine;
 
 use fake_engine::{FakeEngine, Reply};
 
+#[path = "../../hostile/support/unit_manager.rs"]
+mod unit_manager;
+
 const COMPOSE: &str = "\
 services:
   web:
@@ -251,10 +254,11 @@ fn purge_without_a_reachable_engine_fails_and_says_so() {
 	);
 }
 
-/// `--dry-run` cannot be honoured by an uninstall, so it is refused before the
-/// unit is touched or the engine is asked anything.
+/// `--dry-run` on an uninstall prints the plan and touches nothing: the unit
+/// is not removed, the engine is never asked anything, and the unit manager
+/// is not run.
 #[test]
-fn a_dry_run_is_refused_before_anything_is_removed() {
+fn a_dry_run_prints_the_uninstall_plan_and_touches_nothing() {
 	let ws = Workspace::new(None);
 	let path = format!("{}:/usr/bin:/bin", ws.dir().join("bin").display());
 	let config = ws.dir().join("config");
@@ -276,19 +280,81 @@ fn a_dry_run_is_refused_before_anything_is_removed() {
 			"--purge",
 		],
 	);
-	assert_eq!(code, Some(2), "{output}");
+	assert_eq!(code, Some(0), "{output}");
 	assert!(
-		output.contains("--dry-run is not supported for `autostart uninstall`"),
-		"{output}"
+		output.contains("would run: podman down -v for proj"),
+		"the plan names the purge: {output}"
 	);
 	assert!(
 		ws.engine.requests().is_empty(),
 		"nothing may reach the engine: {:?}",
 		ws.requests()
 	);
+	// The plan asks the unit manager which units are active, so only the calls
+	// that would change it are forbidden.
+	let calls: Vec<String> = ws.systemctl_log().lines().map(str::to_string).collect();
+	let changes = unit_manager::state_changes(&calls);
 	assert!(
-		ws.systemctl_log().is_empty(),
-		"the unit manager must not be asked anything: {}",
-		ws.systemctl_log()
+		changes.is_empty(),
+		"the dry run must not change the unit manager: {changes:?}"
+	);
+}
+
+/// `--dry-run --purge` in quadlet mode: the plan names the stop of the pod
+/// unit and the purge, and the engine and the unit manager see no change.
+#[test]
+fn a_dry_run_of_a_quadlet_purge_names_the_stop_and_the_purge_and_touches_nothing() {
+	let ws = Workspace::new(None);
+	let path = format!("{}:/usr/bin:/bin", ws.dir().join("bin").display());
+	let config = ws.dir().join("config");
+	let quadlet = config.join("containers/systemd");
+	fs::create_dir_all(&quadlet).unwrap();
+	fs::write(
+		quadlet.join("proj.pod"),
+		"# podup-owner: proj\n[Pod]\nPodName=proj\n",
+	)
+	.unwrap();
+	let (code, output) = ws.engine.run_with_status(
+		None,
+		&[
+			("PATH", path.as_str()),
+			("XDG_CONFIG_HOME", config.to_str().unwrap()),
+			("HOME", ws.dir().to_str().unwrap()),
+		],
+		&[
+			"--dry-run",
+			"-f",
+			"compose.yaml",
+			"-p",
+			"proj",
+			"autostart",
+			"uninstall",
+			"--purge",
+		],
+	);
+	assert_eq!(code, Some(0), "{output}");
+	assert!(
+		output.contains("would run: systemctl --user stop proj-pod.service"),
+		"the plan names the stop: {output}"
+	);
+	assert!(
+		output.contains("would remove"),
+		"the plan names the removal: {output}"
+	);
+	assert!(
+		output.contains("# would run: podman down -v for proj"),
+		"the plan names the purge: {output}"
+	);
+	assert!(
+		ws.engine.requests().is_empty(),
+		"nothing may reach the engine: {:?}",
+		ws.requests()
+	);
+	assert!(quadlet.join("proj.pod").exists(), "the unit is kept");
+	let calls: Vec<String> = ws.systemctl_log().lines().map(str::to_string).collect();
+	let changes = unit_manager::state_changes(&calls);
+	assert!(
+		changes.is_empty(),
+		"the dry run must not change the unit manager: {changes:?}"
 	);
 }

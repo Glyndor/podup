@@ -109,6 +109,16 @@ pub(super) fn check_optional(name: &str, prefix: &str, rules: &str, optional: &s
 	}
 }
 
+/// Whether a test of this name is written in a file of `ingress/tests`, read when the check runs.
+fn test_exists(name: &str) -> bool {
+	let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+	let needle = format!("fn {name}(");
+	std::fs::read_dir(dir)
+		.expect("ingress/tests")
+		.flatten()
+		.any(|entry| std::fs::read_to_string(entry.path()).is_ok_and(|text| text.contains(&needle)))
+}
+
 /// Whether the id is a published advisory id: `GHSA-` and three groups of four lower case letters or digits.
 fn is_advisory_id(id: &str) -> bool {
 	let parts: Vec<&str> = id
@@ -178,7 +188,15 @@ pub(super) fn check_inventory(coverage: &str, rules: &str, optional: &str, rows:
 	let mut seen = BTreeSet::new();
 	let mut named = Vec::new();
 	for row in &table {
-		assert_eq!(row.len(), 8, "{row:?}");
+		assert_eq!(row.len().clamp(8, 9), row.len(), "{row:?}");
+		if row.len() == 9 && row[3].starts_with("prevented") {
+			assert!(
+				test_exists(row[8]),
+				"{} names no test in ingress/tests: {}",
+				row[7],
+				row[8]
+			);
+		}
 		let id = row[0];
 		if id == "-" {
 			assert_eq!(

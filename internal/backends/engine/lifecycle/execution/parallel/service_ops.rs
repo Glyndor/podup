@@ -4,6 +4,7 @@
 //! allowed to finish before the failure surfaces. The teardown path, which
 //! works per container rather than per service, lives in [`super::teardown`].
 
+use crate::backends::engine::workload::readiness::sidecar::Origin;
 use crate::engine::lifecycle::drop_recheck::{ContainerTarget, LifecycleGoal};
 use crate::engine::lifecycle::targets::{restart_deadline, stop_timeout_param};
 use crate::engine::Engine;
@@ -69,6 +70,7 @@ impl Engine {
 	pub(in crate::backends::engine::lifecycle) async fn start_one_service(
 		&self,
 		container_names: Vec<String>,
+		service: &crate::compose::types::Service,
 		any_live: &std::sync::atomic::AtomicBool,
 	) -> Result<()> {
 		if container_names.is_empty() {
@@ -81,10 +83,19 @@ impl Engine {
 				"{API_PREFIX}/containers/{}/start",
 				urlencoded(&container_name),
 			);
-			if let Err(e) = self
+			let started = self
 				.run_lifecycle_op(&path, &container_name, "Started", LifecycleGoal::Running)
-				.await
-			{
+				.await;
+			// Only a container this call started is settled; a 404 or a 304 is a no-op.
+			let settled = match started {
+				Ok(true) => {
+					self.settle_sidecar(&container_name, service, Origin::StartedNow)
+						.await
+				}
+				Ok(false) => Ok(()),
+				Err(e) => Err(e),
+			};
+			if let Err(e) = settled {
 				first_err.get_or_insert(e);
 			}
 		}
@@ -97,7 +108,7 @@ impl Engine {
 		&self,
 		container_names: Vec<String>,
 		grace: i32,
-		pre_stop: &[crate::compose::types::LifecycleHook],
+		service: &crate::compose::types::Service,
 		done: &str,
 		acted: &std::sync::atomic::AtomicBool,
 	) -> Result<()> {
@@ -109,7 +120,7 @@ impl Engine {
 			self.run_pre_stop(
 				&container_name,
 				&container_name,
-				pre_stop,
+				&service.pre_stop,
 				deadline.map(|budget| tokio::time::Instant::now() + budget),
 			)
 			.await;
@@ -136,7 +147,15 @@ impl Engine {
 				)
 				.await
 			{
-				Ok(true) => acted.store(true, std::sync::atomic::Ordering::Relaxed),
+				Ok(true) => {
+					acted.store(true, std::sync::atomic::Ordering::Relaxed);
+					if let Err(e) = self
+						.settle_sidecar(&container_name, service, Origin::StartedNow)
+						.await
+					{
+						first_err.get_or_insert(e);
+					}
+				}
 				Ok(false) => {}
 				Err(e) => {
 					first_err.get_or_insert(e);

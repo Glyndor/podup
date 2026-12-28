@@ -144,6 +144,12 @@ pub fn check_external_network_unknown(
 /// not reported.
 const PROXY_MARK: &str = "x-podup-egress-proxy";
 
+/// The key the generated ingress filter carries, as `compose::ingress` writes
+/// it. The binary cannot name the library's constant, so the text is copied
+/// here. A filter's way in belongs to the service that declares it, so the
+/// filter is not reported.
+const FILTER_MARK: &str = "x-podup-ingress-proxy";
+
 /// How many shared-namespace links are followed before the chain is reported
 /// as unknown. A longer chain, or a loop, is not followed.
 const MAX_CHAIN: usize = 8;
@@ -181,7 +187,10 @@ pub fn check_undeclared_outbound(
 	service: &Service,
 	file: &ComposeFile,
 ) -> Vec<Finding> {
-	if service.egress.is_some() || is_generated_proxy(file, service_name, service) {
+	if service.egress.is_some()
+		|| is_generated_proxy(file, service_name, service)
+		|| is_generated_filter(file, service_name, service)
+	{
 		return Vec::new();
 	}
 	routes(file, service, 0)
@@ -218,6 +227,27 @@ fn is_generated_proxy(file: &ComposeFile, name: &str, service: &Service) -> bool
 			.services
 			.get(owner)
 			.is_some_and(|declaring| declaring.egress.is_some())
+}
+
+/// Whether the container is the generated ingress filter of a declaring
+/// service, as the loader writes it: a top-level service named
+/// `<owner>-ingress`, marked with the owner's name, where the owner declares
+/// the filter. A job or an init step that carries the mark does not qualify;
+/// it is audited like any other container.
+fn is_generated_filter(file: &ComposeFile, name: &str, service: &Service) -> bool {
+	let Some(owner) = service
+		.unknown
+		.get(FILTER_MARK)
+		.and_then(|value| value.as_str())
+	else {
+		return false;
+	};
+	name == format!("{owner}-ingress")
+		&& file.services.contains_key(name)
+		&& file
+			.services
+			.get(owner)
+			.is_some_and(|declaring| declaring.ingress.is_some())
 }
 
 /// Every route the service has, one per non-internal or unresolved network,

@@ -167,6 +167,7 @@ pub(super) fn with_env<R>(f: impl FnOnce(&Path) -> R) -> R {
 
 mod auto_update;
 mod install;
+mod plan_uninstall;
 mod platform;
 mod status;
 mod uninstall;

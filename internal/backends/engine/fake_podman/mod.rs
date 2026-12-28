@@ -65,6 +65,10 @@ pub(super) enum FakeReply {
 	/// which is exactly why the client needs a deadline rather than trusting the
 	/// peer to answer.
 	Silent,
+	/// The inner reply, sent only after the given delay on the wire. A reply
+	/// that arrives late, so a test can see what a client does while it waits.
+	/// The delay wraps one reply; a delay inside a delay is not supported.
+	Delayed(std::time::Duration, Box<FakeReply>),
 	/// A status line and the given headers, with no body. What a `HEAD` gets.
 	///
 	/// The container-archive stat lives entirely in a response header
@@ -236,4 +240,44 @@ pub(super) fn hook_never_returns(listing: Arc<Mutex<String>>) -> FakePodman {
 		}
 		FakeReply::Body(200, "{}".to_string())
 	})
+}
+
+/// The answers of a generated egress proxy that runs and logged `listening`:
+/// its inspect says running, its log has the listening line. A daemon that
+/// serves a proxy calls this first, so a start is settled at once and not after
+/// the stability window. The answers begin with the proxy's start request, which
+/// `started` records; before it, every request is left to the daemon, so the
+/// existence check that `up` makes before it creates the proxy keeps its answer.
+/// `None` for every other request.
+pub(super) fn proxy_answer(
+	method: &str,
+	target: &str,
+	started: &std::sync::atomic::AtomicBool,
+) -> Option<(u16, String)> {
+	if method == "POST" && target.contains("-egress-") && target.contains("/start") {
+		started.store(true, std::sync::atomic::Ordering::SeqCst);
+		return None;
+	}
+	if method != "GET"
+		|| !target.contains("/containers/")
+		|| !target.contains("-egress-")
+		|| !started.load(std::sync::atomic::Ordering::SeqCst)
+	{
+		return None;
+	}
+	if target.contains("/logs") {
+		let body = "{\"event\":\"listening\"}\n";
+		let len = char::from(u8::try_from(body.len()).unwrap());
+		return Some((
+			200,
+			format!("\u{1}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}{len}{body}"),
+		));
+	}
+	if target.contains("/json") {
+		// The proxy is this project's, so the inspect carries its label: the
+		// ownership check refuses an unlabelled container of the same name.
+		let body = r#"{"Labels":{"podup.project":"proj"},"Config":{"Labels":{"podup.project":"proj"}},"State":{"Status":"running","StartedAt":"2026-01-01T00:00:00Z"},"RestartCount":0}"#;
+		return Some((200, body.to_string()));
+	}
+	None
 }

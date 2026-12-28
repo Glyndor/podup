@@ -1,12 +1,9 @@
 //! The changes a generated proxy makes to the service it serves: the network
 //! the service joins, the dependency on the proxy, and the proxy variables.
 
-use indexmap::IndexMap;
 use serde_yaml::Value;
 
-use crate::compose::types::{
-	DependsOn, DependsOnCondition, EnvVars, Service, ServiceCondition, ServiceNetworks,
-};
+use crate::compose::types::{EnvVars, Service};
 
 /// The key on a generated proxy that records the variables `attach` set on its
 /// service, with the exact values. `detach` acts only on these, so it never
@@ -22,20 +19,6 @@ pub(super) const NO_PROXY_VARS: [&str; 2] = ["NO_PROXY", "no_proxy"];
 /// The start of the no-proxy list: the loopback names never go through a proxy.
 pub(super) const NO_PROXY_BASE: &str = "localhost,127.0.0.1,::1";
 
-/// Drop `key` from a field that is written in one of three forms: absent, a
-/// list of names, or a map keyed by name. `networks:` and `depends_on:` both
-/// take this form, so both are read by this one macro.
-macro_rules! drop_key_from {
-	($field:expr, $kind:ident, $key:expr) => {{
-		let (list, map) = match $field {
-			$kind::Empty => (None, None),
-			$kind::List(names) => (Some(names), None),
-			$kind::Map(map) => (None, Some(map)),
-		};
-		drop_key(list, map, $key);
-	}};
-}
-
 /// Connect `svc` to the proxy: join its internal `network`, wait for the
 /// `proxy`, and, when the declaration names a host, point the proxy
 /// variables at `proxy_url`. `peers` are the services that share a network
@@ -50,8 +33,8 @@ pub(super) fn attach(
 	peers: &[String],
 	with_env: bool,
 ) -> Vec<(String, String)> {
-	attach_network(&mut svc.networks, network);
-	add_dependency(&mut svc.depends_on, proxy);
+	crate::compose::sidecar::attach_network(&mut svc.networks, network);
+	crate::compose::sidecar::add_dependency(&mut svc.depends_on, proxy, Some(true));
 	let mut added = Vec::new();
 	if with_env {
 		let no_proxy = no_proxy_value(peers);
@@ -74,28 +57,8 @@ pub(super) fn attach(
 /// removed; one that starts with it and a comma has its author's rest put
 /// back exactly; anything else is the author's and is left as it is.
 pub(super) fn detach(svc: &mut Service, proxy: &str, network: &str, added: &[(String, String)]) {
-	drop_key_from!(&mut svc.networks, ServiceNetworks, network);
-	// An author's entry on the proxy keeps its condition, so only the entry in the
-	// shape `add_dependency` writes is removed.
-	if let DependsOn::Map(map) = &mut svc.depends_on {
-		if map.get(proxy).is_some_and(is_generated_dependency) {
-			map.shift_remove(proxy);
-		}
-	} else {
-		drop_key_from!(&mut svc.depends_on, DependsOn, proxy);
-	}
-	// `attach` widens an absent field to a list or a map; once nothing is left in
-	// it, the field is absent again, as the author wrote it.
-	if matches!(&svc.networks, ServiceNetworks::List(names) if names.is_empty())
-		|| matches!(&svc.networks, ServiceNetworks::Map(map) if map.is_empty())
-	{
-		svc.networks = ServiceNetworks::Empty;
-	}
-	if matches!(&svc.depends_on, DependsOn::List(names) if names.is_empty())
-		|| matches!(&svc.depends_on, DependsOn::Map(map) if map.is_empty())
-	{
-		svc.depends_on = DependsOn::Empty;
-	}
+	crate::compose::sidecar::detach_network(&mut svc.networks, network);
+	crate::compose::sidecar::remove_dependency(&mut svc.depends_on, proxy, Some(true));
 	for (var, value) in added {
 		let Some(current) = env_value(&svc.environment, var) else {
 			continue;
@@ -157,67 +120,6 @@ pub(super) fn no_proxy_value(peers: &[String]) -> String {
 		value.push_str(peer);
 	}
 	value
-}
-
-fn attach_network(networks: &mut ServiceNetworks, name: &str) {
-	match networks {
-		ServiceNetworks::Empty => *networks = ServiceNetworks::List(vec![name.to_string()]),
-		ServiceNetworks::List(names) => {
-			if !names.iter().any(|n| n == name) {
-				names.push(name.to_string());
-			}
-		}
-		ServiceNetworks::Map(map) => {
-			map.entry(name.to_string()).or_insert(None);
-		}
-	}
-}
-
-/// Drop `key` from whichever form a list-or-map field holds: the list of names,
-/// or the map keyed by name. Both `networks:` and `depends_on:` are read this way.
-fn drop_key<V>(list: Option<&mut Vec<String>>, map: Option<&mut IndexMap<String, V>>, key: &str) {
-	if let Some(names) = list {
-		names.retain(|n| n != key);
-	}
-	if let Some(map) = map {
-		map.shift_remove(key);
-	}
-}
-
-/// Add the proxy as a dependency that starts first and restarts the service
-/// when it restarts. The short forms are widened to the long form.
-fn add_dependency(depends: &mut DependsOn, proxy: &str) {
-	let mut map: IndexMap<String, DependsOnCondition> = match std::mem::take(depends) {
-		DependsOn::Empty => IndexMap::new(),
-		DependsOn::List(names) => names
-			.into_iter()
-			.map(|name| (name, started(None)))
-			.collect(),
-		DependsOn::Map(map) => map,
-	};
-	match map.get_mut(proxy) {
-		// The author's own entry: its condition stays, and only `restart` is set.
-		Some(entry) => entry.restart = Some(true),
-		None => {
-			map.insert(proxy.to_string(), started(Some(true)));
-		}
-	}
-	*depends = DependsOn::Map(map);
-}
-
-/// True for the entry `add_dependency` writes: started, restarted with its owner.
-fn is_generated_dependency(entry: &DependsOnCondition) -> bool {
-	entry.condition == ServiceCondition::ServiceStarted
-		&& entry.restart == Some(true)
-		&& entry.required.is_none()
-}
-
-fn started(restart: Option<bool>) -> DependsOnCondition {
-	DependsOnCondition {
-		condition: ServiceCondition::ServiceStarted,
-		restart,
-		required: None,
-	}
 }
 
 /// The value of an environment variable: `None` when it is absent, bare, or

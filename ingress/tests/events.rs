@@ -109,3 +109,90 @@ fn a_stuck_log_does_not_stop_the_stop() {
 	// The stopped line shares the stuck queue and is not asserted here: whether it is kept is an open question.
 	assert_eq!(filter.stop(), Some(0));
 }
+
+/// Asserts that `line` is one JSON object on one line: the strings close, the escapes are valid, and no raw control
+/// byte is left in it.
+fn assert_one_json_object(line: &str) {
+	let bytes = line.as_bytes();
+	assert!(
+		bytes.first() == Some(&b'{') && bytes.last() == Some(&b'}'),
+		"{line}"
+	);
+	assert!(bytes.iter().all(|&b| b >= 0x20), "{line:?}");
+	let (mut depth, mut in_str, mut escaped) = (0i32, false, false);
+	for &b in bytes {
+		if in_str {
+			if escaped {
+				assert!(b"\"\\/bfnrtu".contains(&b), "{line}");
+				escaped = false;
+			} else if b == b'\\' {
+				escaped = true;
+			} else if b == b'"' {
+				in_str = false;
+			}
+		} else {
+			match b {
+				b'"' => in_str = true,
+				b'{' | b'[' => depth += 1,
+				b'}' | b']' => depth -= 1,
+				_ => {}
+			}
+		}
+		assert!(depth >= 0, "{line}");
+	}
+	assert!(!in_str && !escaped && depth == 0, "{line}");
+}
+
+#[test]
+fn hostile_bytes_in_the_path_give_one_record_that_parses() {
+	// Each target and Host value with the status it gets: a raw quote or backslash is not a valid target, so the head
+	// parser refuses it (400) before the deny rule runs; the encoded forms reach the deny rule (403). The Host value is
+	// logged once the head parses, so a quote in it reaches the record even when the host check refuses it.
+	let hostile = [
+		("/CANPATH/%22quoted%22", "www.example.com", 403),
+		("/CANPATH/\"raw\"", "www.example.com", 400),
+		("/CANPATH/back%5Cslash", "www.example.com", 403),
+		("/CANPATH/a\\b", "www.example.com", 400),
+		("/CANPATH/ctl%01%7F", "www.example.com", 403),
+		("/CANPATH/crlf%0D%0AX-Injected:%201", "www.example.com", 403),
+		(
+			"/CANPATH/%C3%A9%E2%82%AC%F0%9F%98%80",
+			"www.example.com",
+			403,
+		),
+		("/CANPATH", "\"quoted\".example.com", 400),
+		("/CANPATH", "back\\slash.example.com", 400),
+		("/CANPATH", "ctl\u{1}.example.com", 400),
+		("/CANPATH", "caf\u{e9}.example.com", 400),
+	];
+	for (path, host, want) in hostile {
+		let upstream = Upstream::start(OK);
+		let mut filter = Filter::start(upstream.port, &format!("{DENY}log-fields host,path\n"));
+		let request = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nX-C: a\"b\\c\r\n\r\n");
+		assert_eq!(
+			status(&filter.send(request.as_bytes())),
+			want,
+			"{path} {host:?}"
+		);
+		filter.stop();
+		let records: Vec<String> = filter
+			.lines_to_end()
+			.into_iter()
+			.filter(|line| line.contains("\"event\":\"refused\""))
+			.collect();
+		assert_eq!(records.len(), 1, "{path}");
+		assert_one_json_object(&records[0]);
+	}
+}
+
+#[test]
+fn authorization_cookie_and_query_never_reach_the_log() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, &format!("{DENY}log-fields path\n"));
+	let request = "POST /CANPATH?q=CANQUERY HTTP/1.1\r\nHost: www.example.com\r\nAuthorization: Bearer CANAUTH\r\nCookie: s=CANCOOKIE\r\nContent-Length: 0\r\n\r\n";
+	assert_eq!(status(&filter.send(request.as_bytes())), 403);
+	let line = filter.line("\"event\":\"refused\"");
+	for secret in ["CANAUTH", "CANCOOKIE", "CANQUERY"] {
+		assert!(!line.contains(secret), "{line}");
+	}
+}

@@ -82,11 +82,16 @@ fn allowed(command: &Commands) -> bool {
 		Commands::Generate {
 			kind: GenerateCommands::Quadlet { output },
 		} => output.is_none(),
-		// `install` shows the unit and the actions; `status` only reads.
+		// `install` shows the unit and the actions; `rebuild` and `uninstall` (with
+		// or without `--purge`) print their plan and stop before any change; `status`
+		// only reads.
 		Commands::Autostart { kind } => {
 			matches!(
 				kind,
-				AutostartCommands::Install { .. } | AutostartCommands::Status
+				AutostartCommands::Install { .. }
+					| AutostartCommands::Status
+					| AutostartCommands::Rebuild { .. }
+					| AutostartCommands::Uninstall { .. }
 			)
 		}
 		_ => false,

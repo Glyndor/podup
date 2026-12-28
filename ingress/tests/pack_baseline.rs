@@ -290,11 +290,42 @@ fn every_rule_of_the_baseline_refuses_what_it_names() {
 			assert!(upstream.received().len() > bytes, "{request:?}");
 		} else {
 			assert_eq!(upstream.connections(), connections, "{request:?}");
+			assert_eq!(upstream.received().len(), bytes, "{request:?}");
 			let line = filter.line("\"event\":\"refused\"");
 			let named = format!("\"rule\":\"{rule}\",\"status\":{want},");
 			assert!(line.contains(&named), "{request:?}: {line}");
 		}
 	}
+}
+
+#[test]
+fn the_path_forms_of_the_double_slash_and_dot_rules_refuse_and_login_passes() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, &rules());
+	// Each form is refused by the rule that names it: the double-slash rule for the two slashes, the dot-segment rule
+	// for `/a/../login`. The rule id is checked so that a 403 from another rule cannot hide a rule that is off.
+	let refused = [
+		("//login", "base.double-slash"),
+		("/%2Flogin", "base.double-slash"),
+		("/a/../login", "base.dot-segment"),
+		("/a//b", "base.double-slash"),
+	];
+	for (path, rule) in refused {
+		let request = format!("GET {path} HTTP/1.1\r\nHost: www.example.com\r\n\r\n");
+		let bytes = upstream.received().len();
+		let connections = upstream.connections();
+		let got = filter.send(request.as_bytes());
+		assert_eq!(status(&got), 403, "{path}");
+		assert_eq!(upstream.connections(), connections, "{path}");
+		assert_eq!(upstream.received().len(), bytes, "{path}");
+		let line = filter.line("\"event\":\"refused\"");
+		let named = format!("\"rule\":\"{rule}\",\"status\":403,");
+		assert!(line.contains(&named), "{path}: {line}");
+	}
+	let bytes = upstream.received().len();
+	let request = "GET /login HTTP/1.1\r\nHost: www.example.com\r\n\r\n";
+	assert_eq!(status(&filter.send(request.as_bytes())), 200);
+	assert!(upstream.received().len() > bytes);
 }
 
 #[test]

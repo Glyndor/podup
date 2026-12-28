@@ -1,0 +1,510 @@
+//! Tests of `add_ingress`: what a declaration becomes in the model.
+
+use crate::compose::types::{ComposeFile, DependsOn, ServiceCondition};
+use crate::parse_str;
+
+/// A project with one service that declares the filter.
+const ONE_SERVICE: &str = "services:
+  app:
+    image: x
+    networks: [inside]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+networks:
+  inside:
+    internal: true
+";
+
+/// A policy file the operator wrote.
+const POLICY: &str = "podup-ingress 1\npublic-host www.example.com\n";
+
+/// A project directory holding a policy file.
+fn project() -> tempfile::TempDir {
+	let dir = tempfile::tempdir().expect("tempdir");
+	std::fs::write(dir.path().join("ingress.policy"), POLICY).expect("write the policy");
+	dir
+}
+
+/// Parse a file, build the default network as the CLI does, and add the
+/// filters.
+pub(super) fn load(yaml: &str) -> (ComposeFile, tempfile::TempDir) {
+	let dir = project();
+	let mut file = parse_str(yaml).expect("the project parses");
+	crate::compose::normalize_default_network(&mut file);
+	super::add_ingress(&mut file, dir.path()).expect("the filter is generated");
+	(file, dir)
+}
+
+/// The error a declaration is refused with.
+pub(super) fn load_err(yaml: &str) -> String {
+	let dir = project();
+	let mut file = parse_str(yaml).expect("the project parses");
+	crate::compose::normalize_default_network(&mut file);
+	super::add_ingress(&mut file, dir.path())
+		.expect_err("the declaration must be refused")
+		.to_string()
+}
+
+#[test]
+fn one_service_gets_its_filter_networks_and_config() {
+	let (file, _dir) = load(ONE_SERVICE);
+
+	let internal = file.networks["ingress-in-app"]
+		.as_ref()
+		.expect("the network");
+	assert_eq!(internal.internal, Some(true));
+	assert!(file.networks["ingress-pub-app"].is_none());
+	let content = file.configs["ingress-app"]
+		.content
+		.as_deref()
+		.expect("the config holds the policy");
+	assert!(
+		content.starts_with("podup-ingress 1\n# pack baseline 1.0.0 sha256:"),
+		"{content}"
+	);
+
+	let filter = &file.services["app-ingress"];
+	assert_eq!(
+		filter.networks.names(),
+		["ingress-in-app".to_string(), "ingress-pub-app".to_string()]
+	);
+}
+
+#[test]
+fn the_service_joins_the_internal_network_and_waits_for_the_filter() {
+	let (file, _dir) = load(ONE_SERVICE);
+	let owner = &file.services["app"];
+	assert_eq!(
+		owner.networks.names(),
+		["inside".to_string(), "ingress-in-app".to_string()]
+	);
+	let DependsOn::Map(map) = &owner.depends_on else {
+		panic!("the dependency is a map");
+	};
+	let entry = map.get("app-ingress").expect("the filter is a dependency");
+	assert_eq!(entry.condition, ServiceCondition::ServiceStarted);
+	assert_eq!(entry.restart, None);
+}
+
+#[test]
+fn the_service_keeps_no_published_port() {
+	let (file, _dir) = load(ONE_SERVICE);
+	assert!(file.services["app"].ports.is_empty());
+}
+
+#[test]
+fn a_second_run_gives_the_same_file() {
+	let dir = project();
+	let mut file = parse_str(ONE_SERVICE).expect("the project parses");
+	crate::compose::normalize_default_network(&mut file);
+	super::add_ingress(&mut file, dir.path()).expect("the filter is generated");
+	let once = serde_yaml::to_string(&file).expect("the file renders");
+	super::add_ingress(&mut file, dir.path()).expect("the filter is generated");
+	let twice = serde_yaml::to_string(&file).expect("the file renders");
+	assert_eq!(once, twice);
+}
+
+#[test]
+fn a_service_with_both_keys_loads_twice_identically() {
+	let yaml = "services:
+  app:
+    image: x
+    networks: [inside]
+    x-podup-egress:
+      - host: example.com
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+networks:
+  inside:
+    internal: true
+";
+	let dir = project();
+	let mut file = parse_str(yaml).expect("the project parses");
+	crate::compose::normalize_default_network(&mut file);
+	crate::compose::egress::add_proxies(&mut file).expect("the proxy is generated");
+	super::add_ingress(&mut file, dir.path()).expect("the filter is generated");
+	let once = serde_yaml::to_string(&file).expect("the file renders");
+	super::add_ingress(&mut file, dir.path()).expect("the filter is generated");
+	let twice = serde_yaml::to_string(&file).expect("the file renders");
+	assert_eq!(once, twice);
+	assert!(file.services.contains_key("app-egress"));
+	assert!(file.services.contains_key("app-ingress"));
+}
+
+#[test]
+fn the_model_the_teardown_uses_holds_the_filter() {
+	let (file, _dir) = load(ONE_SERVICE);
+	assert!(file.services.contains_key("app-ingress"));
+}
+
+#[test]
+fn a_service_named_like_the_filter_is_refused() {
+	// The service goes into `services:`, before the top-level `networks:`.
+	let yaml = ONE_SERVICE.replacen(
+		"networks:\n",
+		"  app-ingress:\n    image: y\nnetworks:\n",
+		1,
+	);
+	let message = load_err(&yaml);
+	assert!(
+		message.contains(
+			"service 'app' declares x-podup-ingress, and 'app-ingress' is needed for its ingress filter: a service with that name is not generated by podup; rename it"
+		),
+		"{message}"
+	);
+}
+
+#[test]
+fn a_network_named_like_the_filter_network_is_refused() {
+	let yaml = format!("{}  ingress-in-app:\n    internal: true\n", ONE_SERVICE);
+	let message = load_err(&yaml);
+	assert!(
+		message.contains(
+			"service 'app' declares x-podup-ingress, and 'ingress-in-app' is needed for its ingress filter: a network with that name is not generated by podup; rename it"
+		),
+		"{message}"
+	);
+}
+
+#[test]
+fn a_config_named_like_the_filter_config_is_refused() {
+	let yaml = format!(
+		"{}configs:\n  ingress-app:\n    content: rules\n",
+		ONE_SERVICE
+	);
+	let message = load_err(&yaml);
+	assert!(
+		message.contains(
+			"service 'app' declares x-podup-ingress, and 'ingress-app' is needed for its ingress filter: a config with that name is not generated by podup, or differs from it; rename it"
+		),
+		"{message}"
+	);
+}
+
+/// A project whose only service is named `name` and declares the filter.
+fn named(name: &str) -> String {
+	ONE_SERVICE.replace("  app:\n", &format!("  {name}:\n"))
+}
+
+#[test]
+fn a_service_named_with_63_characters_gets_its_filter() {
+	let name = "a".repeat(63);
+	let (file, _dir) = load(&named(&name));
+	assert!(file.services.contains_key(&format!("{name}-ingress")));
+	assert!(file.configs.contains_key(&format!("ingress-{name}")));
+}
+
+#[test]
+fn a_service_named_with_64_characters_is_refused_for_its_name() {
+	let name = "a".repeat(64);
+	let message = load_err(&named(&name));
+	assert!(
+		message.contains(&format!(
+			"service '{name}' x-podup-ingress: the filter calls the service by its name, and this name cannot be a host: it takes labels of 1 to 63 letters, digits, '-' or '_' that do not start or end with '-', and it cannot be a number or an address; rename the service"
+		)),
+		"{message}"
+	);
+}
+
+#[test]
+fn a_service_named_with_121_characters_is_refused() {
+	let name = "a".repeat(121);
+	let message = load_err(&named(&name));
+	assert!(
+		message.contains(&format!(
+			"service '{name}' declares x-podup-ingress, and 'ingress-{name}' is needed for its ingress filter: the generated config name does not fit the engine's name rule"
+		)),
+		"{message}"
+	);
+}
+
+#[test]
+fn another_service_on_the_inbound_network_is_refused_by_name_on_first_load() {
+	let yaml = "services:
+  app:
+    image: x
+    networks: [inside]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+  web:
+    image: y
+    networks: [ingress-in-app]
+networks:
+  inside:
+    internal: true
+";
+	let error = load_err(yaml);
+	assert!(
+		error.contains("'web' is attached to 'ingress-in-app'"),
+		"{error}"
+	);
+}
+
+#[test]
+fn another_service_on_the_published_network_is_refused_by_name_on_first_load() {
+	let yaml = "services:
+  app:
+    image: x
+    networks: [inside]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+  web:
+    image: y
+    networks: [ingress-pub-app]
+networks:
+  inside:
+    internal: true
+";
+	let error = load_err(yaml);
+	assert!(
+		error.contains("'web' is attached to 'ingress-pub-app'"),
+		"{error}"
+	);
+}
+
+#[test]
+fn a_service_with_its_own_filter_on_the_inbound_network_of_another_is_refused_by_name() {
+	let yaml = "services:
+  app:
+    image: x
+    networks: [inside]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+  web:
+    image: y
+    networks: [inside, ingress-in-app]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3001
+      publish: \"127.0.0.1:8081\"
+networks:
+  inside:
+    internal: true
+";
+	let error = load_err(yaml);
+	assert!(
+		error.contains("'web' is attached to 'ingress-in-app'"),
+		"{error}"
+	);
+}
+
+#[test]
+fn a_job_on_the_inbound_network_is_refused_by_name_on_first_load() {
+	let yaml = "services:
+  app:
+    image: x
+    networks: [inside]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+jobs:
+  backup:
+    image: y
+    triggers: {manual: true}
+    networks: [ingress-in-app]
+networks:
+  inside:
+    internal: true
+";
+	let error = load_err(yaml);
+	assert!(
+		error.contains("'backup' is attached to 'ingress-in-app'"),
+		"{error}"
+	);
+}
+
+#[test]
+fn a_job_carrying_the_filter_mark_is_refused_by_name_on_first_load() {
+	let yaml = "services:
+  app:
+    image: x
+    networks: [inside]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+jobs:
+  backup:
+    image: y
+    triggers: {manual: true}
+    x-podup-ingress-proxy: app
+networks:
+  inside:
+    internal: true
+";
+	let error = load_err(yaml);
+	assert!(
+		error.contains("service 'backup' carries x-podup-ingress-proxy for 'app'"),
+		"{error}"
+	);
+}
+
+#[test]
+fn an_init_step_carrying_the_filter_mark_is_refused_by_name_on_first_load() {
+	let yaml = "services:
+  app:
+    image: x
+    networks: [inside]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+  web:
+    image: y
+    pre_start:
+      - image: z
+        x-podup-ingress-proxy: app
+networks:
+  inside:
+    internal: true
+";
+	let error = load_err(yaml);
+	assert!(
+		error.contains("service 'web/pre_start' carries x-podup-ingress-proxy for 'app'"),
+		"{error}"
+	);
+}
+
+#[test]
+fn two_services_with_a_filter_each_on_a_network_of_the_authors_still_load() {
+	let yaml = "services:
+  app:
+    image: x
+    networks: [shared]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+  web:
+    image: y
+    networks: [shared]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3001
+      publish: \"127.0.0.1:8081\"
+networks:
+  shared:
+    internal: true
+";
+	let (file, _dir) = load(yaml);
+	assert!(file.services.contains_key("app-ingress"));
+	assert!(file.services.contains_key("web-ingress"));
+	assert!(file.services["app"]
+		.networks
+		.names()
+		.contains(&"shared".to_string()));
+	assert!(file.services["web"]
+		.networks
+		.names()
+		.contains(&"shared".to_string()));
+}
+
+/// The error a filter the file already holds is refused with, once a service
+/// named `other` is added to the file.
+fn refused_next_to_the_filter(other: &str) -> String {
+	let (mut file, dir) = load(ONE_SERVICE);
+	let extra = parse_str(&format!("services:\n  other:\n{other}")).expect("the service parses");
+	file.services
+		.insert("other".to_string(), extra.services["other"].clone());
+	super::add_ingress(&mut file, dir.path())
+		.expect_err("the namespace must be refused")
+		.to_string()
+}
+
+#[test]
+fn a_service_taking_the_filters_namespace_is_refused_on_a_reload() {
+	let message =
+		refused_next_to_the_filter("    image: x\n    network_mode: \"service:app-ingress\"\n");
+	assert!(
+		message.contains("'other' shares the network namespace of the ingress filter of 'app', so it would be on both of its networks"),
+		"{message}"
+	);
+}
+
+#[test]
+fn a_service_taking_the_filters_namespace_by_replica_is_refused_on_a_first_load() {
+	let yaml = ONE_SERVICE.replacen(
+		"networks:\n",
+		"  other:\n    image: x\n    network_mode: \"container:lab-app-ingress-1\"\nnetworks:\n",
+		1,
+	);
+	let message = load_err(&yaml);
+	assert!(
+		message.contains("'other' shares the network namespace of the ingress filter of 'app', so it would be on both of its networks"),
+		"{message}"
+	);
+}
+
+#[test]
+fn a_network_whose_live_name_is_the_filter_network_is_refused() {
+	let yaml =
+		format!("{ONE_SERVICE}  sneaky:\n    external: true\n    name: lab_ingress-in-app\n");
+	let message = load_err(&yaml);
+	assert!(
+		message.contains("the network 'sneaky' is 'lab_ingress-in-app', the live network of the ingress filter of 'app': only the filter and the service may join it"),
+		"{message}"
+	);
+}
+
+#[test]
+fn an_external_network_keyed_as_the_published_network_is_refused() {
+	let yaml = format!("{ONE_SERVICE}  lab_ingress-pub-app:\n    external: true\n");
+	let message = load_err(&yaml);
+	assert!(
+		message.contains("the network 'lab_ingress-pub-app' is 'lab_ingress-pub-app', the live network of the ingress filter of 'app': only the filter and the service may join it"),
+		"{message}"
+	);
+}
+
+#[test]
+fn an_init_step_of_the_owner_without_networks_loads_on_the_inbound_network() {
+	let yaml = "services:\n  app:\n    image: x\n    networks: [inside]\n    pre_start:\n      - image: y\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"127.0.0.1:8080\"\nnetworks:\n  inside:\n    internal: true\n";
+	let (file, _dir) = load(yaml);
+	assert!(file.services["app"]
+		.networks
+		.names()
+		.contains(&"ingress-in-app".to_string()));
+	let steps = crate::compose::resolve::pre_start::effective_steps("app", &file.services["app"]);
+	let (_, step) = steps.first().expect("the owner has one init step");
+	assert!(step
+		.networks
+		.names()
+		.contains(&"ingress-in-app".to_string()));
+}
+
+#[test]
+fn a_printed_file_with_its_live_network_names_loads_again() {
+	let (mut file, dir) = load(ONE_SERVICE);
+	for (name, net) in file.networks.iter_mut() {
+		let net = net.get_or_insert_with(Default::default);
+		net.name.get_or_insert(format!("lab_{name}"));
+	}
+	for cfg in file.configs.values_mut() {
+		cfg.content = Some(crate::compose::types::REDACTED_PLACEHOLDER.to_string());
+	}
+	let printed = serde_yaml::to_string(&file).expect("the file renders");
+	let mut again = parse_str(&printed).expect("the printed file parses");
+	crate::compose::normalize_default_network(&mut again);
+	super::add_ingress(&mut again, dir.path()).expect("the printed file is accepted again");
+}
+
+#[test]
+fn an_owner_keeps_its_named_networks_when_the_filter_joins_it() {
+	let yaml = "services:\n  app:\n    image: x\n    networks: [default, backend]\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"127.0.0.1:8080\"\nnetworks:\n  backend:\n    internal: true\n";
+	let (file, _dir) = load(yaml);
+	let names = file.services["app"].networks.names();
+	for expected in ["default", "backend", "ingress-in-app"] {
+		assert!(names.iter().any(|name| name == expected), "{names:?}");
+	}
+}

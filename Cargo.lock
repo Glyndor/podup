@@ -741,6 +741,7 @@ dependencies = [
  "libc",
  "notify",
  "podup-egress",
+ "podup-ingress",
  "podup-yaml",
  "rustix",
  "serde",

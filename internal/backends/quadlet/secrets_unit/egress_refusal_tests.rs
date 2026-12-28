@@ -35,6 +35,19 @@ networks:
 }
 
 #[test]
+fn a_job_init_step_declaring_a_list_is_refused_by_the_export_and_named() {
+	let file = crate::parse_str(
+		"jobs:\n  backup:\n    image: x\n    triggers: {manual: true}\n    pre_start:\n      - image: y\n        x-podup-egress:\n          - host: example.com\n",
+	)
+	.unwrap();
+	let err = validate(&file)
+		.expect_err("an init step with a list is refused")
+		.to_string();
+	assert!(err.contains("'backup/pre_start"), "{err}");
+	assert!(err.contains("declares x-podup-egress"), "{err}");
+}
+
+#[test]
 fn a_file_without_a_declaration_is_accepted() {
 	let file = loaded(
 		"services:

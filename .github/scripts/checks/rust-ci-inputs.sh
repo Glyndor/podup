@@ -58,6 +58,7 @@
 #   deny.toml                   read by the supply-chain test
 #   fuzz/, bench/               read by the repository's own tests
 #   egress/                     the proxy, a member of the workspace
+#   ingress/                    the filter, a member of the workspace
 #   .github/dependabot.yml      read by the supply-chain test (and the CI-only answer when alone)
 #
 # The documentation is on the list above, and that is not an oversight:
@@ -156,6 +157,7 @@ while IFS= read -r path; do
 		Cargo.* | */Cargo.*) answer true false "$path changes the dependency graph" ;;
 		internal/*) answer true false "$path changes the crate" ;;
 		egress/*) answer true false "$path changes the proxy, a member of the workspace" ;;
+		ingress/*) answer true false "$path changes the filter, a member of the workspace" ;;
 		build.rs) answer true false "$path changes the build script" ;;
 		rustfmt.toml | .cargo/*) answer true false "$path changes what fmt and clippy do" ;;
 		# The test suite and the fixtures it reads. The shell and PowerShell

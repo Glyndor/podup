@@ -40,7 +40,8 @@ impl Engine {
 			for level in &levels {
 				let futs = level.iter().map(|name| {
 					let names = live_by_service.get(name).cloned().unwrap_or_default();
-					self.start_one_service(names, &any_live)
+					let service = &file.services[name];
+					self.start_one_service(names, service, &any_live)
 				});
 				if let Some(e) = first_error(join_bounded(futs).await) {
 					first_err.get_or_insert(e);

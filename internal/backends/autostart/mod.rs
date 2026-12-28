@@ -26,10 +26,13 @@ mod unit_quoting_tests;
 mod conflict_tests;
 
 pub use detect::{installed_mode, InstalledMode};
-pub use install::{install, install_start, uninstall};
+pub use install::{install, install_start, plan_uninstall, uninstall};
 pub use options::InstallOptions;
 pub use paths::max_stop_grace_secs;
-pub use quadlet::{install_quadlet, rebuild_quadlet, uninstall_quadlet};
+pub use quadlet::{
+	install_quadlet, plan_rebuild_quadlet, plan_uninstall_quadlet, rebuild_quadlet,
+	uninstall_quadlet,
+};
 pub use service::{
 	render_service_unit, render_update_service_unit, render_update_timer_unit,
 	update_service_file_name, update_timer_file_name, validate_auto_update_interval,

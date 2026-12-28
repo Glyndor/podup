@@ -337,3 +337,29 @@ fn invalid_prints_without_the_unsupported_feature_label() {
 		.to_string()
 		.starts_with("unsupported feature: "));
 }
+
+#[test]
+fn sidecar_not_started_shows_the_tail_escaped_on_one_line_and_the_hint_on_its_own() {
+	let err = ComposeError::SidecarNotStarted {
+		container: "proj-web-ingress".into(),
+		reason: "it is exited (exit code 2)".into(),
+		tail: vec!["boom\nfake check".into()],
+		hint: "the policy file named by x-podup-ingress".into(),
+	};
+	assert_eq!(
+		err.to_string(),
+		"proj-web-ingress did not start: it is exited (exit code 2)\n  | boom\\nfake check\n  check the policy file named by x-podup-ingress"
+	);
+}
+
+#[test]
+fn sidecar_not_ready_pins_the_bound_in_seconds() {
+	let err = ComposeError::SidecarNotReady {
+		container: "proj-web-egress".into(),
+		seconds: 10,
+	};
+	assert_eq!(
+		err.to_string(),
+		"proj-web-egress did not become ready in 10 s"
+	);
+}

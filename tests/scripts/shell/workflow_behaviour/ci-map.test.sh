@@ -35,6 +35,23 @@ check() { # <description> <expected> <actual>
 }
 
 check "the real tree matches the map" 0 "$(python3 "$map" --check >"$WORK/real.log" 2>&1; echo $?)"
+
+# map.py makes a scratch repository per run: none of it may stay behind, pass or fail.
+leftover() { # <folder>
+	if [ -z "$(ls -A "$1")" ]; then echo empty; else echo "left: $(ls -A "$1")"; fi
+}
+tmp_ok="$WORK/tmp-ok"
+mkdir "$tmp_ok"
+check "map.py --check leaves TMPDIR empty" 0 "$(TMPDIR="$tmp_ok" python3 "$map" --check >"$WORK/ok.log" 2>&1; echo $?)"
+check "map.py --check cleans its scratch folder" empty "$(leftover "$tmp_ok")"
+tmp_fail="$WORK/tmp-fail"
+mkdir "$tmp_fail"
+rm -rf "$WORK/fail-checks" "$WORK/fail-workflows"
+cp -R "$HERE/.github/scripts/checks" "$WORK/fail-checks"
+cp -R "$HERE/.github/workflows" "$WORK/fail-workflows"
+python3 "$plants" 0 "$WORK/fail-checks" "$WORK/fail-workflows" || check "planted failure finds its text" planted "not found"
+check "map.py --check fails and cleans its scratch folder" "1 empty" "$(TMPDIR="$tmp_fail" MAP_ONLY="$(python3 "$plants" --affects 0)" MAP_CHECKS="$WORK/fail-checks" MAP_WORKFLOWS="$WORK/fail-workflows" python3 "$map" --check >"$WORK/fail.log" 2>&1; echo "$? $(leftover "$tmp_fail")")"
+
 count="$(python3 "$plants" --count)"
 i=0
 while [ "$i" -lt "$count" ]; do

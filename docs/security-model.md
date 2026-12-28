@@ -20,13 +20,19 @@ Runtime privileges, trust boundaries and validation. The [threat model](threat-m
 
 ## The ingress policy
 
+A service that declares `x-podup-ingress:` is placed behind a filter podup generates. The filter is the container that faces the network: it holds the published address, reads one policy text, and forwards what the policy allows to the service. It guards that published address and nothing else: a container that shares another network with the service reaches it there without passing the filter, so give the service only the networks its peers need. The networks `ingress-in-<service>` and `ingress-pub-<service>` belong to podup: only the filter and the service, with its own init steps, may join the first, only the filter the second; and a file where another container names one of them, takes the filter's network namespace or names its live network, is refused. A container that takes the network namespace of the service is, for the network, the service: it is behind the filter with it and reaches it without passing through the filter.
+
+The filter does not terminate TLS. Whatever terminates TLS for the published address stands in front of the filter, and the filter stands behind it.
+
+The Quadlet export refuses a project that has a declaration. `generate quadlet` stops with a message that says the service `declares x-podup-ingress, and the policy of its filter is inline content that the Quadlet export does not write yet`, because no unit writes that policy yet. Run the project with `podup up`, or remove the key.
+
 What the filter fixes, and what the operator decides:
 
 - Fixed: the framing rules. A policy cannot change them. A folded header line, a `CONNECT` or a malformed `Host` gets `400`, and an HTTP version the filter does not speak gets `505`.
 - The operator's: the hosts the service answers to, the forwarded headers, the upgrades, the limits, the logging and the rules of the pack. Each one has a starting value, listed below, and the policy file can change it.
 - The operator's too: every rule of a pack can be excepted by its id, with a reason. `except base.source-map the source map is public` lets that one rule go and leaves the rest in force. `podup config` prints the line with its reason. An `except` that names a rule the policy does not hold is refused.
 
-The policy file starts with the line `podup-ingress 1` and holds at most 196,608 bytes. A pack holds at most 65,536 bytes. It has to be a regular file: a link, a pipe or a device is refused. A minimal policy that names its host and sets one limit:
+The policy file starts with the line `podup-ingress 1` and holds at most 65,536 bytes. It has to be a regular file: a link, a pipe or a device is refused. A pack holds at most 65,536 bytes, and the text the filter reads, with its pack and the policy composed together, holds at most 196,608 bytes. A minimal policy that names its host and sets one limit:
 
 ```
 podup-ingress 1
@@ -60,7 +66,7 @@ The settings and their starting values:
 | Setting | Starting value | What switching it off costs |
 |---|---|---|
 | `public-host NAME` | none; the policy needs one, or `unlisted-host pass` | `unlisted-host pass` turns the host check off: every host is forwarded. Up to 256 hosts. |
-| `public-port PORT` | none; up to 32 | A request whose `Host` names a declared port keeps the port upstream, except the default port of the scheme the service reads: under `forwarded rewrite` the one the filter announces, under `forwarded keep` the client's `X-Forwarded-Proto` when it is a single `http` or `https` value passed on as sent, the policy's `forwarded-proto` when the client sent no `X-Forwarded-Proto` line. When lines were sent and none is one such value, the scheme is unknown and a declared port stays in `Host`. Under `forwarded keep` only the hyphen spelling `X-Forwarded-Proto` decides the scheme; `X_Forwarded_Proto` is passed on and decides nothing. Under `unlisted-host pass` the host is not checked, and the port is kept all the same. A port that is not declared is dropped, so a client cannot choose the port of the links the service writes. |
+| `public-port PORT` | none; up to 32 | A request whose `Host` names a declared port keeps the port upstream, except the default port of the scheme the service reads: under `forwarded rewrite` the one the filter announces, under `forwarded keep` the client's `X-Forwarded-Proto` when it is a single `http` or `https` value passed on as sent, the policy's `forwarded-proto` when the client sent no `X-Forwarded-Proto` line. When lines were sent and none is one such value, the scheme is unknown and a declared port stays in `Host`. Under `forwarded keep` only the hyphen spelling `X-Forwarded-Proto` decides the scheme; `X_Forwarded_Proto` is passed on and decides nothing. Under `unlisted-host pass` the host is not checked, and the port is kept all the same. A port that is not declared is dropped, so a client cannot choose the port of the links the service writes. podup writes a line for the port of the address the filter publishes. |
 | `unlisted-host 400`, `403`, `404`, `421` or `pass` | `421` | `pass` forwards a request for a host that was not named. The other values set the status of that refusal. |
 | `forwarded rewrite` or `keep` | `rewrite` | `keep` relays the client's forwarded headers unchanged and writes none, so the service reads what the client sent. |
 | `forwarded-proto http` or `https` | `https` | Used only by `rewrite`: the scheme written to `X-Forwarded-Proto` for the service, unless a trusted peer sent one. The default writes `https`, so a service published on a clear-HTTP address is told every request was TLS: write `forwarded-proto http` for that case. |

@@ -305,3 +305,98 @@ fn autostart_units_carry_the_ownership_marker() {
 		}
 	});
 }
+
+/// The legacy auto-update pair of another project, `demo-update`, sits at the
+/// names the legacy pair of `demo` used. Its files name `demo-update` with the
+/// role those names carry, so only the owner tells them apart.
+fn write_another_projects_legacy_pair(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+	std::fs::create_dir_all(dir).unwrap();
+	let service = dir.join("podup-demo-update.service");
+	let timer = dir.join("podup-demo-update.timer");
+	std::fs::write(
+		&service,
+		"\
+[Unit]
+Description=podup demo-update auto-update
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/podup -p demo-update up -d
+",
+	)
+	.unwrap();
+	std::fs::write(
+		&timer,
+		"\
+[Unit]
+Description=podup demo-update auto-update timer
+
+[Timer]
+OnCalendar=daily
+",
+	)
+	.unwrap();
+	(service, timer)
+}
+
+/// Installing the auto-update pair of `demo` leaves the legacy-named pair of
+/// `demo-update` alone: neither file is removed and neither unit is disabled.
+#[test]
+fn autostart_auto_update_install_leaves_another_projects_legacy_pair_alone() {
+	with_env(|root| {
+		let dir = root.join("systemd/user");
+		let (service, timer) = write_another_projects_legacy_pair(&dir);
+		let before = (
+			std::fs::read(&service).unwrap(),
+			std::fs::read(&timer).unwrap(),
+		);
+
+		let sc = FakeCtl::new();
+		install(&sc, &opts_with_interval(root, "demo", false, true, "daily")).unwrap();
+
+		assert_eq!(
+			(
+				std::fs::read(&service).expect("the other project's legacy oneshot"),
+				std::fs::read(&timer).expect("the other project's legacy timer"),
+			),
+			before,
+			"installing 'demo' changed the legacy pair of 'demo-update'"
+		);
+		assert!(
+			!sc.systemctl_log().iter().any(|c| c
+				.iter()
+				.any(|a| a == "podup-demo-update.service" || a == "podup-demo-update.timer")),
+			"the other project's legacy units must not be disabled: {:?}",
+			sc.systemctl_log()
+		);
+	});
+}
+
+/// Uninstalling `demo` leaves the legacy-named pair of `demo-update` alone too:
+/// neither file is removed and neither unit is disabled.
+#[test]
+fn autostart_uninstall_leaves_another_projects_legacy_pair_alone() {
+	with_env(|root| {
+		let dir = root.join("systemd/user");
+		let (service, timer) = write_another_projects_legacy_pair(&dir);
+
+		let sc = FakeCtl::new();
+		uninstall(&sc, "demo").unwrap();
+
+		assert!(
+			service.is_file(),
+			"the legacy oneshot of 'demo-update' must survive the uninstall of 'demo'"
+		);
+		assert!(
+			timer.is_file(),
+			"the legacy timer of 'demo-update' must survive the uninstall of 'demo'"
+		);
+		assert!(
+			!sc.systemctl_log().iter().any(|c| c
+				.iter()
+				.any(|a| a == "podup-demo-update.service" || a == "podup-demo-update.timer")),
+			"the other project's legacy units must not be disabled: {:?}",
+			sc.systemctl_log()
+		);
+	});
+}
