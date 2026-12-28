@@ -3,6 +3,7 @@
 //! All fallible operations return [`Result<T>`], which is an alias for
 //! `std::result::Result<T, ComposeError>`.
 
+use crate::compose::types::shape::known_reason;
 use std::fmt;
 
 /// All errors produced by podup.
@@ -320,6 +321,47 @@ fn format_memory_limit(limit: i64) -> String {
 	}
 }
 
+/// The fixed reason of a YAML refusal after a colon, or nothing. The reason
+/// is a constant of the parser, so it never echoes the file.
+pub(crate) fn reason_suffix(e: &serde_yaml::Error) -> String {
+	e.reason()
+		.map(|reason| format!(": {reason}"))
+		.unwrap_or_default()
+}
+
+/// Where a value of the document is wrong and why, as
+/// `services.web.ports at line 4, column 5: expected a list`. The key path is
+/// the names the file gives, cleaned like any name shown; the reason is one of
+/// a fixed set of texts. The value itself and a message built from it never
+/// appear. `None` when the refusal is about no key and no kind (a syntax
+/// error), so the caller keeps its own wording.
+pub(crate) fn parse_place(e: &serde_yaml::Error) -> Option<String> {
+	let path = e.path();
+	let wanted = e.expected();
+	if path.is_none() && wanted.is_none() {
+		return None;
+	}
+	let mut place = String::new();
+	if let Some(path) = path {
+		place.push_str(&sanitize_name(&path));
+	}
+	if let Some(loc) = e.location() {
+		if !place.is_empty() {
+			place.push(' ');
+		}
+		place.push_str(&format!("at line {}, column {}", loc.line(), loc.column()));
+	}
+	let reason = known_reason(e)
+		.or_else(|| e.reason())
+		.map(str::to_owned)
+		.or_else(|| wanted.map(|wanted| format!("expected {}", wanted.phrase())));
+	Some(match reason {
+		Some(reason) if place.is_empty() => reason,
+		Some(reason) => format!("{place}: {reason}"),
+		None => place,
+	})
+}
+
 impl fmt::Display for ComposeError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
@@ -328,14 +370,16 @@ impl fmt::Display for ComposeError {
 			// own content), which would echo a non-compose file pointed at with `-f`
 			// straight onto stderr. Location (line/column) is enough to find the
 			// problem without leaking the bytes.
-			Self::Parse(e) => match e.location() {
-				Some(loc) => write!(
+			Self::Parse(e) => match (parse_place(e), e.location()) {
+				(Some(place), _) => write!(f, "failed to parse compose file: {place}"),
+				(None, Some(loc)) => write!(
 					f,
-					"failed to parse compose file at line {}, column {}",
+					"failed to parse compose file at line {}, column {}{}",
 					loc.line(),
-					loc.column()
+					loc.column(),
+					reason_suffix(e)
 				),
-				None => write!(f, "failed to parse compose file"),
+				(None, None) => write!(f, "failed to parse compose file{}", reason_suffix(e)),
 			},
 			Self::FileNotFound(s) => write!(f, "compose file not found: {}", sanitize_name(s)),
 			Self::Io(e) => write!(f, "io error: {e}"),

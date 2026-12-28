@@ -189,6 +189,27 @@ fn hostile_bytes_in_the_path_give_one_record_that_parses() {
 }
 
 #[test]
+fn a_rate_refusal_names_the_method_host_and_path() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(
+		upstream.port,
+		"limit rate 1/h\nlog refused\nlog-fields method,host,path\n",
+	);
+	assert_eq!(status(&filter.send(GOOD)), 200);
+	let refused = b"GET /refused-path HTTP/1.1\r\nHost: www.example.com\r\n\r\n";
+	assert_eq!(status(&filter.send(refused)), 429);
+	let line = filter.line("\"event\":\"refused\"");
+	assert!(
+		line.contains("\"rule\":\"limit.rate\",\"status\":429,"),
+		"{line}"
+	);
+	assert!(line.contains("\"method\":\"GET\""), "{line}");
+	assert!(line.contains("\"host\":\"www.example.com\""), "{line}");
+	assert!(line.contains("\"path\":\"/refused-path\""), "{line}");
+	assert_eq!(upstream.connections(), 1);
+}
+
+#[test]
 fn authorization_cookie_and_query_never_reach_the_log() {
 	let upstream = Upstream::start(OK);
 	let filter = Filter::start(upstream.port, &format!("{DENY}log-fields path\n"));

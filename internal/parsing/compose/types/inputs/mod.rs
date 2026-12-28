@@ -3,6 +3,7 @@
 //! volume, secret and config mounts.
 
 pub mod build;
+mod build_long;
 mod build_ssh;
 pub mod env;
 pub(crate) mod mode;

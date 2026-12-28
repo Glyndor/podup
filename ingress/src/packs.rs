@@ -40,6 +40,12 @@ pub const PACKS: &[Pack] = &[
 		baseline: Some(DEFAULT_BASELINE),
 		rules: include_str!("../packs/php/1.0.0/rules.policy"),
 	},
+	Pack {
+		name: "php",
+		version: "1.1.0",
+		baseline: Some(DEFAULT_BASELINE),
+		rules: include_str!("../packs/php/1.1.0/rules.policy"),
+	},
 ];
 
 /// The pack `name` at `version`, when podup ships it.

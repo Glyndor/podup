@@ -438,7 +438,12 @@ fn a_port_above_the_range_is_a_parse_error_and_not_truncated() {
 	let error = parse_str("services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./p\n      port: 70000\n      publish: \"127.0.0.1:8080\"\n")
 		.expect_err("the port is out of range")
 		.to_string();
-	assert!(error.contains("failed to parse compose file"), "{error}");
+	assert!(
+		error.contains(
+			"service 'app' x-podup-ingress: port must be a number from 1 to 65535, for example port: 3000"
+		),
+		"{error}"
+	);
 }
 
 #[test]

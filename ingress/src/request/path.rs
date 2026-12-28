@@ -9,6 +9,7 @@
 //! # What a path rule reads
 //!
 //! A path rule (`deny` with `path=`, `prefix=`, `last=`, `segment=`, `suffix=`, `segment-suffix=`, `segment-prefix=`,
+//! `segment-contains=`,
 //! and an `upgrade allow` prefix) is tried against every reading of the path. A reading is what a lenient server might
 //! read the path as. The filter models these behaviours, and a reading is any result of them applied in any order:
 //!

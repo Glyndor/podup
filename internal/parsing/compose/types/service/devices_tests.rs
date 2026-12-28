@@ -27,11 +27,13 @@ fn short_and_long_entries_mix() {
 
 #[test]
 fn a_long_entry_without_a_target_is_refused_by_index() {
-	let err = devices("devices:\n  - /dev/null\n  - {source: /dev/zero}\n")
-		.unwrap_err()
-		.to_string();
+	let err = crate::compose::parse_str(
+		"services:\n  web:\n    image: nginx\n    devices: [/dev/null, {source: /dev/zero}]\n",
+	)
+	.unwrap_err()
+	.to_string();
 	assert!(
-		err.contains("devices[1] is missing a mount target"),
+		err.contains("devices[1]") && err.contains("missing `target`"),
 		"{err}"
 	);
 }

@@ -481,3 +481,39 @@ fn a_null_mem_limit_and_a_null_cpus_keep_the_defaults_of_an_absent_key() {
 	assert_eq!(null.mem_limit, absent.mem_limit);
 	assert_eq!(null.cpus, absent.cpus);
 }
+
+/// A project whose `app` declares the filter with `port: {port}` as written.
+fn port_as(port: &str) -> String {
+	format!(
+		"services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: {port}\n      publish: \"127.0.0.1:8080\"\n"
+	)
+}
+
+#[test]
+fn a_quoted_zero_port_is_refused_by_the_range_check() {
+	let error = error_of(&port_as("\"0\""));
+	assert!(error.contains("port must be 1 to 65535"), "{error}");
+}
+
+#[test]
+fn a_quoted_port_with_spaces_around_it_is_the_port_it_names() {
+	assert_eq!(loads(&port_as("\" 3000 \"")).port, 3000);
+}
+
+#[test]
+fn the_highest_quoted_port_number_is_read_as_65535() {
+	assert_eq!(loads(&port_as("\"65535\"")).port, 65535);
+}
+
+#[test]
+fn a_quoted_hex_port_is_read_as_the_plain_hex_port_is() {
+	assert_eq!(loads(&port_as("0x10")).port, 16);
+	assert_eq!(loads(&port_as("\"0x10\"")).port, 16);
+}
+
+#[test]
+fn a_null_publish_is_refused_with_the_publish_message() {
+	let yaml = "services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish:\n";
+	let error = error_of(yaml);
+	assert!(error.contains(PUBLISH_MESSAGE), "{error}");
+}

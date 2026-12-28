@@ -127,3 +127,73 @@ fn a_blank_cpu_count_is_the_default_not_the_blank_text() {
 	spec.cpus = Some("  ".to_string());
 	assert_eq!(build("app", &owner(), &spec).cpus.as_deref(), Some("1.0"));
 }
+
+#[test]
+fn the_filter_takes_none_of_the_owners_runtime_settings_but_its_profiles() {
+	let file = crate::parse_str(
+		"services:\n  app:\n    image: x\n    profiles: [web]\n    restart: always\n    user: \"1000:1000\"\n    environment: {A: b}\n    labels: {x: y}\n    volumes: [\"/a:/b\"]\n    depends_on: [db]\n",
+	)
+	.expect("the project parses");
+	let parsed = &file.services["app"];
+	let filter = build("app", parsed, &spec());
+	let baseline = build("app", &owner(), &spec());
+
+	// `Service` has no `PartialEq`, so the settings are compared by their debug text.
+	assert_eq!(
+		format!("{:?}", filter.restart),
+		format!("{:?}", baseline.restart)
+	);
+	assert_eq!(format!("{:?}", filter.user), format!("{:?}", baseline.user));
+	assert_eq!(
+		format!("{:?}", filter.environment),
+		format!("{:?}", baseline.environment)
+	);
+	assert_eq!(
+		format!("{:?}", filter.labels),
+		format!("{:?}", baseline.labels)
+	);
+	assert_eq!(
+		format!("{:?}", filter.volumes),
+		format!("{:?}", baseline.volumes)
+	);
+	assert_eq!(
+		format!("{:?}", filter.depends_on),
+		format!("{:?}", baseline.depends_on)
+	);
+	assert_eq!(filter.profiles, parsed.profiles);
+}
+
+#[test]
+fn the_filter_takes_none_of_the_owners_privilege_devices_secrets_or_ports() {
+	let file = crate::parse_str(
+		"services:\n  app:\n    image: x\n    profiles: [web]\n    privileged: true\n    cap_add: [NET_ADMIN]\n    network_mode: host\n    read_only: false\n    devices: [\"/dev/fuse:/dev/fuse\"]\n    command: [\"sh\", \"-c\", \"run\"]\n    entrypoint: [\"/entry\"]\n    env_file: [.env]\n    secrets: [tok]\n    security_opt: [\"seccomp=unconfined\"]\n    ports: [\"8080:80\"]\nsecrets:\n  tok:\n    file: ./tok\n",
+	)
+	.expect("the project parses");
+	let parsed = &file.services["app"];
+	let filter = build("app", parsed, &spec());
+	let baseline = build("app", &owner(), &spec());
+
+	assert_eq!(filter.privileged, None);
+	assert!(filter.cap_add.is_empty());
+	assert_eq!(filter.network_mode, None);
+	assert!(filter.devices.is_empty());
+	assert!(filter.entrypoint.is_none());
+	assert!(filter.secrets.is_empty());
+	assert_eq!(
+		format!("{:?}", filter.env_file),
+		format!("{:?}", baseline.env_file)
+	);
+	assert!(matches!(
+		&filter.command,
+		Some(Command::Exec(args)) if args == &["/policy"]
+	));
+	// The owner's only published port is not carried: the filter publishes its own.
+	assert!(matches!(
+		filter.ports.as_slice(),
+		[PortMapping::Short(address)] if address.as_str() == "127.0.0.1:8080:8080"
+	));
+	// The owner's `read_only: false` and `seccomp=unconfined` do not reach the filter.
+	assert_eq!(filter.read_only, Some(true));
+	assert_eq!(filter.security_opt, ["no-new-privileges:true"]);
+	assert_eq!(filter.cap_drop, ["ALL"]);
+}

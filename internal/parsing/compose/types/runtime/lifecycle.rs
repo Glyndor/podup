@@ -7,13 +7,16 @@
 //! `pre_stop:` hook entries.
 
 use indexmap::IndexMap;
+use serde::de::{MapAccess, SeqAccess};
+
+use super::super::shape::{self, Shape};
 use serde::{Deserialize, Serialize};
 
 use super::super::env::EnvVars;
 use super::super::primitives::Command;
 
 /// `depends_on:` value: absent, a bare list of service names, or a map of service name to condition.
-#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default)]
 #[serde(untagged)]
 pub enum DependsOn {
 	/// No dependencies declared.
@@ -23,6 +26,28 @@ pub enum DependsOn {
 	List(Vec<String>),
 	/// Long form: per-dependency conditions keyed by service name.
 	Map(IndexMap<String, DependsOnCondition>),
+}
+
+impl<'de> Deserialize<'de> for DependsOn {
+	fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+		shape::read(de)
+	}
+}
+
+impl<'de> Shape<'de> for DependsOn {
+	const REASON: &'static str = shape::DEPENDS_ON;
+
+	fn absent<E: serde::de::Error>() -> Result<Self, E> {
+		Ok(DependsOn::Empty)
+	}
+
+	fn list<A: SeqAccess<'de>>(list: A) -> Result<Self, A::Error> {
+		shape::items(list).map(DependsOn::List)
+	}
+
+	fn mapping<A: MapAccess<'de>>(mapping: A) -> Result<Self, A::Error> {
+		shape::entries::<DependsOnCondition, A>(mapping).map(DependsOn::Map)
+	}
 }
 
 impl DependsOn {
@@ -273,14 +298,12 @@ impl<'de> Deserialize<'de> for RestartPolicy {
 			s if s.starts_with("on-failure:") => {
 				let n = s["on-failure:".len()..]
 					.parse::<u32>()
-					.map_err(serde::de::Error::custom)?;
+					.map_err(|_| serde::de::Error::custom(shape::RESTART))?;
 				Ok(RestartPolicy::OnFailure {
 					max_attempts: Some(n),
 				})
 			}
-			other => Err(serde::de::Error::custom(format!(
-				"invalid restart policy: {other}"
-			))),
+			_ => Err(serde::de::Error::custom(shape::RESTART)),
 		}
 	}
 }

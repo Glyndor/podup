@@ -17,7 +17,7 @@ fn is_absent_no_cache_filter(value: &StringOrList) -> bool {
 
 /// Compose `include:` directive: either a bare file path or a long-form block.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "expected a path, or a mapping with `path`")]
 pub enum IncludeConfig {
 	/// Short form: a single Compose file path to include.
 	Path(String),
@@ -46,7 +46,10 @@ impl IncludeConfig {
 
 /// Compose `extends:` directive: either a bare service name or a long-form `{service, file}` block.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(
+	untagged,
+	expecting = "expected a service name, or a mapping with `service`"
+)]
 pub enum ExtendsConfig {
 	/// Short form: the name of a service in the current file to extend.
 	Service(String),
@@ -79,7 +82,7 @@ impl ExtendsConfig {
 }
 
 /// Compose `build:` directive: either a bare context path or a full build-config block.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 // The long form is far larger than the bare path. Boxing it would change a public type and every match on it, for one value per service.
 #[allow(clippy::large_enum_variant)]
@@ -325,7 +328,10 @@ impl BuildConfig {
 /// One entry of `build.secrets`: the name of a top-level secret, or the long
 /// form that also names the id the Dockerfile reads it by.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(untagged)]
+#[serde(
+	untagged,
+	expecting = "expected a name, or a mapping that names the source"
+)]
 pub enum BuildSecret {
 	/// Short form: the secret's name, which is also its id in the build.
 	Short(String),

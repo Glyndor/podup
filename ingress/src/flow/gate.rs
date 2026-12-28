@@ -46,20 +46,12 @@ impl Gate {
 		}
 	}
 
-	/// Admits one request arriving at `now`: the rate first, then the number at once.
+	/// Takes a seat for one connection. A connection that gets no seat spends no rate.
 	///
 	/// # Errors
 	///
-	/// `limit.rate` or `limit.connections`.
-	pub fn admit(&self, now: Instant) -> Result<Seat, Refusal> {
-		if let Some(rate) = &self.rate {
-			let mut stored = self.tat.lock().unwrap_or_else(PoisonError::into_inner);
-			let mut tat = stored.unwrap_or(now);
-			if !gcra(&mut tat, now, rate) {
-				return Err(Refusal::new("limit.rate", 429));
-			}
-			*stored = Some(tat);
-		}
+	/// `limit.connections`.
+	pub fn take_seat(&self) -> Result<Seat, Refusal> {
 		let held = match &self.seats {
 			Some(seats) => Some(
 				Arc::clone(seats)
@@ -69,6 +61,24 @@ impl Gate {
 			None => None,
 		};
 		Ok(Seat { _held: held })
+	}
+
+	/// Charges one request arriving at `now` to the rate. It is called once per request, after its head is read.
+	///
+	/// # Errors
+	///
+	/// `limit.rate`.
+	pub fn charge_rate(&self, now: Instant) -> Result<(), Refusal> {
+		let Some(rate) = &self.rate else {
+			return Ok(());
+		};
+		let mut stored = self.tat.lock().unwrap_or_else(PoisonError::into_inner);
+		let mut tat = stored.unwrap_or(now);
+		if !gcra(&mut tat, now, rate) {
+			return Err(Refusal::new("limit.rate", 429));
+		}
+		*stored = Some(tat);
+		Ok(())
 	}
 }
 

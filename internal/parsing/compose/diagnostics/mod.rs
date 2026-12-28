@@ -15,6 +15,7 @@ use super::types::{ComposeFile, Service};
 mod client_address;
 mod durations;
 mod ignored_fields;
+mod ingress_values;
 mod links;
 mod nested_raw;
 mod port_exposure;
@@ -24,6 +25,7 @@ use ignored_fields::{
 	ignored_restart_policy_fields, ignored_secret_config_drivers, ignored_service_fields,
 	ignored_service_network_fields, ignored_volume_mount_fields,
 };
+pub(super) use ingress_values::ingress_refusal;
 use links::link_fields;
 pub(super) use nested_raw::collect_raw_nested_warnings;
 use port_exposure::port_published_on_all_interfaces;

@@ -103,7 +103,7 @@ With `scale: 2` or `deploy.replicas: 2`, `web` runs two containers and `web-ingr
 
 The first refusal ends the request. The filter answers it and logs it (see [Reading refusals](#reading-refusals)). The steps run in this order:
 
-1. The connection. `limit connections` (`503` when full) and `limit rate` (`429` when over) count every connection. If per-client limits are set, they count the address that opened the connection, and `client-table-full` decides what happens when the table has no room.
+1. The connection. `limit connections` (`503` when full) takes a seat for every connection the door accepts. `limit rate` (`429` when over) is charged once per request, after its head has been read. If per-client limits are set, `limit client-connections` takes a seat for the address that opened the connection, `limit client-rate` is charged per request for the client that the head names, and `client-table-full` decides what happens when the table has no room. A client's own limits are judged before the shared ones, so a client over its limit spends nothing of what everybody shares.
 2. The head. It must arrive within `head-secs` (`408` otherwise) and within `head-bytes` and `headers` (`431` otherwise).
 3. The client. A peer named by `trusted-proxy` is replaced by the client that its `X-Forwarded-For` names, and the per-client limits count that client.
 4. The shape of the head. `400` for a folded header line, a `CONNECT`, a missing `Host` in HTTP/1.1, or a repeated or malformed `Host`; `417` for an `Expect` other than `100-continue`; `505` for an HTTP version other than 1.0 or 1.1.
@@ -230,8 +230,8 @@ A client that speaks TLS to the plain port gets no answer from the service: the 
 
 These are the cases the filter does not refuse, or refuses only in part. Each one says what to do about it.
 
-- An open connection that sends nothing counts against the rate limit from the moment it is accepted, and keeps counting until the head timeout closes it. A client that opens many such connections can use up the rate of its address. The refusal is logged with the client address only; the log line does not name a rule.
-- `name.php.jpg` is not refused by the PHP pack. The name matters only where the server runs a file by a suffix in the middle of its name. Apache does that with `AddHandler`: as Apache's documentation describes it, the handler applies to each extension of a file name, so `name.php.jpg` can run as PHP. A `FilesMatch` anchored with `$`, such as `<FilesMatch "\.php$">`, does not match `name.php.jpg`. This is Apache's documented behaviour; it has not been tested here.
+- An open connection that sends no head holds its connection seat until the head timeout closes it, and spends no rate. A client that opens many such connections is bounded by the seats (`limit connections`, and `limit client-connections` where set), not by the rate. A rate refusal is logged with the method, host and path of the request, when `log-fields` asks for them.
+- `name.php.jpg` is refused under `@uploads` by the PHP pack `1.1.0` (`php.upload-script-name`), but not by the pack `1.0.0`, which stays published as it was. The name matters only where the server runs a file by a suffix in the middle of its name. Apache does that with `AddHandler`: as Apache's documentation describes it, the handler applies to each extension of a file name, so `name.php.jpg` can run as PHP. A `FilesMatch` anchored with `$`, such as `<FilesMatch "\.php$">`, does not match `name.php.jpg`. This is Apache's documented behaviour; it has not been tested here.
 - Uploaded HTML and SVG pages are refused only with the optional rule `php.no-uploads-html`. Without it, a file the application stores under the upload folder can be served to a browser as a page. To refuse them, copy these two lines from `ingress/packs/php/1.0.0/optional.policy` into the policy:
 
   ```text

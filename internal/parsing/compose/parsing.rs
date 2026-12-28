@@ -135,13 +135,20 @@ fn name_file_in_parse_error(error: ComposeError, path: &Path) -> ComposeError {
 	} else {
 		crate::error::sanitize_name(&path.display().to_string()).into_owned()
 	};
+	if let Some(place) = crate::error::parse_place(&yaml) {
+		return ComposeError::Invalid(format!("{shown}: {place}"));
+	}
 	ComposeError::Invalid(match yaml.location() {
 		Some(loc) => format!(
-			"failed to parse compose file '{shown}' at line {}, column {}",
+			"failed to parse compose file '{shown}' at line {}, column {}{}",
 			loc.line(),
-			loc.column()
+			loc.column(),
+			crate::error::reason_suffix(&yaml)
 		),
-		None => format!("failed to parse compose file '{shown}'"),
+		None => format!(
+			"failed to parse compose file '{shown}'{}",
+			crate::error::reason_suffix(&yaml)
+		),
 	})
 }
 
@@ -508,7 +515,8 @@ pub(crate) fn parse_str_in(content: &str, dir: &Path) -> Result<ComposeFile> {
 	// this.
 	let _budget = substitute::project_budget::Scope::open();
 	let vars = substitute::build_vars(dir);
-	let mut file = merge::deserialize_with_merge_interp(content, Some(&vars))?;
+	let mut file = merge::deserialize_with_merge_interp(content, Some(&vars))
+		.map_err(|error| locate_parse_error(error, content))?;
 	jobs::check_structure(&file)?;
 	extends::resolve_extends_same_file(&mut file)?;
 	jobs::check_relations(&file)?;
@@ -522,7 +530,7 @@ pub(crate) fn parse_str_in(content: &str, dir: &Path) -> Result<ComposeFile> {
 /// Parse raw (already-substituted) YAML into a `ComposeFile` without any
 /// post-processing.
 pub fn parse_str_raw(content: &str) -> Result<ComposeFile> {
-	merge::deserialize_with_merge(content)
+	merge::deserialize_with_merge(content).map_err(|error| locate_parse_error(error, content))
 }
 
 pub(crate) fn parse_file_inner_with_env(
@@ -567,10 +575,25 @@ pub(crate) fn parse_file_inner_with_stdin(
 	// interpolate against the env/.env/env-file variable map. Interpolation runs
 	// on the parsed YAML scalars (see `deserialize_with_merge_interp`), not the
 	// raw text, so resolved values cannot alter the document structure.
-	if interpolate {
+	let parsed = if interpolate {
 		let vars = substitute::build_vars_with_env_files_strict(vars_dir, extra_env_files)?;
 		merge::deserialize_with_merge_interp(&content, Some(&vars))
 	} else {
 		merge::deserialize_with_merge(&content)
+	};
+	parsed.map_err(|error| locate_parse_error(error, &content))
+}
+
+/// Gives a parse error that names only a key path the line and column of that
+/// key, read from the text of the file. A path that is not in the text keeps
+/// no place.
+fn locate_parse_error(error: ComposeError, content: &str) -> ComposeError {
+	match error {
+		ComposeError::Parse(yaml) => ComposeError::Parse(yaml.locate(content, &[])),
+		other => other,
 	}
 }
+
+#[cfg(test)]
+#[path = "parsing_tests.rs"]
+mod tests;

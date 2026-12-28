@@ -7,9 +7,9 @@ The `php` pack extends the baseline pack of the ingress filter with rules for an
 A service selects the pack by name, version and digest in its declaration of `x-podup-ingress`:
 
 - name: `php`
-- version: `1.0.0`
+- version: `1.1.0`
 
-The pack extends the baseline pack `1.0.0`, and it is written into the policy together with that baseline. The pack's rules are in `ingress/packs/php/1.0.0/rules.policy`.
+The pack extends the baseline pack `1.0.0`, and it is written into the policy together with that baseline. The pack's rules are in `ingress/packs/php/1.1.0/rules.policy`. Version `1.0.0` is still published and does not change: a service that names it keeps the rules it had, and the new refusal of `php.upload-script-name` comes only with `1.1.0`.
 
 This Compose file puts the filter in front of a web server, `web`, that passes the PHP files to PHP-FPM, as [the PHP guide](php-deployment.md) shows:
 
@@ -25,15 +25,15 @@ services:
       publish: "127.0.0.1:8080"
       pack:
         name: php
-        version: "1.0.0"
-        digest: "sha256:5c027c2e032433d0201f271f45c6804a1a53754779948f8280b8d5e5dd434c27"
+        version: "1.1.0"
+        digest: "sha256:012bc9762d3d93fd7972c69b6d6bc44d18a8e8021a76633926e84e4bb3ecd0f0"
 
 networks:
   backend:
     internal: true
 ```
 
-The digest is the sha256 of the pack's rules file, `ingress/packs/php/1.0.0/rules.policy` in the podup source tree. It is the output of `sha256sum` on that file, and it is the value written above.
+The digest is the sha256 of the pack's rules file, `ingress/packs/php/1.1.0/rules.policy` in the podup source tree. It is the output of `sha256sum` on that file, and it is the value written above.
 
 The file `ingress.policy`, in the same directory as the Compose file, holds the header, the public host and the operator's own rules:
 
@@ -53,7 +53,7 @@ podup composes the baseline pack `1.0.0` first, then the PHP pack, then the oper
 - The digest is not the digest of the rules file that podup ships. With a digest of 64 zeros, podup refuses the file with this message:
 
   ```text
-  service 'web' x-podup-ingress: pack php 1.0.0 has digest sha256:5c027c2e032433d0201f271f45c6804a1a53754779948f8280b8d5e5dd434c27, not sha256:0000000000000000000000000000000000000000000000000000000000000000
+  service 'web' x-podup-ingress: pack php 1.1.0 has digest sha256:012bc9762d3d93fd7972c69b6d6bc44d18a8e8021a76633926e84e4bb3ecd0f0, not sha256:0000000000000000000000000000000000000000000000000000000000000000
   ```
 
 To change one rule of the pack, write `except <id> <reason>` in the policy file, with the id of the rule and a reason of up to 200 bytes. The rule is left out of the policy, and the other rules of the pack stay in force. An `except` for a rule that the policy does not hold is refused, so an `except` for a rule of the pack works only while the pack is selected.
@@ -83,10 +83,11 @@ These rules apply once the pack is selected.
 | --- | --- | --- |
 | `php.entry` | Refuses a request for a PHP file that is not in `scripts`. A segment that names a PHP file refuses a path after it, so `/index.php/x` is refused. | 403 |
 | `php.upload-script` | Refuses a path under `uploads` that has a segment ending in a PHP suffix, such as `/uploads/a.phtml` or `/uploads/a.phtml/b.jpg`. | 403 |
+| `php.upload-script-name` | Refuses a path under `uploads` whose segment holds a PHP suffix followed by another suffix, such as `/uploads/evil.php.jpg`, in any letter case. Version `1.1.0` only. | 403 |
 | `php.manifests` | Refuses `composer.json`, `composer.lock` and `auth.json` at any folder. | 403 |
 | `php.server-config` | Refuses `.user.ini`, `.htaccess` and `.htpasswd` at any folder. | 403 |
 
-The suffixes that make a file a PHP file are `.php`, `.php3`, `.php4`, `.php5`, `.php7`, `.php8`, `.phtml`, `.pht`, `.phps` and `.phar`, in any letter case. A name that only contains `.php`, such as `a.php.jpg`, is not a PHP file.
+The suffixes that make a file a PHP file are `.php`, `.php3`, `.php4`, `.php5`, `.php7`, `.php8`, `.phtml`, `.pht`, `.phps` and `.phar`, in any letter case. A name that only contains `.php`, such as `a.php.jpg`, is not a PHP file. Under `uploads` such a name is refused by `php.upload-script-name` in `1.1.0`, because a server that matches a PHP suffix anywhere in the name may run it. That rule's suffixes are `.php`, `.php3` to `.php8` (with `.php6`), `.phtml`, `.pht`, `.phps` and `.phar`, each followed by another suffix. A file such as `photo.jpg` or `my.photo.jpg` is served.
 
 A request for `/index.php?a=1` reaches the application. The query string is not part of the path.
 
@@ -122,7 +123,7 @@ Plainly:
 
 ## How the inventory is kept
 
-The inventory is `ingress/packs/php/1.0.0/coverage.tsv`. It has one row for each class of problem the pack covers, 11 rows in all. Each row has eight tab-separated fields: the advisory id, the date it was published, its severity, its class, the rules that cover it, its configuration, the condition under which the rule applies, and the class of problem. The first three fields are `-`, because the pack is not written from one advisory.
+The inventory is `ingress/packs/php/1.1.0/coverage.tsv`. It has one row for each class of problem the pack covers, 11 rows in all. Each row has eight tab-separated fields: the advisory id, the date it was published, its severity, its class, the rules that cover it, its configuration, the condition under which the rule applies, and the class of problem. The first three fields are `-`, because the pack is not written from one advisory.
 
 The class is one of four words:
 

@@ -476,3 +476,24 @@ async fn a_failure_seen_just_before_the_deadline_with_a_stalled_tail_keeps_the_f
 
 #[path = "sidecar_late_log_tests.rs"]
 mod late_log;
+
+#[tokio::test]
+async fn the_tail_of_a_failed_sidecar_keeps_its_last_five_lines() {
+	let (_fake, engine) = engine_with(|_, target| {
+		if is_inspect(target) {
+			exited(1)
+		} else {
+			log(&["l1", "l2", "l3", "l4", "l5", "l6", "l7"])
+		}
+	});
+	let err = engine
+		.settle_sidecar_within(NAME, &sidecar(), Origin::StartedNow, SHORT)
+		.await
+		.unwrap_err();
+	match err {
+		ComposeError::SidecarNotStarted { tail, .. } => {
+			assert_eq!(tail, ["l3", "l4", "l5", "l6", "l7"].map(str::to_string));
+		}
+		other => panic!("expected SidecarNotStarted, got {other:?}"),
+	}
+}

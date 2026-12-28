@@ -142,3 +142,6 @@ impl<'d> Events<'d> {
 #[cfg(test)]
 #[path = "events_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod alias_tests;

@@ -414,3 +414,25 @@ fn a_failing_key_of_a_one_entry_map_is_an_error() {
 		Err(message.to_owned())
 	);
 }
+
+/// A map that writes a value before any key.
+struct ValueBeforeKey;
+
+impl Serialize for ValueBeforeKey {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		use serde::ser::SerializeMap;
+		let mut map = serializer.serialize_map(Some(1))?;
+		map.serialize_value(&1_u8)?;
+		map.end()
+	}
+}
+
+#[test]
+fn a_value_written_before_its_key_is_refused() {
+	// yaml_serde panics on this input (value/ser.rs:393), so it is not an oracle here.
+	let error = to_value(&ValueBeforeKey).expect_err("refused");
+	assert_eq!(
+		error.to_string(),
+		"serialize_value called before serialize_key"
+	);
+}

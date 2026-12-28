@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 
 /// `ulimits:` entry: either a single integer (soft == hard) or an explicit `{soft, hard}` pair.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(
+	untagged,
+	expecting = "expected a number, or a mapping with `soft` and `hard`"
+)]
 pub enum UlimitConfig {
 	/// Single value applied to both the soft and hard limit.
 	Single(i64),
@@ -96,7 +99,7 @@ impl BlkioRateDevice {
 /// `deploy.resources.reservations.devices`); both forms are accepted so a valid
 /// compose file never fails to parse.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "expected `all`, a number, or a list of devices")]
 pub enum GpuSpec {
 	/// Shorthand string form: only `"all"` is a selector.
 	Named(#[serde(deserialize_with = "super::deploy::only_all")] String),

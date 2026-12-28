@@ -150,8 +150,18 @@ fn path_matches(test: PathTest, view: &[u8], value: &str) -> bool {
 		PathTest::Segment => segments.any(|s| s == value),
 		PathTest::SegmentPrefix => segments.any(|s| s.starts_with(value)),
 		PathTest::SegmentSuffix => segments.any(|s| s.ends_with(value)),
+		PathTest::SegmentContains => segments.any(|s| contains(s, value)),
 		PathTest::Last => segments.next_back() == Some(value),
 	}
+}
+
+/// Whether `needle` occurs in `haystack`. A value is never empty (the parser refuses it), so the empty needle, which
+/// `windows` cannot take, matches nothing.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+	!needle.is_empty()
+		&& haystack
+			.windows(needle.len())
+			.any(|window| window == needle)
 }
 
 /// A path that names a script passes only when the path agrees with itself and is one of the listed paths. A segment

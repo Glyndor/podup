@@ -57,6 +57,8 @@ mod override_tag_tests;
 #[cfg(test)]
 mod pull_refresh_tests;
 #[cfg(test)]
+mod refusal_reason_tests;
+#[cfg(test)]
 mod toplevel_merge_tests;
 
 #[cfg(test)]
@@ -69,3 +71,6 @@ mod tests;
 
 #[cfg(test)]
 mod empty_networks_tests;
+
+#[cfg(test)]
+mod value_place_tests;

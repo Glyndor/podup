@@ -118,3 +118,16 @@ fn a_container_whose_name_only_ends_in_the_generated_name_is_not_a_replica() {
 		Some("other")
 	);
 }
+
+#[test]
+fn a_pre_start_step_taking_the_generated_namespace_is_refused_naming_the_step() {
+	let file = crate::parse_str(
+		"services:\n  app:\n    image: x\n    pre_start:\n      - image: y\n        network_mode: \"service:app-ingress\"\n",
+	)
+	.expect("the file parses");
+	let err = check_namespace(&file, "app-ingress", &named).expect_err("the step is refused");
+	assert!(
+		matches!(&err, ComposeError::Invalid(text) if text == "app/pre_start"),
+		"{err}"
+	);
+}

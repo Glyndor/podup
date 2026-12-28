@@ -100,6 +100,24 @@ fn one_request_an_hour() {
 }
 
 #[test]
+fn an_idle_connection_spends_no_rate() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, "limit rate 1/h\n");
+	let _idle = filter.connect();
+	assert_eq!(status(&filter.send(GOOD)), 200);
+	assert_eq!(upstream.connections(), 1);
+}
+
+#[test]
+fn a_half_head_spends_no_rate_and_is_closed_by_its_timeout() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, "limit head-secs 1\nlimit rate 1/h\n");
+	refused(&filter, b"GET / HT", 408, "limit.head-time");
+	assert_eq!(status(&filter.send(GOOD)), 200);
+	assert_eq!(upstream.connections(), 1);
+}
+
+#[test]
 fn a_chunked_body_over_the_limit_is_never_closed() {
 	let upstream = Upstream::start(OK);
 	let filter = Filter::start(upstream.port, "limit body-bytes 4\n");

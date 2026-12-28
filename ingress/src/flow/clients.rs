@@ -92,13 +92,13 @@ impl Clients {
 		}
 	}
 
-	/// Admits one request of `client` arriving at `now`. With no per-client limit nothing is kept.
+	/// Takes a seat for one connection of `client` arriving at `now`. With no per-client limit nothing is kept. A
+	/// connection that gets no seat spends no rate.
 	///
 	/// # Errors
 	///
-	/// `limit.client-rate`, `limit.client-connections`, or `limit.client-table` when the table is full of entries
-	/// that still hold a limit.
-	pub fn admit(&self, client: IpAddr, now: Instant) -> Result<ClientSeat, Refusal> {
+	/// `limit.client-connections`, or `limit.client-table` when the table is full of entries that still hold a limit.
+	pub fn take_seat(&self, client: IpAddr, now: Instant) -> Result<ClientSeat, Refusal> {
 		let untracked = ClientSeat { held: None };
 		if self.connections.is_none() && self.rate.is_none() {
 			return Ok(untracked);
@@ -137,26 +137,43 @@ impl Clients {
 		if entry.held == 0 {
 			idle.remove(&(entry.tat, entry.seq, key));
 		}
-		let refused = if self
-			.rate
-			.as_ref()
-			.is_some_and(|rate| !gcra(&mut entry.tat, now, rate))
-		{
-			Some("limit.client-rate")
-		} else if self.connections.is_some_and(|max| entry.held >= max) {
-			Some("limit.client-connections")
-		} else {
-			entry.held += 1;
-			None
+		let full = self.connections.is_some_and(|max| entry.held >= max);
+		if full {
+			return Err(Refusal::new("limit.client-connections", 429));
+		}
+		entry.held += 1;
+		Ok(ClientSeat {
+			held: Some((Arc::clone(&self.state), key)),
+		})
+	}
+
+	/// Charges one request of `client` arriving at `now` to the client's rate. It is called once per request, after
+	/// its head is read. A client with no entry is not tracked and is not charged.
+	///
+	/// # Errors
+	///
+	/// `limit.client-rate`.
+	pub fn charge_rate(&self, client: IpAddr, now: Instant) -> Result<(), Refusal> {
+		let Some(rate) = &self.rate else {
+			return Ok(());
 		};
+		let key = self.key(client);
+		let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+		let State { entries, idle, .. } = &mut *state;
+		let Some(entry) = entries.get_mut(&key) else {
+			return Ok(());
+		};
+		if entry.held == 0 {
+			idle.remove(&(entry.tat, entry.seq, key));
+		}
+		let admitted = gcra(&mut entry.tat, now, rate);
 		if entry.held == 0 {
 			idle.insert((entry.tat, entry.seq, key));
 		}
-		match refused {
-			Some(rule) => Err(Refusal::new(rule, 429)),
-			None => Ok(ClientSeat {
-				held: Some((Arc::clone(&self.state), key)),
-			}),
+		if admitted {
+			Ok(())
+		} else {
+			Err(Refusal::new("limit.client-rate", 429))
 		}
 	}
 

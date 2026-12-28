@@ -102,13 +102,13 @@ impl Case {
 #[test]
 fn duplicate_keys_are_refused() {
 	Case::new("services:\n  web:\n    image: alpine\n    image: busybox\n")
-		.refused("failed to parse compose file at line 3, column 5");
+		.refused("compose.yaml: services.web at line 3, column 5: the key is written twice");
 }
 
 #[test]
 fn multiple_documents_are_refused() {
 	Case::new("services:\n  web: {image: alpine}\n---\nservices:\n  other: {image: busybox}\n")
-		.refused("failed to parse compose file");
+		.refused("failed to parse compose file: deserializing from YAML containing more than one document is not supported");
 }
 
 #[test]

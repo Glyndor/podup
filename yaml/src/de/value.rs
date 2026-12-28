@@ -9,7 +9,7 @@ use serde::de::{
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde::Deserialize;
 
-use crate::error::Error;
+use crate::error::{Error, Segment};
 use crate::number::Number;
 use crate::value::{IntoIter, Mapping, Tag, TaggedValue, Value};
 
@@ -238,6 +238,116 @@ impl<'de> serde::Deserializer<'de> for Value {
 	}
 }
 
+/// A borrowed value reads the same as an owned one. The copy is made once,
+/// at the top, so the document stays whole for the caller after the read.
+macro_rules! borrowed_methods {
+	($($method:ident)*) => {
+		$(
+			fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+				self.clone().$method(visitor)
+			}
+		)*
+	};
+}
+
+impl<'de> serde::Deserializer<'de> for &'de Value {
+	type Error = Error;
+
+	borrowed_methods! {
+		deserialize_any deserialize_bool deserialize_char deserialize_str
+		deserialize_string deserialize_bytes deserialize_byte_buf
+		deserialize_option deserialize_unit deserialize_seq deserialize_map
+		deserialize_identifier deserialize_ignored_any
+	}
+
+	fn deserialize_unit_struct<V: Visitor<'de>>(
+		self,
+		name: &'static str,
+		visitor: V,
+	) -> Result<V::Value, Error> {
+		self.clone().deserialize_unit_struct(name, visitor)
+	}
+
+	fn deserialize_newtype_struct<V: Visitor<'de>>(
+		self,
+		name: &'static str,
+		visitor: V,
+	) -> Result<V::Value, Error> {
+		self.clone().deserialize_newtype_struct(name, visitor)
+	}
+
+	fn deserialize_tuple<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_tuple(len, visitor)
+	}
+
+	fn deserialize_tuple_struct<V: Visitor<'de>>(
+		self,
+		name: &'static str,
+		len: usize,
+		visitor: V,
+	) -> Result<V::Value, Error> {
+		self.clone().deserialize_tuple_struct(name, len, visitor)
+	}
+
+	fn deserialize_struct<V: Visitor<'de>>(
+		self,
+		name: &'static str,
+		fields: &'static [&'static str],
+		visitor: V,
+	) -> Result<V::Value, Error> {
+		self.clone().deserialize_struct(name, fields, visitor)
+	}
+
+	fn deserialize_enum<V: Visitor<'de>>(
+		self,
+		name: &'static str,
+		variants: &'static [&'static str],
+		visitor: V,
+	) -> Result<V::Value, Error> {
+		self.clone().deserialize_enum(name, variants, visitor)
+	}
+
+	fn deserialize_i8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_i8(visitor)
+	}
+
+	fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_i16(visitor)
+	}
+
+	fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_i32(visitor)
+	}
+
+	fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_i64(visitor)
+	}
+
+	fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_u8(visitor)
+	}
+
+	fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_u16(visitor)
+	}
+
+	fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_u32(visitor)
+	}
+
+	fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_u64(visitor)
+	}
+
+	fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_f32(visitor)
+	}
+
+	fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+		self.clone().deserialize_f64(visitor)
+	}
+}
+
 /// The number to the visitor: an unsigned integer, then a signed one, then a
 /// float. A number that is neither is a NaN, which the value cannot hold.
 fn visit_number<'de, V: Visitor<'de>>(number: Number, visitor: V) -> Result<V::Value, Error> {
@@ -291,9 +401,12 @@ fn refuse(found: Unexpected<'_>, expected: &dyn Expected) -> Error {
 /// The elements of a sequence to the visitor. Every element must be taken.
 fn sequence<'de, V: Visitor<'de>>(items: Vec<Value>, visitor: V) -> Result<V::Value, Error> {
 	let len = items.len();
-	let mut access = Items(items.into_iter());
+	let mut access = Items {
+		items: items.into_iter(),
+		next: 0,
+	};
 	let out = visitor.visit_seq(&mut access)?;
-	if access.0.len() == 0 {
+	if access.items.len() == 0 {
 		Ok(out)
 	} else {
 		Err(<Error as serde::de::Error>::invalid_length(
@@ -308,7 +421,7 @@ fn mapping<'de, V: Visitor<'de>>(map: Mapping, visitor: V) -> Result<V::Value, E
 	let len = map.len();
 	let mut access = Entries {
 		iter: map.into_iter(),
-		value: None,
+		entry: None,
 	};
 	let out = visitor.visit_map(&mut access)?;
 	if access.iter.len() == 0 {
@@ -336,8 +449,12 @@ fn variant_name(tag: &Tag) -> String {
 	text.get(1..).unwrap_or_default().to_owned()
 }
 
-/// The elements of a sequence, read one at a time.
-struct Items(std::vec::IntoIter<Value>);
+/// The elements of a sequence, read one at a time. An element that fails
+/// gets its index added to the path of the error.
+struct Items {
+	items: std::vec::IntoIter<Value>,
+	next: usize,
+}
 
 impl<'de> SeqAccess<'de> for Items {
 	type Error = Error;
@@ -346,22 +463,28 @@ impl<'de> SeqAccess<'de> for Items {
 		&mut self,
 		seed: T,
 	) -> Result<Option<T::Value>, Error> {
-		self.0
+		let index = self.next;
+		self.next = self.next.saturating_add(1);
+		self.items
 			.next()
-			.map(|value| seed.deserialize(value))
+			.map(|value| {
+				seed.deserialize(value)
+					.map_err(|error| error.within(Segment::Index(index)))
+			})
 			.transpose()
 	}
 
 	fn size_hint(&self) -> Option<usize> {
-		Some(self.0.len())
+		Some(self.items.len())
 	}
 }
 
 /// The entries of a mapping, read one at a time. A key is read before its
-/// value, and the value waits in `value` until then.
+/// value, and the value waits in `entry` with its key until then. A value
+/// that fails gets its key added to the path of the error.
 struct Entries {
 	iter: IntoIter,
-	value: Option<Value>,
+	entry: Option<(Segment, Value)>,
 }
 
 impl<'de> MapAccess<'de> for Entries {
@@ -373,7 +496,11 @@ impl<'de> MapAccess<'de> for Entries {
 	) -> Result<Option<K::Value>, Error> {
 		match self.iter.next() {
 			Some((key, value)) => {
-				self.value = Some(value);
+				let segment = match &key {
+					Value::String(text) => Segment::Key(text.clone()),
+					_ => Segment::Unknown,
+				};
+				self.entry = Some((segment, value));
 				seed.deserialize(key).map(Some)
 			}
 			None => Ok(None),
@@ -381,8 +508,10 @@ impl<'de> MapAccess<'de> for Entries {
 	}
 
 	fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Error> {
-		match self.value.take() {
-			Some(value) => seed.deserialize(value),
+		match self.entry.take() {
+			Some((segment, value)) => seed
+				.deserialize(value)
+				.map_err(|error| error.within(segment)),
 			None => Err(Error::value("visit_value called before visit_key", None)),
 		}
 	}
@@ -446,7 +575,7 @@ impl<'de> VariantAccess<'de> for Content {
 		match self.0 {
 			Some(Value::Mapping(map)) => visitor.visit_map(Entries {
 				iter: map.into_iter(),
-				value: None,
+				entry: None,
 			}),
 			Some(other) => Err(wrong(&other, &"struct variant")),
 			None => Err(refuse(Unexpected::UnitVariant, &"struct variant")),

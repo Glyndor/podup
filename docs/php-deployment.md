@@ -123,8 +123,8 @@ services:
       publish: "127.0.0.1:8080"
       pack:
         name: php
-        version: "1.0.0"
-        digest: "sha256:5c027c2e032433d0201f271f45c6804a1a53754779948f8280b8d5e5dd434c27"
+        version: "1.1.0"
+        digest: "sha256:012bc9762d3d93fd7972c69b6d6bc44d18a8e8021a76633926e84e4bb3ecd0f0"
 
 networks:
   edge: {}
