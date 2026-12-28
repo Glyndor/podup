@@ -60,12 +60,14 @@ fn digest_of(pack: &Pack) -> String {
 	format!("sha256:{hex}")
 }
 
-/// A page of the `docs` folder of the source tree.
+/// A page of the `docs` folder of the source tree, with LF line ends (a Windows checkout gives CRLF, and the heading split needs LF).
 fn doc(name: &str) -> String {
 	let path = Path::new(env!("CARGO_MANIFEST_DIR"))
 		.join("docs")
 		.join(name);
-	std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+	std::fs::read_to_string(&path)
+		.unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+		.replace("\r\n", "\n")
 }
 
 /// The page of a pack: `docs/ingress-<name>.md` of the source tree.
