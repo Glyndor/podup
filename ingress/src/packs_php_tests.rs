@@ -16,11 +16,11 @@ fn the_php_pack_composes_on_the_baseline_and_every_id_starts_with_php() {
 	let denies: Vec<&str> = policy.denies.iter().map(|rule| rule.id.as_str()).collect();
 	assert_eq!(
 		denies.len(),
-		15,
-		"the twelve baseline rules and three of the pack"
+		20,
+		"the seventeen baseline rules and three of the pack"
 	);
 	assert_eq!(
-		denies[12..],
+		denies[17..],
 		["php.manifests", "php.server-config", "php.upload-script"]
 	);
 	let scripts: Vec<&str> = policy.scripts.iter().map(|rule| rule.id.as_str()).collect();

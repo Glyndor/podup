@@ -21,7 +21,7 @@ services:
       pack:
         name: baseline
         version: "1.0.0"
-        digest: "sha256:fd41b5e6126778e6f4a05a46e62122b3d1934979b33c666e9c1585980a898783"
+        digest: "sha256:6e85cb6fb30d8800f13ab8f13cfe6a82525002b968536cbe4ef797d4d0d3436e"
 
 networks:
   shop: {}
@@ -44,6 +44,28 @@ curl -i -H 'Host: other.example' http://127.0.0.1:8080/
 ```
 
 The first request reaches `web`, and the answer is `web`'s own. The second is refused with `403` by the rule `no-admin`. The third names a host that the policy does not list, so the filter answers `421`.
+
+## Quoted and unquoted values
+
+YAML reads an unquoted `0.5` as a number and an unquoted `8080` as a number too. The declaration takes both forms where it can. A value of the wrong type is refused, and the message names the service and the key where the parser can name them:
+
+- `port` takes `8080` or `"8080"`.
+- `cpus` takes `0.5` or `"0.5"`. A value of 0, a negative value, or one below `0.01` is refused.
+- `mem_limit` takes `"256m"` or a number, but a number is read as bytes, so write `"256m"` for megabytes.
+- `publish` must be quoted, because it is an address and a port: `publish: 8080` is refused with the message for `publish`, which says that it must be `IP:PORT`.
+- `pack.version` must be quoted too: `version: 1.0` is a number, and it is refused. Write `version: "1.0.0"`.
+
+```yaml
+services:
+  web:
+    image: nginx
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 8080
+      publish: "127.0.0.1:8080"
+      cpus: 0.5
+      mem_limit: "256m"
+```
 
 ## What podup adds, and what the service gives up
 
@@ -172,7 +194,17 @@ The table lists the advisories of the issue that the baseline pack documents, wi
 | GHSA-569q-mpph-wgww | An authentication library took `X-Forwarded-Host` and `X-Forwarded-Proto` from the client to build its base URL. | Strips the forwarded headers a client sends unless the peer is a `trusted-proxy`, and keeps the `Host` the client sent. The application's own use of the headers is not checked. |
 | GHSA-x732-6j76-qmhm | A router treated `//path` as `/path`, so a route check written for one did not see the other. | Refuses a path with a double slash with 403 `base.double-slash`. |
 | GHSA-49w6-73cw-chjr | A framework served source maps from its public folder. | Refuses a path ending in `.map` with 403 `base.source-map`. |
-| GHSA-f59h-q822-g45g | A reverse proxy copied the `Remote_User` header to the upstream, and the CGI mapping turned it into `Remote-User`. | Not covered. The baseline does not refuse or strip `Remote-User`. |
+| GHSA-f59h-q822-g45g | A reverse proxy copied the `Remote_User` header to the upstream, and the CGI mapping turned it into `Remote-User`. | Refuses a request that carries a `Remote-User` header, or its underscore form, with 403 `base.identity`. Each of `X-Remote-User`, `X-Forwarded-User`, `X-Authenticated-User` and `X-WEBAUTH-USER` has its own rule, `base.identity-<name>`. |
+
+A login proxy in front of the service writes one of these headers for the user it has authenticated, so it needs the rules off. A rule id is given once, so each header has its own id, and an `except` removes one of them. A proxy that writes all five headers needs five exceptions, each with its reason:
+
+```text
+except base.identity the login proxy sets Remote-User
+except base.identity-x-remote-user the login proxy sets X-Remote-User
+except base.identity-x-forwarded-user the login proxy sets X-Forwarded-User
+except base.identity-x-authenticated-user the login proxy sets X-Authenticated-User
+except base.identity-x-webauth-user the login proxy sets X-WEBAUTH-USER
+```
 
 ## Health checks that call by IP address
 
@@ -193,6 +225,21 @@ With these lines the filter passes a request whose `Host` is `203.0.113.7` or `2
 A client that speaks TLS to the plain port gets no answer from the service: the filter waits for a request line, answers 408 when the head timeout ends and closes the connection, and nothing reaches the service. The test `a_tls_hello_on_the_plain_port_reaches_nothing_and_the_next_client_is_served` in `ingress/tests/wire.rs` proves it.
 
 `podup up` waits up to 10 seconds for the filter to be ready; if the filter exits or does not become ready, `up` ends with an error that shows the filter's last log lines, and the service stays unpublished.
+
+## Known limits
+
+These are the cases the filter does not refuse, or refuses only in part. Each one says what to do about it.
+
+- An open connection that sends nothing counts against the rate limit from the moment it is accepted, and keeps counting until the head timeout closes it. A client that opens many such connections can use up the rate of its address. The refusal is logged with the client address only; the log line does not name a rule.
+- `name.php.jpg` is not refused by the PHP pack. The name matters only where the server runs a file by a suffix in the middle of its name. Apache does that with `AddHandler`: as Apache's documentation describes it, the handler applies to each extension of a file name, so `name.php.jpg` can run as PHP. A `FilesMatch` anchored with `$`, such as `<FilesMatch "\.php$">`, does not match `name.php.jpg`. This is Apache's documented behaviour; it has not been tested here.
+- Uploaded HTML and SVG pages are refused only with the optional rule `php.no-uploads-html`. Without it, a file the application stores under the upload folder can be served to a browser as a page. To refuse them, copy these two lines from `ingress/packs/php/1.0.0/optional.policy` into the policy:
+
+  ```text
+  set uploads /uploads/
+  deny php.no-uploads-html prefix=@uploads suffix=.html,.htm,.svg,.xhtml,.xml
+  ```
+
+  The cost is that such a file cannot be served from the upload folder at all. The page [php](ingress-php.md#optional-rules) says the same.
 
 ## Framework packs
 

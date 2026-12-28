@@ -27,10 +27,10 @@ fn the_nextjs_pack_composes_on_the_baseline_and_every_id_starts_with_next() {
 	let denies: Vec<&str> = policy.denies.iter().map(|rule| rule.id.as_str()).collect();
 	assert_eq!(
 		denies.len(),
-		14,
-		"the twelve baseline rules and two of the pack"
+		19,
+		"the seventeen baseline rules and two of the pack"
 	);
-	assert_eq!(denies[12..], ["next.middleware-subrequest", "next.resume"]);
+	assert_eq!(denies[17..], ["next.middleware-subrequest", "next.resume"]);
 	assert_eq!(policy.strips[1].id, "next.inbound-csp");
 	assert_eq!(
 		policy.strips[1].headers,

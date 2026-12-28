@@ -244,10 +244,16 @@ fn a_memory_limit_that_does_not_fit_the_byte_count_is_refused() {
 }
 
 #[test]
-fn a_memory_limit_written_as_the_number_minus_one_does_not_load() {
-	let yaml =
-		project("policy: ./ingress.policy\nport: 3000\npublish: \"127.0.0.1:8080\"\nmem_limit: -1");
-	assert!(parse_str(&yaml).is_err(), "the number must not load");
+fn a_memory_limit_written_as_the_number_minus_one_is_refused_with_the_memory_message() {
+	let error = error_of(&project(
+		"policy: ./ingress.policy\nport: 3000\npublish: \"127.0.0.1:8080\"\nmem_limit: -1",
+	));
+	assert!(
+		error.contains(
+			"service 'app' x-podup-ingress: mem_limit \"-1\" is not a valid memory amount"
+		),
+		"{error}"
+	);
 }
 
 #[test]
@@ -341,4 +347,137 @@ fn a_one_byte_mem_limit_on_the_filter_is_accepted_because_podup_knows_no_minimum
 	accepts(&project(
 		"policy: ./ingress.policy\nport: 3000\npublish: \"127.0.0.1:8080\"\nmem_limit: 1b",
 	));
+}
+
+/// The declaration of `app` in the fields `fields`, as the project writes it.
+fn app_with(fields: &str) -> String {
+	format!(
+		"services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"127.0.0.1:8080\"\n{fields}"
+	)
+}
+
+/// Loads a project whose `app` declares the filter, through the checks and
+/// the reader the loader runs, and returns the declaration it reads.
+fn loads(yaml: &str) -> crate::compose::types::service::IngressSpec {
+	let dir = tempfile::tempdir().expect("a temporary directory");
+	std::fs::write(dir.path().join("ingress.policy"), VALID_POLICY).expect("the policy is written");
+	let mut file: ComposeFile = parse_str(yaml).expect("the project parses");
+	crate::compose::normalize_default_network(&mut file);
+	super::validate(&file).unwrap_or_else(|error| panic!("the declaration must pass: {error}"));
+	crate::compose::ingress::add_ingress(&mut file, dir.path())
+		.unwrap_or_else(|error| panic!("the filter must be added: {error}"));
+	file.services["app"]
+		.ingress
+		.clone()
+		.expect("the declaration is read")
+}
+
+#[test]
+fn a_cpus_number_is_read_as_the_text_an_ordinary_cpus_key_holds() {
+	let spec = loads(&app_with("      cpus: 0.5\n"));
+	assert_eq!(spec.cpus.as_deref(), Some("0.5"));
+	assert_eq!(loads(&app_with("      cpus: \"0.5\"\n")).cpus, spec.cpus);
+}
+
+#[test]
+fn a_mem_limit_number_is_read_as_text_and_a_quoted_one_is_the_same() {
+	let spec = loads(&app_with("      mem_limit: \"256m\"\n"));
+	assert_eq!(spec.mem_limit.as_deref(), Some("256m"));
+	assert_eq!(
+		loads(&app_with("      mem_limit: 512\n"))
+			.mem_limit
+			.as_deref(),
+		Some("512")
+	);
+}
+
+#[test]
+fn a_cpus_number_of_zero_or_below_is_refused_with_the_cpu_message() {
+	for value in ["0", "-1", "0.001"] {
+		let error = error_of(&app_with(&format!("      cpus: {value}\n")));
+		assert!(
+			error.contains(&format!(
+				"service 'app' x-podup-ingress: cpus \"{value}\" is not a valid CPU count"
+			)),
+			"{error}"
+		);
+	}
+}
+
+#[test]
+fn a_mem_limit_number_of_zero_is_refused_with_the_memory_message() {
+	let error = error_of(&app_with("      mem_limit: 0\n"));
+	assert!(
+		error.contains(
+			"service 'app' x-podup-ingress: mem_limit \"0\" is not a valid memory amount"
+		),
+		"{error}"
+	);
+}
+
+#[test]
+fn a_quoted_port_is_read_as_the_same_port_as_an_unquoted_one() {
+	assert_eq!(loads(&app_with("")).port, 3000);
+	let quoted = "services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: \"3000\"\n      publish: \"127.0.0.1:8080\"\n";
+	assert_eq!(loads(quoted).port, 3000);
+}
+
+#[test]
+fn a_publish_number_is_refused_with_the_publish_message_of_the_service() {
+	let yaml = "services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: 8080\n";
+	let error = error_of(yaml);
+	assert!(
+		error.contains(&format!("service 'app' x-podup-ingress: {PUBLISH_MESSAGE}")),
+		"{error}"
+	);
+}
+
+#[test]
+fn a_quoted_port_above_the_highest_port_number_is_refused_with_the_port_message() {
+	let quoted = "services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: \"70000\"\n      publish: \"127.0.0.1:8080\"\n";
+	// The reader refuses the text before the checks run, so the message is read from the error the parser returns.
+	let error = format!("{:?}", parse_str(quoted).expect_err("the port is refused"));
+	assert!(
+		error.contains("port must be a number from 1 to 65535"),
+		"{error}"
+	);
+}
+
+#[test]
+fn a_quoted_port_of_zero_gets_the_refusal_of_the_plain_zero() {
+	let quoted = "services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: \"0\"\n      publish: \"127.0.0.1:8080\"\n";
+	let error = error_of(quoted);
+	assert!(error.contains("port must be 1 to 65535"), "{error}");
+}
+
+#[test]
+fn a_port_with_spaces_around_its_number_is_accepted_as_that_port() {
+	let spaced = "services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: \" 3000 \"\n      publish: \"127.0.0.1:8080\"\n";
+	assert_eq!(loads(spaced).port, 3000);
+}
+
+#[test]
+fn a_publish_null_is_refused_with_the_publish_message_of_the_service() {
+	let yaml = "services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish:\n";
+	let error = error_of(yaml);
+	assert!(
+		error.contains(&format!("service 'app' x-podup-ingress: {PUBLISH_MESSAGE}")),
+		"{error}"
+	);
+}
+
+#[test]
+fn a_cpus_number_of_two_is_read_as_the_text_two() {
+	assert_eq!(
+		loads(&app_with("      cpus: 2\n")).cpus.as_deref(),
+		Some("2")
+	);
+}
+
+#[test]
+fn a_null_mem_limit_and_a_null_cpus_keep_the_defaults_of_an_absent_key() {
+	let absent = loads(&app_with(""));
+	let null = loads(&app_with("      mem_limit:\n      cpus:\n"));
+	assert_eq!(null.mem_limit, absent.mem_limit);
+	assert_eq!(null.cpus, absent.cpus);
 }

@@ -10,7 +10,7 @@ const PUBLISHED: [(&str, &str, &str); 3] = [
 	(
 		"baseline",
 		"1.0.0",
-		"sha256:fd41b5e6126778e6f4a05a46e62122b3d1934979b33c666e9c1585980a898783",
+		"sha256:6e85cb6fb30d8800f13ab8f13cfe6a82525002b968536cbe4ef797d4d0d3436e",
 	),
 	(
 		"nextjs",

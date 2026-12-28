@@ -31,6 +31,9 @@ const UNKNOWN_VERSION: &str = "9.9.9";
 /// The heading of the nginx section of `php-deployment.md`.
 const NGINX_SECTION: &str = "Putting the ingress filter in front of nginx";
 
+/// The heading of the section of `ingress.md` on quoted and unquoted values.
+const QUOTING_SECTION: &str = "Quoted and unquoted values";
+
 /// The heading of the health-check section of `ingress.md`.
 const HEALTH_SECTION: &str = "Health checks that call by IP address";
 
@@ -345,4 +348,15 @@ fn an_except_of_each_rule_of_the_pack_leaves_that_rule_out_and_keeps_the_others(
 			}
 		}
 	}
+}
+
+#[test]
+fn the_quoting_example_of_the_ingress_page_loads_with_its_port_unquoted_and_quoted() {
+	let page = doc("ingress.md");
+	let yaml = yaml_block(section_titled(&page, QUOTING_SECTION));
+	load_example(yaml, POLICY).unwrap_or_else(|error| panic!("the example must load: {error}"));
+	let quoted = yaml.replace("port: 8080", "port: \"8080\"");
+	assert_ne!(quoted, yaml, "the example has a port to quote");
+	load_example(&quoted, POLICY)
+		.unwrap_or_else(|error| panic!("the quoted example must load: {error}"));
 }
