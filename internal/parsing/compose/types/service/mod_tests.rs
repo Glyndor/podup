@@ -270,3 +270,57 @@ fn a_map_in_place_of_the_list_is_refused() {
 	let err = result.expect_err("the body is a map").to_string();
 	assert!(err.contains("sequence"), "{err}");
 }
+
+#[test]
+fn memory_keys_accept_a_yaml_number_as_bytes() {
+	let svc = parse_service(
+		"services:\n  web:\n    image: x\n    mem_limit: 512\n    memswap_limit: 1024\n    mem_reservation: 256\n    shm_size: 65536\n",
+	);
+	assert_eq!(svc.mem_limit.as_deref(), Some("512"));
+	assert_eq!(svc.memswap_limit.as_deref(), Some("1024"));
+	assert_eq!(svc.mem_reservation.as_deref(), Some("256"));
+	assert_eq!(svc.shm_size.as_deref(), Some("65536"));
+	assert_eq!(crate::parsing::values::size::parse_memory("512"), Some(512));
+}
+
+#[test]
+fn memory_keys_keep_size_strings_and_absence() {
+	let svc = parse_service("services:\n  web:\n    image: x\n    mem_limit: 512m\n");
+	assert_eq!(svc.mem_limit.as_deref(), Some("512m"));
+	assert_eq!(svc.memswap_limit, None);
+	assert_eq!(svc.mem_reservation, None);
+	assert_eq!(svc.shm_size, None);
+}
+
+#[test]
+fn a_memory_number_past_i64_max_keeps_its_digits() {
+	let svc =
+		parse_service("services:\n  web:\n    image: x\n    mem_limit: 9223372036854775808\n");
+	assert_eq!(svc.mem_limit.as_deref(), Some("9223372036854775808"));
+}
+
+#[test]
+fn a_negative_memswap_number_is_kept_as_its_text() {
+	let svc = parse_service("services:\n  web:\n    image: x\n    memswap_limit: -1\n");
+	assert_eq!(svc.memswap_limit.as_deref(), Some("-1"));
+}
+
+#[test]
+fn a_null_memory_key_is_absent() {
+	let svc = parse_service("services:\n  web:\n    image: x\n    mem_limit: null\n");
+	assert_eq!(svc.mem_limit, None);
+}
+
+#[test]
+fn a_boolean_memory_key_is_refused() {
+	let parsed = serde_yaml::from_str::<crate::compose::types::ComposeFile>(
+		"services:\n  web:\n    image: x\n    mem_limit: true\n",
+	);
+	assert!(parsed.is_err(), "a boolean is not a memory size");
+}
+
+#[test]
+fn a_memory_key_given_a_fraction_is_kept_as_the_text_of_the_number() {
+	let svc = parse_service("services:\n  web:\n    image: x\n    mem_limit: 1.5\n");
+	assert_eq!(svc.mem_limit.as_deref(), Some("1.5"));
+}

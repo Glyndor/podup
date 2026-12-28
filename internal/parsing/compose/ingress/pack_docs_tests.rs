@@ -37,9 +37,27 @@ const QUOTING_SECTION: &str = "Quoted and unquoted values";
 /// The heading of the health-check section of `ingress.md`.
 const HEALTH_SECTION: &str = "Health checks that call by IP address";
 
-/// The packs that extend a baseline: the framework packs.
-fn framework_packs() -> impl Iterator<Item = &'static Pack> {
-	packs::PACKS.iter().filter(|pack| pack.baseline.is_some())
+/// The version of a pack as its numbers, so that `1.10.0` sorts after `1.9.0`.
+fn version_key(pack: &Pack) -> Vec<u64> {
+	pack.version
+		.split('.')
+		.map(|part| part.parse().expect("a pack version is dotted numbers"))
+		.collect()
+}
+
+/// The framework packs: the newest version of each one that extends a baseline. A page
+/// describes the newest version it selects, so the older versions still shipped are not tested
+/// against that page.
+fn framework_packs() -> Vec<&'static Pack> {
+	let mut newest: Vec<&'static Pack> = Vec::new();
+	for pack in packs::PACKS.iter().filter(|pack| pack.baseline.is_some()) {
+		match newest.iter_mut().find(|kept| kept.name == pack.name) {
+			Some(kept) if version_key(pack) > version_key(kept) => *kept = pack,
+			Some(_) => {}
+			None => newest.push(pack),
+		}
+	}
+	newest
 }
 
 /// The baseline a framework pack extends.
@@ -189,7 +207,7 @@ fn all_ids(pack: &Pack) -> Vec<String> {
 
 #[test]
 fn every_framework_pack_has_a_page_that_holds_its_digest_in_the_example() {
-	assert!(framework_packs().count() > 0, "no framework pack ships");
+	assert!(!framework_packs().is_empty(), "no framework pack ships");
 	for pack in framework_packs() {
 		let page = page_of(pack);
 		assert!(
@@ -225,11 +243,14 @@ fn the_example_of_each_page_loads_through_the_reader_and_selects_its_pack() {
 fn the_nginx_example_of_the_php_deployment_page_loads_with_its_policy_and_selects_the_php_pack() {
 	let page = doc("php-deployment.md");
 	let section = section_titled(&page, NGINX_SECTION);
-	let php = packs::find("php", "1.0.0").expect("the php pack ships");
+	let php = framework_packs()
+		.into_iter()
+		.find(|pack| pack.name == "php")
+		.expect("the php pack ships");
 	let (file, text) = load_example(yaml_block(section), text_block(section))
 		.unwrap_or_else(|error| panic!("the nginx example must load: {error}"));
 	assert!(file.services.contains_key("web-ingress"));
-	let label = format!("\n# pack php 1.0.0 {}\n", digest_of(php));
+	let label = format!("\n# pack php {} {}\n", php.version, digest_of(php));
 	assert!(
 		text.contains(&label),
 		"the nginx example must select the php pack\n{text}"
@@ -246,7 +267,10 @@ fn the_nginx_example_of_the_php_deployment_page_loads_with_its_policy_and_select
 fn the_health_check_example_of_the_ingress_page_loads_and_passes_the_monitor_by_address() {
 	let page = doc("ingress.md");
 	let policy = text_block(section_titled(&page, HEALTH_SECTION));
-	let pack = framework_packs().next().expect("a framework pack ships");
+	let pack = framework_packs()
+		.into_iter()
+		.next()
+		.expect("a framework pack ships");
 	let policy = compose_text(&effective_text(&example_file(pack), policy));
 	for address in ["app.example.com", "203.0.113.7"] {
 		let host = normalise_host(address).expect("a host");

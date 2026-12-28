@@ -33,7 +33,12 @@ fn refused(path: &str, rule: &'static str) -> Case {
 
 /// The rules of the PHP pack without its header line.
 fn php_rules() -> String {
-	let pack = podup_ingress::packs::find("php", "1.0.0").expect("the PHP pack is shipped");
+	php_rules_of("1.0.0")
+}
+
+/// The rules of the PHP pack of `version` without its header line.
+fn php_rules_of(version: &str) -> String {
+	let pack = podup_ingress::packs::find("php", version).expect("the PHP pack is shipped");
 	let mut lines = pack.rules.lines();
 	let _ = lines.next();
 	lines.collect::<Vec<&str>>().join("\n") + "\n"
@@ -343,6 +348,24 @@ fn the_no_vendor_rule_refuses_a_vendor_folder_when_copied() {
 		&[
 			refused("/vendor/x.js", "php.no-vendor"),
 			passes("/assets/app.js"),
+		],
+	);
+}
+
+#[test]
+fn the_upload_script_name_rule_of_1_1_0_refuses_a_script_with_a_suffix_after_it() {
+	let rules = baseline_rules() + &php_rules_of("1.1.0");
+	check_file(
+		&rules,
+		&[
+			refused("/uploads/evil.php.jpg", "php.upload-script-name"),
+			refused("/uploads/evil.PHP.JPG", "php.upload-script-name"),
+			refused("/uploads/evil.php5.jpg", "php.upload-script-name"),
+			refused("/uploads/evil.php6.jpg", "php.upload-script-name"),
+			passes("/uploads/photo.jpg"),
+			passes("/uploads/my.photo.jpg"),
+			refused("/uploads/evil.php", "php.upload-script"),
+			refused("/uploads/evil.php;x.jpg", "php.upload-script"),
 		],
 	);
 }

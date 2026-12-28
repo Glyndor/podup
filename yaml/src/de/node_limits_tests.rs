@@ -341,3 +341,15 @@ fn unknown_alias_in_a_read_field_is_refused_at_its_place() {
 	assert!(error.to_string().starts_with(UNKNOWN_ANCHOR), "{error}");
 	assert_eq!(error.location().map(|at| at.line()), Some(2));
 }
+
+#[test]
+fn a_syntax_error_is_kept_when_the_expansion_budget_would_refuse_the_collection() {
+	let input = "a: [1\n";
+	let limits = crate::limits::Limits {
+		expanded_nodes: Some(2),
+		..crate::limits::Limits::default()
+	};
+	let error = value_from_str(input, limits).expect_err("refused");
+	let old = yaml_serde::from_str::<yaml_serde::Value>(input).expect_err("refused");
+	assert_eq!(error.to_string(), old.to_string());
+}

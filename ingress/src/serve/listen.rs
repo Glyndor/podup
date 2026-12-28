@@ -68,11 +68,9 @@ fn greet(
 		let refusal = Refusal::new("log.unavailable", 503);
 		return turn_away(shared, open, busy, client, &seen, refusal);
 	}
-	let seat = match shared.gate.admit(now) {
-		Ok(seat) => seat,
-		Err(refusal) => return turn_away(shared, open, busy, client, &seen, refusal),
-	};
-	// A declared proxy speaks for many clients; its requests are charged once their head names one.
+	// The door takes seats only. Rates are charged in `conn::serve`, once a head has been read. The client's seat is taken
+	// first, so a client over its own limit never takes a shared seat, not even for a moment.
+	// A declared proxy speaks for many clients; its requests take their seat once their head names one.
 	let proxy = shared
 		.policy
 		.trusted
@@ -81,10 +79,14 @@ fn greet(
 	let client_seat = if proxy {
 		None
 	} else {
-		match shared.clients.admit(address, now) {
+		match shared.clients.take_seat(address, now) {
 			Ok(seat) => Some(seat),
 			Err(refusal) => return turn_away(shared, open, busy, client, &seen, refusal),
 		}
+	};
+	let seat = match shared.gate.take_seat() {
+		Ok(seat) => seat,
+		Err(refusal) => return turn_away(shared, open, busy, client, &seen, refusal),
 	};
 	let shared = Arc::clone(shared);
 	open.spawn(async move {

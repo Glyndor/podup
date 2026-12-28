@@ -61,6 +61,13 @@ version)
 	if [ "${2:-}" = --short ]; then echo "$VERSION"; else echo "podup version v$VERSION"; fi
 	;;
 update)
+	# The first $(cat "$FAKE_LIMIT") answers of update are refusals for too many questions.
+	left="$(cat "$FAKE_LIMIT")"
+	if [ "$left" -gt 0 ]; then
+		echo "$((left - 1))" >"$FAKE_LIMIT"
+		echo "podup: error: update error: GitHub limited the questions from this address; try again later" >&2
+		exit 1
+	fi
 	latest="$(cat "$FAKE_LATEST")"
 	latest="${latest#v}"
 	if [ "$VERSION" = "$latest" ]; then echo "podup is up to date (v$VERSION)"; exit 0; fi
@@ -120,11 +127,12 @@ esac
 GH
 chmod +x "$WORK/bin/gh"
 
-run() { # <mode> <from> <to>: sets out and code
+run() { # <mode> <from> <to> [refusals]: sets out and code
 	printf '%s\n' "$1" >"$WORK/mode"
+	printf '%s\n' "${4:-0}" >"$WORK/limit"
 	if out="$(env PATH="$WORK/bin:$PATH" FAKE_RELEASES="$WORK/releases" FAKE_ASSETS="$WORK/assets" \
-		FAKE_LATEST="$WORK/latest" FAKE_MODE="$WORK/mode" ASSET=podup-linux-x86_64 \
-		SYSTEM="Linux x86_64" FROM_TAG="$2" TO_TAG="$3" bash "$SCRIPT" 2>&1)"; then
+		FAKE_LATEST="$WORK/latest" FAKE_MODE="$WORK/mode" FAKE_LIMIT="$WORK/limit" ASSET=podup-linux-x86_64 \
+		SYSTEM="Linux x86_64" FROM_TAG="$2" TO_TAG="$3" UPDATE_RETRY_PAUSE_SECS=0 bash "$SCRIPT" 2>&1)"; then
 		code=0
 	else
 		code=$?
@@ -167,6 +175,20 @@ run ok "" "develop"
 check "a push run whose head branch is not a tag fails" 1 "$code"
 check "the failure says that the head branch is not a tag" 1 \
 	"$(grep -c 'the run is for "develop", which is not a tag shaped' <<<"$out")"
+
+# A refusal for too many questions is not a failed update: the update runs again, and succeeds
+# when GitHub answers before the last of the three runs.
+run ok "" "" 2
+check "a refusal for too many questions, twice, then an answer, succeeds" 0 "$code"
+check "the two refusals are retried, and the third run is the one that answers" 2 "$(grep -c 'podup: error: update error: GitHub limited' <<<"$out" || true)"
+check "the second update says that podup is up to date" 1 "$(grep -c 'podup is up to date (v7.10.0)' <<<"$out")"
+
+# A refusal that stays after the three runs is not judged: the script ends with its own code, and
+# says so.
+run ok "" "" 3
+check "a refusal that stays after three runs ends with code 75" 75 "$code"
+check "the message says that the update is not judged" 1 "$(grep -c 'update-from-previous: not judged: GitHub kept refusing' <<<"$out")"
+check "the refusal is not reported as a failed update" 0 "$(grep -c 'podup update exited with' <<<"$out" || true)"
 
 # The trigger and the job condition, read from the workflow. The workflow hangs from release.yml's completion
 # and never from the release event: release.yml publishes with the token of its own run, and GitHub starts no

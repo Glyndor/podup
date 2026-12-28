@@ -193,6 +193,18 @@ fn a_segment_suffix_is_read_at_the_end_of_a_segment() {
 }
 
 #[test]
+fn a_segment_contains_is_read_anywhere_inside_a_segment_in_any_case() {
+	let rule = "deny a.x segment-contains=.php.\n";
+	assert_eq!(get(rule, "/uploads/evil.php.jpg"), refused(403, "a.x"));
+	assert_eq!(get(rule, "/uploads/EVIL.PHP.JPG"), refused(403, "a.x"));
+	assert_eq!(get(rule, "/uploads/x/evil.php.jpg/y"), refused(403, "a.x"));
+	assert_eq!(get(rule, "/uploads/evil%2ephp.jpg"), refused(403, "a.x"));
+	assert_eq!(get(rule, "/uploads/photo.jpg"), passed());
+	assert_eq!(get(rule, "/uploads/my.photo.jpg"), passed());
+	assert_eq!(get(rule, "/uploads/evil.php"), passed());
+}
+
+#[test]
 fn every_clause_of_a_deny_rule_has_to_hold() {
 	let rule = "deny a.x method=GET header=x-a\n";
 	assert_eq!(

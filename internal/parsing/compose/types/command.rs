@@ -2,10 +2,13 @@
 //! the word splitter that turns the string of `command:` and `entrypoint:` into
 //! the argument vector Docker Compose builds from it.
 
+use serde::de::SeqAccess;
+
+use super::shape::{self, Shape};
 use serde::{Deserialize, Serialize};
 
 /// Container entrypoint / command: either a string or exec list.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum Command {
 	/// String form. `command:` and `entrypoint:` never keep it: they are split into
@@ -14,6 +17,24 @@ pub enum Command {
 	Shell(String),
 	/// Exec form: an explicit argument vector run without a shell.
 	Exec(Vec<String>),
+}
+
+impl<'de> Deserialize<'de> for Command {
+	fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+		shape::read(de)
+	}
+}
+
+impl<'de> Shape<'de> for Command {
+	const REASON: &'static str = shape::TEXT_OR_LIST;
+
+	fn text<E: serde::de::Error>(text: String) -> Result<Self, E> {
+		Ok(Command::Shell(text))
+	}
+
+	fn list<A: SeqAccess<'de>>(list: A) -> Result<Self, A::Error> {
+		shape::items(list).map(Command::Exec)
+	}
 }
 
 impl Command {
@@ -207,9 +228,7 @@ where
 	match Option::<Command>::deserialize(de)? {
 		Some(Command::Shell(s)) => match split_words(&s) {
 			Ok(words) => Ok(Some(Command::Exec(words))),
-			Err(why) => Err(serde::de::Error::custom(format!(
-				"invalid command line string {s:?}: {why}"
-			))),
+			Err(why) => Err(serde::de::Error::custom(shape::command_line(why))),
 		},
 		other => Ok(other),
 	}

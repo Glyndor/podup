@@ -97,21 +97,25 @@ impl Scanner<'_> {
 	}
 
 	/// Validate `count` characters ahead, or as many as the input has.
+	#[inline]
 	pub(crate) fn require(&mut self, count: usize) -> Result<(), Error> {
 		self.reader.require(count)
 	}
 
 	/// The position of the next character.
+	#[inline]
 	pub(crate) fn mark(&self) -> Mark {
 		self.reader.mark()
 	}
 
 	/// The character `ahead` places after the next one, if validated.
+	#[inline]
 	pub(crate) fn peek(&self, ahead: usize) -> Option<char> {
 		self.reader.peek(ahead)
 	}
 
 	/// Consume the next character.
+	#[inline]
 	pub(crate) fn skip(&mut self) {
 		self.reader.skip();
 	}
@@ -288,9 +292,29 @@ impl Scanner<'_> {
 	/// except that `-` may when a non-blank follows it, and in block context `?`
 	/// and `:` may when a non-blank follows.
 	fn plain_scalar_starts(&self, c: char) -> bool {
-		const INDICATORS: &str = "-?:,[]{}#&*!|>'\"%@`";
 		let next = self.peek(1);
-		(!is_blankz(Some(c)) && !INDICATORS.contains(c))
+		let indicator = matches!(
+			c,
+			'-' | '?'
+				| ':'
+				| ','
+				| '['
+				| ']'
+				| '{'
+				| '}'
+				| '#'
+				| '&'
+				| '*'
+				| '!'
+				| '|'
+				| '>'
+				| '\''
+				| '"'
+				| '%'
+				| '@'
+				| '`'
+		);
+		(!is_blankz(Some(c)) && !indicator)
 			|| (c == '-' && !is_blank(next))
 			|| (self.flow_level == 0 && matches!(c, '?' | ':') && !is_blankz(next))
 	}
@@ -314,8 +338,7 @@ impl Scanner<'_> {
 			}
 			if self.peek(0) == Some('#') {
 				while !is_breakz(self.peek(0)) {
-					self.skip();
-					self.require(1)?;
+					self.skip_comment_run()?;
 				}
 			}
 			if !is_break_char(self.peek(0)) {
@@ -328,6 +351,26 @@ impl Scanner<'_> {
 			}
 		}
 		Ok(())
+	}
+
+	/// Skip the next character of a comment, together with the run of printable
+	/// ASCII that the reader holds after it, so that a long comment costs one
+	/// step per run and not one per character. The run is only taken from the
+	/// validated input, and `require` is called again after it.
+	fn skip_comment_run(&mut self) -> Result<(), Error> {
+		self.require(1)?;
+		let run = self
+			.reader
+			.rest()
+			.bytes()
+			.take_while(|&byte| byte.is_ascii() && byte != 0 && !is_break(char::from(byte)))
+			.count();
+		if run == 0 {
+			self.skip();
+		} else {
+			self.reader.skip_run(run);
+		}
+		self.require(1)
 	}
 
 	/// The end of the input: the last line is closed, every block collection is
@@ -433,9 +476,34 @@ pub(crate) fn dump(input: &str, limits: Limits) -> String {
 }
 
 /// Check that the first error of the scanner on `input` is the error of the
-/// library in use: the same message, and the same line, column and index.
+/// library in use: the same message up to the place, and the same line,
+/// column and index. The place is worded differently on purpose, so only the
+/// text before " at " is compared as a message.
 #[cfg(test)]
 pub(crate) fn assert_old_library_agrees(input: &str) {
+	let (ours, theirs) = first_refusals(input);
+	assert_same_message(input, &ours, &theirs);
+	let ours = ours.location().expect("a scanner error has a place");
+	let theirs = theirs.location().expect("the library reports a place");
+	assert_eq!(
+		(ours.line(), ours.column(), ours.index()),
+		(theirs.line(), theirs.column(), theirs.index()),
+		"place for {input:?}"
+	);
+}
+
+/// Check only that the scanner and the library in use refuse `input` with the
+/// same message. The library in use places some refusals at the start of the
+/// document, without a line or a column of the offending character; the
+/// scanner keeps the place of the character, so the places are not compared.
+#[cfg(test)]
+pub(crate) fn assert_old_library_refuses_alike(input: &str) {
+	let (ours, theirs) = first_refusals(input);
+	assert_same_message(input, &ours, &theirs);
+}
+
+#[cfg(test)]
+fn first_refusals(input: &str) -> (Error, yaml_serde::Error) {
 	let mut scanner = Scanner::new(input, Limits::default());
 	let ours = loop {
 		match scanner.next_token() {
@@ -446,17 +514,16 @@ pub(crate) fn assert_old_library_agrees(input: &str) {
 	};
 	let theirs = yaml_serde::from_str::<yaml_serde::Value>(input)
 		.expect_err("the library in use refuses the input");
+	(ours, theirs)
+}
+
+#[cfg(test)]
+fn assert_same_message(input: &str, ours: &Error, theirs: &yaml_serde::Error) {
+	let message = |text: String| text.split(" at ").next().unwrap_or_default().to_string();
 	assert_eq!(
-		ours.to_string(),
-		theirs.to_string(),
+		message(ours.to_string()),
+		message(theirs.to_string()),
 		"message for {input:?}"
-	);
-	let ours = ours.location().expect("a scanner error has a place");
-	let theirs = theirs.location().expect("the library reports a place");
-	assert_eq!(
-		(ours.line(), ours.column(), ours.index()),
-		(theirs.line(), theirs.column(), theirs.index()),
-		"place for {input:?}"
 	);
 }
 

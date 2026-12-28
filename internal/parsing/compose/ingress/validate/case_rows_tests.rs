@@ -258,3 +258,56 @@ fn a_mark_without_any_declaration_is_refused() {
 		"{error}"
 	);
 }
+
+const APP_PUBLISHING_WILDCARD: &str = "services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"0.0.0.0:8080\"\n";
+
+#[test]
+fn a_wildcard_publish_clashes_with_a_specific_port_of_another_service() {
+	let error = error_of(&format!(
+		"{APP_PUBLISHING_WILDCARD}  web:\n    image: y\n    ports: [\"127.0.0.2:8080:80\"]\n"
+	));
+	assert!(
+		error.contains("service 'web' ports: host port 8080 is already used by service 'app' x-podup-ingress: publish 0.0.0.0:8080"),
+		"{error}"
+	);
+}
+
+#[test]
+fn a_wildcard_publish_clashes_with_a_long_form_port_of_another_service() {
+	let error = error_of(
+		"services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"127.0.0.1:8080\"\n  web:\n    image: y\n    ports: [{target: 80, published: \"8080\", host_ip: \"127.0.0.1\"}]\n",
+	);
+	assert!(
+		error.contains("service 'web' ports: host port 8080 is already used by service 'app' x-podup-ingress: publish 127.0.0.1:8080"),
+		"{error}"
+	);
+}
+
+#[test]
+fn an_ipv6_wildcard_publish_clashes_with_a_specific_port_of_another_service() {
+	let error = error_of(
+		"services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"[::]:8080\"\n  web:\n    image: y\n    ports: [\"127.0.0.2:8080:80\"]\n",
+	);
+	assert!(
+		error.contains("x-podup-ingress: publish [::]:8080"),
+		"{error}"
+	);
+}
+
+#[test]
+fn two_wildcard_publishes_of_different_families_on_one_port_clash() {
+	let error = error_of(&format!(
+		"{APP_PUBLISHING_WILDCARD}  web:\n    image: y\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3001\n      publish: \"[::]:8080\"\n"
+	));
+	assert!(
+		error.contains("publish [::]:8080 is already used by service 'app'"),
+		"{error}"
+	);
+}
+
+#[test]
+fn an_empty_ports_list_beside_a_declaration_is_accepted() {
+	accepts(
+		"services:\n  app:\n    image: x\n    ports: []\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"127.0.0.1:8080\"\n",
+	);
+}

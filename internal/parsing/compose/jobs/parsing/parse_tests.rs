@@ -166,7 +166,7 @@ fn a_bad_container_key_names_the_job_and_does_not_echo_the_value() {
 		"jobs:\n  backup:\n    image: [SECRET-MARKER-91ac]\n    triggers: {manual: true}\n",
 	);
 	assert!(
-		message.contains("job 'backup' is not a valid job definition"),
+		message.contains("jobs.backup.image at line 3, column 5: expected text"),
 		"{message}"
 	);
 	assert!(!message.contains("SECRET-MARKER-91ac"), "{message}");
@@ -287,4 +287,26 @@ fn a_valid_umask_on_a_job_is_kept() {
 		"jobs:\n  backup:\n    image: alpine\n    umask: '0077'\n    triggers: {manual: true}\n";
 	let file = parse_str(yaml).unwrap();
 	assert_eq!(file.jobs["backup"].service.umask.as_deref(), Some("0077"));
+}
+
+#[test]
+fn a_job_whose_ports_is_a_number_names_the_job_key_once() {
+	let yaml = "\
+services:
+  web:
+    image: nginx
+jobs:
+  nightly:
+    image: alpine
+    command: [tar, czf, /out/b.tgz, /data]
+    triggers:
+      manual: true
+    ports: 5
+";
+	let message = refusal(yaml);
+	assert!(
+		message.ends_with("jobs.nightly.ports at line 10, column 5: expected a list"),
+		"{message}"
+	);
+	assert!(!message.contains("jobs.nightly.jobs.nightly"), "{message}");
 }

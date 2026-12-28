@@ -5,7 +5,7 @@ use crate::error::{
 };
 
 /// The document of `input`, read with the default limits.
-fn document(input: &str) -> Document {
+pub(super) fn document(input: &str) -> Document {
 	Loader::new(input, Limits::default())
 		.next_document()
 		.expect("a document")

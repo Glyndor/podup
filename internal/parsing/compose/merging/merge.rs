@@ -165,9 +165,19 @@ pub(in super::super) fn deserialize_with_merge_interp(
 	let declared_keys = declared_list_keys(&value);
 	// Jobs are typed first and on their own, so a bad job is reported by name
 	// instead of as a file that failed to parse.
-	let jobs = super::super::jobs::extract_jobs(&mut value)?;
+	let jobs = super::super::jobs::extract_jobs(&mut value, content)?;
 	crate::compose::types::inputs::mode::check_modes(&value)?;
-	let mut file: ComposeFile = serde_yaml::from_value(value)?;
+	// The document is read by reference, so a refused `x-podup-ingress:` value
+	// can still be named by service and key from it.
+	let mut file: ComposeFile = match <ComposeFile as serde::Deserialize>::deserialize(&value) {
+		Ok(file) => file,
+		Err(error) => {
+			return Err(match super::super::diagnostics::ingress_refusal(&value) {
+				Some(message) => crate::error::ComposeError::Invalid(message),
+				None => error.into(),
+			});
+		}
+	};
 	file.jobs = jobs;
 	for (name, service) in &mut file.services {
 		if let Some(keys) = declared_keys.get(name) {

@@ -46,6 +46,7 @@ pub(super) fn parse(word: &str) -> Result<Clause, &'static str> {
 		"segment" => PathTest::Segment,
 		"segment-prefix" => PathTest::SegmentPrefix,
 		"segment-suffix" => PathTest::SegmentSuffix,
+		"segment-contains" => PathTest::SegmentContains,
 		"last" => PathTest::Last,
 		_ => return Err("unknown clause"),
 	};

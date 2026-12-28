@@ -7,8 +7,35 @@
 
 pub use super::command::Command;
 use indexmap::IndexMap;
+use serde::de::{MapAccess, SeqAccess};
 use serde::{Deserialize, Serialize};
+
+use super::shape::{self, Shape};
 use std::collections::HashMap;
+
+/// The two shapes `extra_hosts:` is written in.
+enum ExtraHosts {
+	List(Vec<String>),
+	Map(IndexMap<String, String>),
+}
+
+impl<'de> Deserialize<'de> for ExtraHosts {
+	fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+		shape::read(de)
+	}
+}
+
+impl<'de> Shape<'de> for ExtraHosts {
+	const REASON: &'static str = shape::EXTRA_HOSTS;
+
+	fn list<A: SeqAccess<'de>>(list: A) -> Result<Self, A::Error> {
+		shape::items(list).map(ExtraHosts::List)
+	}
+
+	fn mapping<A: MapAccess<'de>>(mapping: A) -> Result<Self, A::Error> {
+		shape::entries(mapping).map(ExtraHosts::Map)
+	}
+}
 
 /// Deserialize `extra_hosts` accepting either the list form (`["host:ip"]`) or
 /// the mapping form (`{host: ip}`), normalizing both to `host:ip` strings so
@@ -18,15 +45,9 @@ pub(crate) fn deserialize_extra_hosts<'de, D>(de: D) -> Result<Vec<String>, D::E
 where
 	D: serde::Deserializer<'de>,
 {
-	#[derive(Deserialize)]
-	#[serde(untagged)]
-	enum ListOrMap {
-		List(Vec<String>),
-		Map(IndexMap<String, String>),
-	}
-	Ok(match ListOrMap::deserialize(de)? {
-		ListOrMap::List(v) => v.into_iter().map(|e| normalize_extra_host(&e)).collect(),
-		ListOrMap::Map(m) => m
+	Ok(match ExtraHosts::deserialize(de)? {
+		ExtraHosts::List(v) => v.into_iter().map(|e| normalize_extra_host(&e)).collect(),
+		ExtraHosts::Map(m) => m
 			.into_iter()
 			.map(|(host, ip)| format!("{host}:{ip}"))
 			.collect(),
@@ -53,22 +74,26 @@ where
 	D: serde::Deserializer<'de>,
 {
 	#[derive(Deserialize)]
-	#[serde(untagged)]
+	#[serde(untagged, expecting = "expected text or a number")]
 	enum StringOrNumber {
 		Str(String),
 		Int(i64),
+		// Between the integer and the float arms: a value past `i64::MAX` keeps
+		// its digits here, where the float arm would round them.
+		UInt(u64),
 		Float(f64),
 	}
 	Ok(Option::<StringOrNumber>::deserialize(de)?.map(|v| match v {
 		StringOrNumber::Str(s) => s,
 		StringOrNumber::Int(i) => i.to_string(),
+		StringOrNumber::UInt(u) => u.to_string(),
 		StringOrNumber::Float(fl) => fl.to_string(),
 	}))
 }
 
 /// A field that accepts either a single string or a list of strings.
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "expected text or a list of text")]
 pub enum StringOrList {
 	/// The field was absent.
 	#[default]
@@ -100,7 +125,7 @@ impl StringOrList {
 }
 
 /// Labels: list or map form.
-#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default)]
 #[serde(untagged)]
 pub enum Labels {
 	/// The field was absent.
@@ -110,6 +135,28 @@ pub enum Labels {
 	List(Vec<String>),
 	/// Map form: key-value pairs.
 	Map(IndexMap<String, String>),
+}
+
+impl<'de> Deserialize<'de> for Labels {
+	fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+		shape::read(de)
+	}
+}
+
+impl<'de> Shape<'de> for Labels {
+	const REASON: &'static str = shape::LABELS;
+
+	fn absent<E: serde::de::Error>() -> Result<Self, E> {
+		Ok(Labels::Empty)
+	}
+
+	fn list<A: SeqAccess<'de>>(list: A) -> Result<Self, A::Error> {
+		shape::items(list).map(Labels::List)
+	}
+
+	fn mapping<A: MapAccess<'de>>(mapping: A) -> Result<Self, A::Error> {
+		shape::entries::<String, A>(mapping).map(Labels::Map)
+	}
 }
 
 impl Labels {
@@ -158,7 +205,7 @@ pub struct LoggingConfig {
 }
 
 /// Kernel parameters: list (`["net.ipv4.ip_forward=1"]`) or map form.
-#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default)]
 #[serde(untagged)]
 pub enum Sysctls {
 	/// The field was absent.
@@ -168,6 +215,28 @@ pub enum Sysctls {
 	List(Vec<String>),
 	/// Map form: kernel parameter keys to values.
 	Map(IndexMap<String, serde_yaml::Value>),
+}
+
+impl<'de> Deserialize<'de> for Sysctls {
+	fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+		shape::read(de)
+	}
+}
+
+impl<'de> Shape<'de> for Sysctls {
+	const REASON: &'static str = shape::SYSCTLS;
+
+	fn absent<E: serde::de::Error>() -> Result<Self, E> {
+		Ok(Sysctls::Empty)
+	}
+
+	fn list<A: SeqAccess<'de>>(list: A) -> Result<Self, A::Error> {
+		shape::items(list).map(Sysctls::List)
+	}
+
+	fn mapping<A: MapAccess<'de>>(mapping: A) -> Result<Self, A::Error> {
+		shape::entries::<serde_yaml::Value, A>(mapping).map(Sysctls::Map)
+	}
 }
 
 impl Sysctls {

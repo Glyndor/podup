@@ -5,9 +5,12 @@
 //! [`ServiceSecretRef`] and [`ServiceConfigRef`] are the per-service `secrets:` /
 //! `configs:` attachment points (short = just the name, long = full options).
 
+use serde::de::value::MapAccessDeserializer;
+use serde::de::MapAccess;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use super::super::shape::{self, Shape};
 use super::super::Labels;
 use super::mode;
 
@@ -149,17 +152,18 @@ where
 		// (it is recovered before this point for a compose file), so it is read
 		// only when its two readings are the same mode, and refused otherwise.
 		Some(Raw::Int(n)) if mode::is_resolved() => Ok(Some(
-			mode::read_resolved_number(n).map_err(D::Error::custom)?,
+			mode::read_resolved_number(n).map_err(|why| D::Error::custom(shape::mode(&why)))?,
 		)),
 		Some(Raw::Int(n)) => {
-			let bits = mode::read_unknown_number(n).map_err(D::Error::custom)?;
+			let bits =
+				mode::read_unknown_number(n).map_err(|why| D::Error::custom(shape::mode(&why)))?;
 			#[cfg(test)]
 			mode::count_agreed_number();
 			Ok(Some(bits))
 		}
 		Some(Raw::Str(s)) => {
-			let read = mode::parse_mode_text(&s)
-				.map_err(|why| D::Error::custom(format!("invalid mode {s:?}: {why}")))?;
+			let read =
+				mode::parse_mode_text(&s).map_err(|why| D::Error::custom(shape::mode(&why)))?;
 			if read.bare {
 				mode::note(mode::bare_notice(s.trim(), read.bits));
 				#[cfg(test)]
@@ -171,7 +175,7 @@ where
 }
 
 /// A volume mount entry: either a short-form string or a long-form typed block.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 // The long form is far larger than the short string. Boxing it would change a public type and every match on it, for one value per mount.
 #[allow(clippy::large_enum_variant)]
@@ -204,6 +208,54 @@ pub enum VolumeMount {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		consistency: Option<String>,
 	},
+}
+
+/// The long form, read on its own so that a refusal names the key inside it.
+#[derive(Deserialize)]
+struct LongMount {
+	#[serde(rename = "type")]
+	volume_type: VolumeType,
+	#[serde(default)]
+	source: Option<String>,
+	target: String,
+	#[serde(default)]
+	read_only: Option<bool>,
+	#[serde(default)]
+	bind: Option<BindOptions>,
+	#[serde(default)]
+	volume: Option<VolumeOptions>,
+	#[serde(default)]
+	tmpfs: Option<TmpfsOptions>,
+	#[serde(default)]
+	consistency: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for VolumeMount {
+	fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+		shape::read(de)
+	}
+}
+
+impl<'de> Shape<'de> for VolumeMount {
+	const REASON: &'static str = shape::VOLUME;
+
+	fn text<E: serde::de::Error>(text: String) -> Result<Self, E> {
+		Ok(VolumeMount::Short(text))
+	}
+
+	fn mapping<A: MapAccess<'de>>(mapping: A) -> Result<Self, A::Error> {
+		let long = LongMount::deserialize(MapAccessDeserializer::new(mapping))?;
+		Ok(VolumeMount::Long {
+			volume_type: long.volume_type,
+			source: long.source,
+			target: long.target,
+			read_only: long.read_only,
+			bind: long.bind,
+			volume: long.volume,
+			tmpfs: long.tmpfs,
+			consistency: long.consistency,
+		})
+	}
 }
 
 impl VolumeMount {
@@ -249,7 +301,10 @@ pub struct VolumeConfig {
 
 /// Reference to a named config from a service: short form (name only) or long form with mount target.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(
+	untagged,
+	expecting = "expected a name, or a mapping that names the source"
+)]
 pub enum ServiceConfigRef {
 	/// Short form: the name of a top-level config to mount.
 	Short(String),
@@ -298,7 +353,10 @@ impl ServiceConfigRef {
 
 /// Reference to a named secret from a service: short form (name only) or long form with mount target.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(
+	untagged,
+	expecting = "expected a name, or a mapping that names the source"
+)]
 pub enum ServiceSecretRef {
 	/// Short form: the name of a top-level secret to mount.
 	Short(String),

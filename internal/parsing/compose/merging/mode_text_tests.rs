@@ -338,24 +338,38 @@ fn a_mode_that_comes_through_a_merge_key_or_a_tag_keeps_its_text() {
 	assert_eq!(tmpfs_mode(tmpfs), Ok(Some(0o1777)));
 }
 
-/// The cost of the walk. 20 000 numeric modes under a path 30 levels deep (merge
-/// keys, which the walk follows) take a pointer each plus the steps that are theirs,
-/// not a copy of the whole way; the time is the fastest of five runs, not one.
+/// The cost of the mode text. 20 000 numeric modes under a path 30 levels deep
+/// (merge keys, which the walk follows) are read against the same document
+/// without its modes, which one walk reads and finds nothing in. With modes the
+/// document is walked twice, once to find the numbers and once for their texts,
+/// so the bound is five times the yardstick: two walks and the work of each mode.
+/// It is on the ratio, so it measures what the modes add and not the speed of
+/// the reader; each time is the fastest of five runs, not one.
 #[test]
 fn twenty_thousand_modes_under_a_deep_path_cost_little_time_and_memory() {
 	const MODES: usize = 20_000;
 	const DEPTH: usize = 30;
-	let mut doc = String::from("services:\n  web:\n    image: img\n");
-	for level in 0..DEPTH {
-		doc.push_str(&format!("{}<<:\n", "  ".repeat(level + 2)));
-	}
-	doc.push_str(&format!("{}secrets:\n", "  ".repeat(DEPTH + 2)));
-	for i in 0..MODES {
-		let pad = "  ".repeat(DEPTH + 3);
-		doc.push_str(&format!("{pad}- source: s{i}\n{pad}  mode: 0o644\n"));
-	}
+	let build = |with_modes: bool| {
+		let mut doc = String::from("services:\n  web:\n    image: img\n");
+		for level in 0..DEPTH {
+			doc.push_str(&format!("{}<<:\n", "  ".repeat(level + 2)));
+		}
+		doc.push_str(&format!("{}secrets:\n", "  ".repeat(DEPTH + 2)));
+		for i in 0..MODES {
+			let pad = "  ".repeat(DEPTH + 3);
+			doc.push_str(&format!("{pad}- source: s{i}\n"));
+			if with_modes {
+				doc.push_str(&format!("{pad}  mode: 0o644\n"));
+			}
+		}
+		doc
+	};
+	let doc = build(true);
+	let without_modes = build(false);
 	let value: serde_yaml::Value = serde_yaml::from_str(&doc).unwrap();
+	let plain: serde_yaml::Value = serde_yaml::from_str(&without_modes).unwrap();
 	let mut best = std::time::Duration::MAX;
+	let mut yardstick = std::time::Duration::MAX;
 	for _ in 0..5 {
 		let mut value = value.clone();
 		LINKS.with(|c| c.set(0));
@@ -371,8 +385,16 @@ fn twenty_thousand_modes_under_a_deep_path_cost_little_time_and_memory() {
 			links <= 2 * (DEPTH + 10 + 2 * MODES),
 			"steps made for modes"
 		);
+
+		let mut plain = plain.clone();
+		let started = std::time::Instant::now();
+		assert_eq!(super::restore(&mut plain, &without_modes).unwrap(), 0);
+		yardstick = yardstick.min(started.elapsed());
 	}
-	assert!(best < std::time::Duration::from_secs(2), "fastest of five");
+	assert!(
+		best < yardstick * 5,
+		"the modes cost more than five times the same document without them"
+	);
 }
 
 /// Numbers and texts are paired by their ordinal, and a mode that is not a number

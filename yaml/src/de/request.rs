@@ -491,7 +491,7 @@ impl<'de> Visitor<'de> for Reject<'_> {
 
 /// The error of a node, with the position of the node and the path to it.
 fn marked<T>(result: Result<T, Error>, mark: Mark, path: &Path<'_>) -> Result<T, Error> {
-	result.map_err(|error| error.at(mark, &path.to_string()))
+	result.map_err(|error| error.at(mark, || path.to_string()))
 }
 
 /// A node that reads as an empty sequence or mapping: no node at all, or a

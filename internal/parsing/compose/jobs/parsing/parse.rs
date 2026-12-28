@@ -8,6 +8,7 @@ use serde_yaml::Value;
 use super::triggers;
 use crate::compose::types::{Job, Service, Triggers};
 use crate::error::{sanitize_name, ComposeError, Result};
+use serde_yaml::locate::Step;
 
 /// Build a job error. The text is composed from escaped names and fixed
 /// words only: it never echoes a value from the file.
@@ -29,7 +30,7 @@ pub(super) fn dependency_error(job: &str, dependency: &str) -> ComposeError {
 /// `triggers` is taken out first and checked by [`triggers::parse`]; what is
 /// left is a service definition. The service error is deliberately terse:
 /// serde's message embeds the offending scalar, which is the file's own text.
-pub(crate) fn parse_job(name: &str, raw: Value) -> Result<Job> {
+pub(crate) fn parse_job(name: &str, raw: Value, source: &str) -> Result<Job> {
 	let label = sanitize_name(name);
 	let Value::Mapping(mut map) = raw else {
 		return Err(job_error(format!(
@@ -43,10 +44,21 @@ pub(crate) fn parse_job(name: &str, raw: Value) -> Result<Job> {
 		None | Some(Value::Null) => Triggers::default(),
 		Some(raw) => triggers::parse(&label, &raw)?,
 	};
-	let service: Service = serde_yaml::from_value(Value::Mapping(map)).map_err(|_| {
-		job_error(format!(
-			"job '{label}' is not a valid job definition; check the type of each of its keys"
-		))
+	let service: Service = serde_yaml::from_value(Value::Mapping(map)).map_err(|error| {
+		// The reader names the key and the kind it wanted, as it does for a
+		// service; a job's keys are read under the `jobs` section, not the root.
+		// The place is looked up in the text the job was read from, so the
+		// message names its line too; `source` is empty where there is no text.
+		let error = error.locate(
+			source,
+			&[Step::Key("jobs".to_string()), Step::Key(name.to_string())],
+		);
+		match crate::error::parse_place(&error) {
+			Some(place) if error.path().is_some() => job_error(format!("jobs.{label}.{place}")),
+			_ => job_error(format!(
+				"job '{label}' is not a valid job definition; check the type of each of its keys"
+			)),
+		}
 	})?;
 	Ok(Job { service, triggers })
 }
@@ -55,7 +67,7 @@ pub(crate) fn parse_job(name: &str, raw: Value) -> Result<Job> {
 fn parse_jobs(raw: IndexMap<String, Value>) -> Result<IndexMap<String, Job>> {
 	let mut jobs = IndexMap::with_capacity(raw.len());
 	for (name, value) in raw {
-		let job = parse_job(&name, value)?;
+		let job = parse_job(&name, value, "")?;
 		jobs.insert(name, job);
 	}
 	Ok(jobs)
@@ -80,6 +92,7 @@ where
 /// only report that the file did not parse.
 pub(in crate::parsing::compose) fn extract_jobs(
 	document: &mut Value,
+	source: &str,
 ) -> Result<IndexMap<String, Job>> {
 	let Some(root) = document.as_mapping_mut() else {
 		return Ok(IndexMap::new());
@@ -101,7 +114,7 @@ pub(in crate::parsing::compose) fn extract_jobs(
 				"a job name must be a string; quote names that YAML reads as numbers".to_string(),
 			));
 		};
-		let job = parse_job(&name, value)?;
+		let job = parse_job(&name, value, source)?;
 		jobs.insert(name, job);
 	}
 	Ok(jobs)

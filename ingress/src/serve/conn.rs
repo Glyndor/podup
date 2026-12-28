@@ -107,17 +107,29 @@ pub(crate) async fn serve(shared: &Arc<Shared>, client: &mut TcpStream, peer: Ip
 		}
 	};
 	note(&mut seen, &raw);
-	// Behind a declared proxy the client is named by the head, and charged before the head is checked.
+	// The order of the checks: the head is read within its time and size limits first, so a connection that never
+	// sends one spends no rate and only holds its seat until the head timeout. Then the client named by the head
+	// (behind a declared proxy) takes its seat, so a request that gets no seat spends no rate at all. Then the client's
+	// rate, and only then the global rate, so a request that its own client refuses never spends the rate shared by
+	// everybody. Then the head is checked and judged. Each request is charged once, so a refusal is charged to the
+	// request that caused it and is logged with its method, host and path.
+	let now = Instant::now();
 	let (address, trusted) = identify(&policy.trusted, peer, &raw.fields);
 	let _seat = if trusted {
 		seen.client = address.to_string();
-		match shared.clients.admit(address, Instant::now()) {
+		match shared.clients.take_seat(address, now) {
 			Ok(seat) => Some(seat),
 			Err(refusal) => return deny(shared, client, &seen, refusal).await,
 		}
 	} else {
 		None
 	};
+	if let Err(refusal) = shared.clients.charge_rate(address, now) {
+		return deny(shared, client, &seen, refusal).await;
+	}
+	if let Err(refusal) = shared.gate.charge_rate(now) {
+		return deny(shared, client, &seen, refusal).await;
+	}
 	let request = match head::check(raw) {
 		Ok(request) => request,
 		Err(refusal) => return deny(shared, client, &seen, refusal).await,

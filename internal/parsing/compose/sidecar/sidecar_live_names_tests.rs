@@ -200,11 +200,35 @@ fn a_named_network_ending_in_the_key_of_an_unnamed_generated_one_is_refused_nami
 
 #[test]
 fn every_generated_prefix_is_refused_for_an_owner_that_declares_nothing() {
-	for network in ["ingress-pub-ghost", "egress-out-ghost"] {
+	for network in ["ingress-in-ghost", "ingress-pub-ghost", "egress-out-ghost"] {
 		let error = refused(
 			&file(&format!("  {network}:\n    internal: true\n")),
 			&[net("ingress-in-app", "app")],
 		);
 		assert!(error.contains(&format!("'{network}'")), "{error}");
 	}
+}
+
+#[test]
+fn generated_networks_lists_each_owner_ingress_first_then_egress() {
+	let file = crate::parse_str(
+		"services:\n  app:\n    image: x\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"127.0.0.1:8080\"\n    x-podup-egress:\n      - host: example.com\n  other:\n    image: x\n    x-podup-egress:\n      - host: example.com\n",
+	)
+	.expect("the file parses");
+	let names: Vec<String> = super::generated_networks(&file)
+		.into_iter()
+		.map(|net| net.network)
+		.collect();
+	assert_eq!(
+		names,
+		[
+			"ingress-in-app",
+			"ingress-pub-app",
+			"egress-in-app",
+			"egress-out-app",
+			"egress-in-other",
+			"egress-out-other"
+		]
+		.map(str::to_string)
+	);
 }

@@ -42,7 +42,7 @@ pub(crate) fn build<P: Policy>(events: &mut Events<'_>, path: Path<'_>) -> Resul
 			let typing = if name.is_some() { None } else { tag.as_deref() };
 			let scalar = typed::<P>(value, *style, typing)
 				.and_then(value_of)
-				.map_err(|error| error.at(mark, &path.to_string()))?;
+				.map_err(|error| error.at(mark, || path.to_string()))?;
 			Ok(tagged(name, scalar))
 		}
 		Node::SequenceStart { tag } => {
@@ -98,7 +98,7 @@ fn mapping<P: Policy>(events: &mut Events<'_>, mark: Mark, path: Path<'_>) -> Re
 		match map.entry(key) {
 			Entry::Occupied(entry) => {
 				let message = duplicate(entry.key());
-				return Err(Error::message(message).at(mark, &path.to_string()));
+				return Err(Error::duplicate(message).at(mark, || path.to_string()));
 			}
 			Entry::Vacant(entry) => {
 				let child = match name {
