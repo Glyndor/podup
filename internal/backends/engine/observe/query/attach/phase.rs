@@ -1,7 +1,7 @@
 use futures_util::stream::FuturesUnordered;
 use futures_util::StreamExt;
 
-use crate::ui::progress::{delegate, Delegation, Stop};
+use crate::ui::progress::Delegation;
 
 /// How one stream of `attach_logs_with_options` ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,28 +52,10 @@ fn first_exit(
 	}
 }
 
-/// Wait for the phase of the attach. The signals are held by the claim this
-/// returns with the phase, and the caller keeps it until its teardown has ended:
-/// a signal during the teardown is then held, not answered by the process.
+/// Wait for the phase of the attach, on the claim the caller holds. The caller
+/// keeps the claim until its teardown has ended: a signal during the teardown
+/// is then held, not answered by the process.
 pub(super) async fn wait_for_phase(
-	streams: FuturesUnordered<impl futures_util::Future<Output = (String, String, StreamEnd)>>,
-	abort_on_container_exit: bool,
-	abort_on_container_failure: bool,
-) -> (Phase, Delegation) {
-	let mut signals =
-		delegate(&[Stop::Interrupt, Stop::Terminate]).expect("SIGINT and SIGTERM handlers");
-	let phase = wait_phase(
-		&mut signals,
-		streams,
-		abort_on_container_exit,
-		abort_on_container_failure,
-	)
-	.await;
-	(phase, signals)
-}
-
-/// The wait of [`wait_for_phase`], on the claim the caller holds.
-async fn wait_phase(
 	signals: &mut Delegation,
 	mut streams: FuturesUnordered<impl futures_util::Future<Output = (String, String, StreamEnd)>>,
 	abort_on_container_exit: bool,

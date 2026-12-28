@@ -7,6 +7,19 @@ use super::select;
 use super::{AttachOptions, AttachOutcome, AttachSummary, Engine};
 use crate::compose::types::ComposeFile;
 use crate::error::{ComposeError, Result};
+use crate::ui::progress::{delegate, Delegation, Stop};
+
+/// Reject `--exit-code-from` naming an unknown service up front. Doing this
+/// before any container is created means a typo surfaces as a clear
+/// "service X not found" error, matching docker compose v5.1.3.
+fn check_exit_code_from(file: &ComposeFile, options: &AttachOptions) -> Result<()> {
+	if let Some(target) = options.exit_code_from.as_deref() {
+		if !file.services.contains_key(target) {
+			return Err(ComposeError::ServiceNotFound(target.to_string()));
+		}
+	}
+	Ok(())
+}
 
 impl Engine {
 	/// Like [`Engine::attach_logs`] but with `up --timestamps` and
@@ -41,15 +54,22 @@ impl Engine {
 		file: &ComposeFile,
 		options: &AttachOptions,
 	) -> Result<AttachSummary> {
-		// Reject `--exit-code-from` naming an unknown service up front. Doing this
-		// before any container is created means a typo surfaces as a clear
-		// "service X not found" error, matching docker compose v5.1.3.
-		if let Some(target) = options.exit_code_from.as_deref() {
-			if !file.services.contains_key(target) {
-				return Err(ComposeError::ServiceNotFound(target.to_string()));
-			}
-		}
+		check_exit_code_from(file, options)?;
+		// The claim is held to the end of the attach, so a signal during the
+		// teardown is not answered by the process.
+		let mut signals =
+			delegate(&[Stop::Interrupt, Stop::Terminate]).expect("SIGINT and SIGTERM handlers");
+		self.attach_logs_on(file, options, &mut signals).await
+	}
 
+	/// [`Engine::attach_logs_with`] on the claim the caller holds, which the
+	/// caller keeps as long as the attach and its teardown last.
+	pub(super) async fn attach_logs_on(
+		&self,
+		file: &ComposeFile,
+		options: &AttachOptions,
+		signals: &mut Delegation,
+	) -> Result<AttachSummary> {
 		let timestamps = options.timestamps;
 		let abort_on_container_exit =
 			options.abort_on_container_exit || options.exit_code_from.is_some();
@@ -109,10 +129,13 @@ impl Engine {
 		// `join_all` we would have to wait for every container, and a service
 		// that exits cleanly could not trigger an abort while others were still
 		// running.
-		// The claim on the signals is held to the end of this function, so a signal
-		// during the teardown below is not answered by the process.
-		let (phase, _signals) =
-			wait_for_phase(streams, abort_on_container_exit, abort_on_container_failure).await;
+		let phase = wait_for_phase(
+			signals,
+			streams,
+			abort_on_container_exit,
+			abort_on_container_failure,
+		)
+		.await;
 
 		match phase {
 			Phase::Interrupted => Ok(AttachSummary {
@@ -161,3 +184,7 @@ impl Engine {
 		}
 	}
 }
+
+#[cfg(all(test, unix))]
+#[path = "streams_tests.rs"]
+mod tests;

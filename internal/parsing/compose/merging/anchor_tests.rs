@@ -207,3 +207,25 @@ fn a_windows_short_volume_source_is_anchored_with_backslashes() {
 	);
 	assert_eq!(anchor_short_volume_in("cache:/data", r"C:\app", win), None);
 }
+
+/// An imported file in a verbatim `\\?\C:\` folder: the relative source is
+/// anchored to that folder (folded to the plain form) and the target and
+/// options are kept as written.
+#[test]
+fn a_verbatim_drive_folder_anchors_the_relative_source_only() {
+	use super::anchor_short_volume_in;
+	use crate::host_path::PathStyle;
+	let win = PathStyle::Windows;
+	assert_eq!(
+		anchor_short_volume_in(r".\data:/data:ro", r"\\?\C:\app", win),
+		Some(r"C:\app\data:/data:ro".to_string())
+	);
+	assert_eq!(
+		anchor_short_volume_in(r"..\x:/y:rw", r"\\?\C:\a\b", win),
+		Some(r"C:\a\x:/y:rw".to_string())
+	);
+	assert_eq!(
+		anchor_short_volume_in(r"\\?\C:\work:/data", r"\\?\C:\app", win),
+		None
+	);
+}

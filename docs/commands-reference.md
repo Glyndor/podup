@@ -31,6 +31,18 @@ Push each service's `image:` and each `build.tags` entry to its registry. A serv
 | `--ignore-push-failures` | Continue after a failure. | off |
 | `--tls-verify <BOOL>` | Verify the registry TLS cert; `false` allows an insecure/HTTP registry. | Podman default |
 
+### `commit <SERVICE> <IMAGE>`
+Commit a service container's current state to a new image reference.
+
+| Flag | Description | Default |
+|---|---|---|
+| `--index <N>` | Select a replica (1-based) of a scaled service. | 1 |
+| `-m, --message <MSG>` | Commit message recorded on the image. The image is written in the docker format, the only one that records a message. An empty message counts as none. | none |
+| `--format <FORMAT>` | Image format, `oci` or `docker`. With `--message` it defaults to `docker`; `--format oci` with `--message` is refused before Podman is called. | Podman's default (`oci`) |
+| `-a, --author <AUTHOR>` | Author recorded on the image. | none |
+| `-c, --change <INSTRUCTION>` | Apply a Dockerfile instruction to the created image. Repeatable. | none |
+| `-p, --pause [<BOOL>]` | Pause the container during commit for a consistent snapshot. `--pause=false` snapshots it live. | **on** |
+
 ## Generate
 
 ### `generate quadlet`

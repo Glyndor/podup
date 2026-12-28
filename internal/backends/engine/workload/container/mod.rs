@@ -25,8 +25,8 @@ mod slow_socket;
 mod spec;
 mod warnings;
 
-use resolve::translate_bind_sources;
 pub(crate) use resolve::{config_hash, effective_env, resolve_bind_source};
+use resolve::{explain_create_error, translate_bind_sources};
 use resolve::{resolve_stop_signal, resolve_volumes_from};
 pub(crate) use spec::{build_spec_generator, NamespaceInputs, SecurityInputs, SpecInputs};
 use warnings::host_mode;
@@ -219,6 +219,7 @@ impl Engine {
 		// Relative bind sources resolve against the project base directory and, on
 		// Windows, translate to the path inside the Podman machine.
 		translate_bind_sources(&mut mounts, service_name, &self.base_dir)?;
+		let machine_sources: Vec<String> = mounts.iter().filter_map(|m| m.source.clone()).collect();
 		// Map each named-volume reference to the actual volume name created by
 		// create_volumes (project-prefixed, custom `name:`, or external).
 		for nv in &mut named_volumes {
@@ -535,7 +536,9 @@ impl Engine {
 				image,
 			)
 			.await
-			.map_err(ComposeError::Podman)?;
+			.map_err(|e| {
+				explain_create_error(e, &machine_sources, crate::host_path::PathStyle::host())
+			})?;
 		drop(keep_id_guard);
 		self.settle_pod_handover(container_name);
 		if replacing {
