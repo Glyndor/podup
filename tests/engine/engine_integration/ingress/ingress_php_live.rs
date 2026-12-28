@@ -10,7 +10,7 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::harness::{free_port, run, run_ok, DownGuard, USERNS};
+use crate::harness::{free_port, podman, run, run_ok, DownGuard, USERNS};
 
 /// The digest of the php pack's rules file, as the pack page writes it.
 const PHP_DIGEST: &str = "sha256:5c027c2e032433d0201f271f45c6804a1a53754779948f8280b8d5e5dd434c27";
@@ -202,6 +202,9 @@ fn assert_no_evil_file(compose_path: &str, name: &str) {
 
 #[tokio::test]
 async fn the_filter_refuses_each_attack_before_the_server_and_the_control_passes() {
+	if podman().await.is_none() {
+		return;
+	}
 	let _userns = USERNS.lock().await;
 	let publish = free_port();
 	let guard = DownGuard::new("php-live", &filtered(publish));
@@ -249,6 +252,9 @@ async fn the_filter_refuses_each_attack_before_the_server_and_the_control_passes
 
 #[tokio::test]
 async fn without_the_filter_the_same_server_runs_the_script_the_filter_refused() {
+	if podman().await.is_none() {
+		return;
+	}
 	let _userns = USERNS.lock().await;
 	let publish = free_port();
 	let guard = DownGuard::new("php-live-direct", &direct(publish));

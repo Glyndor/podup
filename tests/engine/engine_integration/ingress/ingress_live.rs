@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::Command;
 
-use crate::harness::{free_port, run, run_ok, DownGuard, USERNS};
+use crate::harness::{free_port, podman, run, run_ok, DownGuard, USERNS};
 
 /// The policy the operator wrote: the service answers to one host.
 const POLICY: &str = "podup-ingress 1\npublic-host www.example.com\n";
@@ -68,6 +68,9 @@ fn status(answer: &str) -> String {
 
 #[tokio::test]
 async fn the_filter_answers_the_published_address_and_refuses_what_the_policy_refuses() {
+	if podman().await.is_none() {
+		return;
+	}
 	let _userns = USERNS.lock().await;
 	let guard = DownGuard::new("ingress", &compose(free_port()));
 	// The published address is read from the compose file the guard wrote, so
@@ -106,6 +109,9 @@ async fn the_filter_answers_the_published_address_and_refuses_what_the_policy_re
 
 #[tokio::test]
 async fn a_changed_policy_replaces_the_filter_and_a_wrong_digest_creates_nothing() {
+	if podman().await.is_none() {
+		return;
+	}
 	let _userns = USERNS.lock().await;
 	let guard = DownGuard::new("ingress2", &compose(free_port()));
 	let compose_path = guard.compose_path().to_string();
@@ -151,6 +157,9 @@ async fn a_changed_policy_replaces_the_filter_and_a_wrong_digest_creates_nothing
 
 #[tokio::test]
 async fn the_filter_starts_beside_a_keep_id_holder() {
+	if podman().await.is_none() {
+		return;
+	}
 	let _userns = USERNS.lock().await;
 	let guard = DownGuard::new("ingressidk", &compose(free_port()));
 	let compose_path = guard.compose_path().to_string();
@@ -231,6 +240,9 @@ fn port_mappings(container: &str) -> String {
 
 #[tokio::test]
 async fn only_the_filter_publishes_and_stopping_it_closes_the_address() {
+	if podman().await.is_none() {
+		return;
+	}
 	let _userns = USERNS.lock().await;
 	let guard = DownGuard::new("ingressrch", &compose(free_port()));
 	let compose_path = guard.compose_path().to_string();
