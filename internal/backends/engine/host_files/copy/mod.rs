@@ -37,7 +37,9 @@ pub(in crate::backends::engine) use upload::verify;
 
 pub(crate) use progress::ByteCounter as CpByteCounter;
 
-use endpoint::{check_endpoint, cp_row_name, has_dot_contents_suffix, parse_endpoint};
+use endpoint::{
+	check_endpoint, cp_row_name, has_dot_contents_suffix, neither_endpoint_message, parse_endpoint,
+};
 // The classifier and its verdict enum moved to the direction that asks the
 // question. The copy tests reach them through this name, the same path they
 // took while both lived here; nothing outside a test build names either, so
@@ -157,9 +159,11 @@ impl Engine {
 			(Some(_), Some(_)) => Err(ComposeError::Unsupported(
 				"cp: both src and dst cannot be SERVICE:PATH".into(),
 			)),
-			(None, None) => Err(ComposeError::Unsupported(
-				"cp: one of src or dst must be SERVICE:PATH".into(),
-			)),
+			(None, None) => Err(ComposeError::Unsupported(neither_endpoint_message(
+				src,
+				dst,
+				cfg!(windows),
+			))),
 		};
 		emitter.stop();
 		let bytes = counter.load();

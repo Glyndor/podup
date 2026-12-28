@@ -81,3 +81,24 @@ fn a_later_put_wins_over_an_earlier_one_in_another_case() {
 	assert_eq!(get(&vars, "myvar", true).map(String::as_str), Some("last"));
 	assert_eq!(vars.get("MYVAR").map(String::as_str), Some("last"));
 }
+
+/// A process variable `MyVar` is read under every spelling of the Windows rule,
+/// and not under another spelling when the rule is off.
+#[test]
+fn a_process_name_is_read_in_any_case_only_under_the_windows_rule() {
+	let vars = map(&[("MyVar", "process")]);
+	for spelling in ["MYVAR", "myvar", "MyVar"] {
+		assert_eq!(
+			get(&vars, spelling, true).map(String::as_str),
+			Some("process"),
+			"{spelling}"
+		);
+	}
+	// Off the rule only the exact spelling matches.
+	assert_eq!(
+		get(&vars, "MyVar", false).map(String::as_str),
+		Some("process")
+	);
+	assert_eq!(get(&vars, "MYVAR", false), None);
+	assert_eq!(get(&vars, "myvar", false), None);
+}

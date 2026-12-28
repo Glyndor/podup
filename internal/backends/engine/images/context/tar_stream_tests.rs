@@ -261,18 +261,33 @@ fn a_host_with_unix_modes_sends_the_real_mode() {
 	);
 }
 
-/// On Windows the file packed from disk reads back as 0755 in the archive.
+/// On Windows the file and the folder packed from disk read back as 0755 in
+/// the archive.
 #[cfg(windows)]
 #[test]
-fn a_file_packed_on_windows_reads_back_as_0755() {
+fn a_file_and_a_folder_packed_on_windows_read_back_as_0755() {
 	let dir = tempfile::tempdir().unwrap();
 	let path = dir.path().join("entrypoint.sh");
 	std::fs::write(&path, b"#!/bin/sh\n").unwrap();
 	let mut file = File::open(&path).unwrap();
 	let mut tar = builder(Vec::new());
 	super::append_pinned_file(&mut tar, Path::new("entrypoint.sh"), &mut file).unwrap();
+	let folder = dir.path().join("bin");
+	std::fs::create_dir(&folder).unwrap();
+	let mut header = tar::Header::new_gnu();
+	super::set_host_metadata(
+		&mut header,
+		&std::fs::metadata(&folder).unwrap(),
+		super::HOST_HAS_UNIX_MODES,
+	);
+	header.set_entry_type(tar::EntryType::Directory);
+	tar.append_data(&mut header, "bin", std::io::empty())
+		.unwrap();
 	let bytes = tar.into_inner().unwrap();
-	let mut archive = tar::Archive::new(&bytes[..]);
-	let entry = archive.entries().unwrap().next().unwrap().unwrap();
-	assert_eq!(entry.header().mode().unwrap(), 0o755);
+	let modes: Vec<u32> = tar::Archive::new(&bytes[..])
+		.entries()
+		.unwrap()
+		.map(|entry| entry.unwrap().header().mode().unwrap())
+		.collect();
+	assert_eq!(modes, vec![0o755, 0o755]);
 }

@@ -39,6 +39,24 @@ pub(super) fn check_endpoint(s: &str) -> Result<()> {
 	Ok(())
 }
 
+/// The `cp` error when neither side is `SERVICE:PATH`. On Windows a one-letter
+/// prefix is read as a drive, so the text says how to name the service.
+pub(super) fn neither_endpoint_message(src: &str, dst: &str, drive_reading: bool) -> String {
+	let one_letter = |s: &str| {
+		s.split_once(':')
+			.is_some_and(|(svc, _)| svc.len() == 1 && svc.chars().all(|c| c.is_ascii_alphabetic()))
+	};
+	let base = "cp: one of src or dst must be SERVICE:PATH";
+	if drive_reading && (one_letter(src) || one_letter(dst)) {
+		format!(
+			"{base}; on Windows a one-letter service name is read as a drive letter, \
+			 so name the service with two or more letters, for example `vol:/data`"
+		)
+	} else {
+		base.to_string()
+	}
+}
+
 pub(super) fn parse_endpoint(s: &str) -> Option<(&str, &str)> {
 	if s == "-" {
 		return None;

@@ -41,6 +41,8 @@ mod autostart_service_boot;
 mod build_cache_invalidation;
 #[path = "engine_integration/images/build/build_images.rs"]
 mod build_images;
+#[path = "engine_integration/images/commit/commit_message.rs"]
+mod commit_message;
 // Unix only: it reaches the Podman socket by its `/run/user/<uid>` path.
 #[cfg(unix)]
 #[path = "engine_integration/images/build/build_labels.rs"]

@@ -147,14 +147,15 @@ fn anchor_short_volume(s: &str, dir: &Path) -> Option<String> {
 
 /// [`anchor_short_volume`] with the folder text and the path rules as arguments.
 pub(super) fn anchor_short_volume_in(s: &str, dir: &str, style: PathStyle) -> Option<String> {
-	let src_end = s.find(':').unwrap_or(s.len());
+	// The source ends at the first colon after a leading drive prefix, the same
+	// rule the short-form parser uses, so `\\?\C:` is never taken as the source.
+	let scan_from = host_path::volume_drive_len(s);
+	let src_end = s[scan_from..].find(':').map_or(s.len(), |i| scan_from + i);
 	let src = &s[..src_end];
 	src.starts_with('.').then(|| {
-		format!(
-			"{}{}",
-			host_path::join_anchor(dir, src, style),
-			&s[src_end..]
-		)
+		let mut out = host_path::join_anchor(dir, src, style);
+		out.push_str(&s[src_end..]);
+		out
 	})
 }
 
