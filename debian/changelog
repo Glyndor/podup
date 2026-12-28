@@ -1,3 +1,28 @@
+podup (8.2.0) unstable; urgency=medium
+
+  * Ingress filter: x-podup-ingress puts a filter container named <service>-ingress in front of a service. It publishes the address in publish and forwards only the requests its policy allows. policy, port and publish are required; pack, mem_limit (default 128m) and cpus (default 1.0) are optional; any other key is refused.
+  * Ingress packs: the baseline pack is used when pack is absent; pack: none turns it off; a named pack must match its name, version and digest. Framework packs extend the baseline.
+  * Ingress filter: the container is hardened: read-only root, all capabilities dropped, no-new-privileges, its own user namespace, at most 64 processes, and an image pinned by digest.
+  * Ingress filter: mem_limit and cpus are refused when zero, negative or too small; cpus must be at least 0.01. Both, and port, take a number with or without quotes.
+  * Ingress declarations: a service that also declares ports, network_mode or pod mode is refused; so is a publish value that is not an IP address and a port, a publish address used by another container, and a service name that cannot be a host name.
+  * Ingress policy: the first line must be podup-ingress 1. The file may be up to 65,536 bytes and the composed policy up to 196,608 bytes.
+  * Ingress policy: podup adds a public-host line for the port in publish; the load is refused when the policy already holds the most public-port lines that podup accepts.
+  * Ingress policy: the effective policy lists each disabled rule with its reason.
+  * Ingress policy: a changed policy or declaration recreates the filter only; the container of the service is not replaced.
+  * Ingress up: up, start, restart and a watch restart wait up to 10 seconds until the filter and the egress proxy listen; when one exits, restarts or never listens, the command fails and shows its last log lines.
+  * Ingress packs: the baseline refuses a request that carries Remote-User, X-Remote-User, X-Forwarded-User, X-Authenticated-User or X-WebAuth-User; a login proxy in front needs an except for its header.
+  * Ingress packs: the Next.js pack has two more optional rules, next.unique-query and next.no-head-streaming, and a dated advisory list; the baseline pack has a table of the advisories it covers.
+  * Audit: the generated <service>-ingress filter is no longer reported as an open ingress.
+  * Audit: new check nextjs_without_ingress_filter (Low) reports a published Next.js server with no nextjs pack filter.
+  * Egress networks: egress-in-<service> and egress-out-<service> belong to podup; a container other than the proxy, its service and its init steps that names them is refused, and so is a container that shares the proxy's network namespace.
+  * Quadlet: podup generate quadlet refuses a project that declares x-podup-ingress.
+  * Autostart: rebuild --dry-run and uninstall --dry-run print the steps of the real command in the same order, including the drop-ins to remove.
+  * Autostart: status, rebuild and uninstall no longer act on another project's legacy update timer.
+  * Windows bind mounts: a source that the Podman machine cannot find is explained with both paths.
+  * Windows cp: a one-letter service name read as a drive is said in the message.
+  * Documentation: new ingress guides, and updated egress, security model, autostart and command pages; the limits of the filter are stated; health checks by IP address and PHP deployments behind nginx are documented.
+ -- Glyndor <packages@glyndor.net>  Sun, 27 Dec 2026 22:28:57 -0500
+
 podup (8.1.0) unstable; urgency=medium
 
   * Host port ranges: a range bound of 0 (0-0) is refused when the file loads; leave the host port out to get a random one.
