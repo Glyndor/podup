@@ -5,13 +5,16 @@
 //! or a map with [`ServiceNetworkConfig`] options (aliases, IP, priority, etc.).
 
 use indexmap::IndexMap;
+use serde::de::{MapAccess, SeqAccess};
+
+use super::super::shape::{self, Shape};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use super::super::Labels;
 
 /// `networks:` value at service level: absent, a bare list of network names, or a detailed map.
-#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Default)]
 #[serde(untagged)]
 pub enum ServiceNetworks {
 	/// No networks declared.
@@ -21,6 +24,28 @@ pub enum ServiceNetworks {
 	List(Vec<String>),
 	/// Long form: per-network attachment options keyed by network name.
 	Map(IndexMap<String, Option<ServiceNetworkConfig>>),
+}
+
+impl<'de> Deserialize<'de> for ServiceNetworks {
+	fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+		shape::read(de)
+	}
+}
+
+impl<'de> Shape<'de> for ServiceNetworks {
+	const REASON: &'static str = shape::NETWORKS;
+
+	fn absent<E: serde::de::Error>() -> Result<Self, E> {
+		Ok(ServiceNetworks::Empty)
+	}
+
+	fn list<A: SeqAccess<'de>>(list: A) -> Result<Self, A::Error> {
+		shape::items(list).map(ServiceNetworks::List)
+	}
+
+	fn mapping<A: MapAccess<'de>>(mapping: A) -> Result<Self, A::Error> {
+		shape::entries::<Option<ServiceNetworkConfig>, A>(mapping).map(ServiceNetworks::Map)
+	}
 }
 
 impl ServiceNetworks {

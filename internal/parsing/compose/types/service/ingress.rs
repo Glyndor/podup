@@ -60,10 +60,14 @@ where
 	}
 	match NumberOrText::deserialize(de)? {
 		NumberOrText::Number(port) => Ok(port),
-		NumberOrText::Text(text) => text
-			.trim()
-			.parse()
-			.map_err(|_| D::Error::custom("port must be a number from 1 to 65535")),
+		NumberOrText::Text(text) => {
+			let text = text.trim();
+			let parsed = match text.strip_prefix("0x") {
+				Some(hex) => u16::from_str_radix(hex, 16),
+				None => text.parse(),
+			};
+			parsed.map_err(|_| D::Error::custom("port must be a number from 1 to 65535"))
+		}
 	}
 }
 

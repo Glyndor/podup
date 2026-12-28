@@ -135,6 +135,13 @@ fn the_segment_and_last_keys_are_each_their_own_path_test() {
 		))
 	);
 	assert_eq!(
+		parse("segment-contains=.PHP."),
+		Ok(Clause::Path(
+			PathTest::SegmentContains,
+			vec![".php.".to_string()]
+		))
+	);
+	assert_eq!(
 		parse("last=index.php"),
 		Ok(Clause::Path(PathTest::Last, vec!["index.php".to_string()]))
 	);

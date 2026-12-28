@@ -81,6 +81,7 @@ impl<'a> Reader<'a> {
 	}
 
 	/// The position of the next character.
+	#[inline]
 	pub fn mark(&self) -> Mark {
 		self.mark
 	}
@@ -88,7 +89,15 @@ impl<'a> Reader<'a> {
 	/// Validate until `count` characters are ready or the input ends. A CR LF
 	/// pair is validated whole, and its line break is counted once: the LF
 	/// after a validated CR adds no line, whichever check reads the CR.
+	#[inline]
 	pub fn require(&mut self, count: usize) -> Result<(), Error> {
+		if self.unread >= count && !self.cr_awaits_lf() {
+			return Ok(());
+		}
+		self.require_more(count)
+	}
+
+	fn require_more(&mut self, count: usize) -> Result<(), Error> {
 		loop {
 			if self.cr_awaits_lf() {
 				self.checked.index = self.checked.index.saturating_add(1);
@@ -112,6 +121,7 @@ impl<'a> Reader<'a> {
 	/// Whether the validated input ends in a CR whose LF is not validated yet.
 	/// Both checks read one byte: CR and LF never occur inside a longer
 	/// character, so the byte at the cursor is the character there.
+	#[inline]
 	fn cr_awaits_lf(&self) -> bool {
 		let bytes = self.input.as_bytes();
 		let validated_ends_in_cr = self
@@ -125,6 +135,7 @@ impl<'a> Reader<'a> {
 	}
 
 	/// The validated input from the next character on.
+	#[inline]
 	pub fn rest(&self) -> &'a str {
 		self.input
 			.get(self.mark.index..self.checked.index)
@@ -134,6 +145,7 @@ impl<'a> Reader<'a> {
 	/// The character `ahead` places after the next one, if `require` has
 	/// validated it. `None` otherwise, past the end included: a caller that
 	/// wants more calls `require` first, which reports a refusal.
+	#[inline]
 	pub fn peek(&self, ahead: usize) -> Option<char> {
 		if ahead >= self.unread {
 			return None;
@@ -214,14 +226,25 @@ impl<'a> Reader<'a> {
 	/// validated mark at column zero is considered. At the start of the stream
 	/// it is an encoding signature and is stepped over; later the policy decides,
 	/// and the shipped one refuses it, leaving the reader where it is. Anything
-	/// else leaves the reader where it is.
+	/// else leaves the reader where it is. A mark right after another mark is
+	/// judged the same way, so a second one at the start is refused too.
 	pub fn skip_byte_order_mark(&mut self) -> Result<(), Error> {
-		if self.mark.column == 0 && self.peek(0) == Some('\u{feff}') {
+		loop {
+			self.require(1)?;
+			if self.mark.column != 0 || self.peek(0) != Some('\u{feff}') {
+				return Ok(());
+			}
+			// The validated cursor counted the mark as one column of its line. When
+			// it is still on that line, correct it to the policy's count; a cursor
+			// past a line break is on another line and keeps its column.
+			let on_mark_line = self.checked.line == self.mark.line;
 			let column = (self.bom)(self.mark)?;
 			self.skip();
 			self.mark.column = column;
+			if on_mark_line {
+				self.checked.column = self.checked.column.saturating_sub(1).saturating_add(column);
+			}
 		}
-		Ok(())
 	}
 
 	/// Close the last line when the input stops in the middle of it, so that the
@@ -235,5 +258,7 @@ impl<'a> Reader<'a> {
 }
 
 #[cfg(test)]
-#[path = "reader_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod bom_tests;

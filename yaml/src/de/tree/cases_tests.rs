@@ -370,12 +370,16 @@ fn w51_an_empty_key_gives_an_empty_path() {
 #[test]
 fn w52_a_path_of_one_hundred_and_twenty_seven_sequence_items_names_every_level() {
 	let input = format!("{}!!int x{}", "[".repeat(127), "]".repeat(127));
-	let expected = format!(".{}: invalid value", "[0]".repeat(127));
+	let message = refusal(&input);
+	// The printed path is bounded in characters: its first levels are named,
+	// the rest is cut with an ellipsis, and the path stays under the bound.
 	assert!(
-		refusal(&input).starts_with(&expected),
-		"{}",
-		refusal(&input)
+		message.starts_with(&format!(".{}", "[0]".repeat(3))),
+		"{message}"
 	);
+	assert!(message.contains("...: invalid value"), "{message}");
+	let path = message.split(": invalid value").next().unwrap_or_default();
+	assert!(path.chars().count() <= 170, "{message}");
 }
 
 /// Three hundred services that merge one anchored base are read the same way.

@@ -383,3 +383,18 @@ fn generated_texts_read_the_same_with_the_runs_as_without() {
 		assert_runs_agree(&text);
 	}
 }
+
+#[test]
+fn a_value_with_a_two_byte_letter_between_letters_is_read_whole_with_and_without_the_runs() {
+	assert_runs_agree("aéb");
+	assert_eq!(
+		read_one("aéb", false, true),
+		r#"Scalar(Plain,"aéb") 0:0:0-0:3:4"#
+	);
+	assert_eq!(read_one("aéb", false, false), read_one("aéb", false, true));
+	assert!(
+		dump("k: aéb", Limits::default()).contains(r#"Scalar(Plain,"aéb") 0:3:3-0:6:7"#),
+		"{}",
+		dump("k: aéb", Limits::default()),
+	);
+}

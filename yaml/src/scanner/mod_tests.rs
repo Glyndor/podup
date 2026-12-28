@@ -411,3 +411,30 @@ fn plain_scalars_read_through_runs_give_the_tokens_of_the_table() {
 		assert_eq!(dump(input, Limits::default()), *expected, "{input:?}");
 	}
 }
+
+#[test]
+fn a_control_character_after_an_ascii_comment_run_is_refused_where_the_old_library_refuses() {
+	let input = "# abc\u{1}";
+	assert_eq!(
+		dump(input, Limits::default()),
+		r###"StreamStart 0:0:0-0:0:0 ; ERR control characters are not allowed at line 1 column 6 @5"###,
+	);
+	assert_old_library_refuses_alike(input);
+}
+
+#[test]
+fn a_control_character_after_multibyte_comment_text_is_placed_as_the_old_library_does() {
+	let input = "a: 1 # ab \u{e9} cd\n\u{1}";
+	assert!(
+		dump(input, Limits::default())
+			.ends_with("ERR control characters are not allowed at line 2 column 1 @16"),
+		"{}",
+		dump(input, Limits::default()),
+	);
+	assert_old_library_refuses_alike(input);
+}
+
+#[test]
+fn a_tab_that_starts_an_indented_line_is_refused_with_the_old_library_message() {
+	assert_old_library_agrees("services:\n\tSECRETKEY:\n    image: nginx\n");
+}

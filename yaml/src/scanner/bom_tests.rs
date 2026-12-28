@@ -96,13 +96,12 @@ const SHIPPED_BOM_ROWS: &[(&str, &str, &str)] = &[
 		"a: |\n  x\n\u{feff}  y",
 		r###"StreamStart 0:0:0-0:0:0 ; BlockMappingStart 0:0:0-0:0:0 ; Key 0:0:0-0:0:0 ; Scalar(Plain,"a") 0:0:0-0:1:1 ; Value 0:1:1-0:2:2 ; Scalar(Literal,"x\n") 0:3:3-2:0:9 ; ERR a byte order mark is only allowed at the start of the file at line 3 column 1 @9"###,
 	),
-	// The scanner looks for a mark once per line start, so a second mark at the
-	// start of the stream is content of the plain scalar, as it is for the
-	// library in use.
+	// A second mark directly after the one at the start is refused, not read as
+	// content of the first plain scalar.
 	(
 		"O19",
 		"\u{feff}\u{feff}a",
-		r###"StreamStart 0:0:0-0:0:0 ; Scalar(Plain,"\u{feff}a") 0:0:3-0:2:7 ; StreamEnd 1:0:7-1:0:7"###,
+		r###"StreamStart 0:0:0-0:0:0 ; ERR a byte order mark is only allowed at the start of the file @3"###,
 	),
 	// NEL is a line break for the reader: a mark after it opens line 2 and is
 	// refused there, at byte 6.

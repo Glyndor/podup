@@ -149,7 +149,7 @@ impl<'a, 'd, P: Policy> NodeDe<'a, 'd, P> {
 				}
 			}
 		};
-		result.map_err(|error| error.at(mark, &self.path.to_string()))
+		result.map_err(|error| error.at(mark, || self.path.to_string()))
 	}
 
 	/// A sequence, read by `visitor`; the items it leaves unread are read and

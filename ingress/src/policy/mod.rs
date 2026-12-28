@@ -182,6 +182,8 @@ pub enum PathTest {
 	SegmentPrefix,
 	/// The end of any segment.
 	SegmentSuffix,
+	/// Anywhere inside any segment.
+	SegmentContains,
 	/// The last segment.
 	Last,
 }

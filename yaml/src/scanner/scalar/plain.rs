@@ -22,31 +22,23 @@ fn is_flow_indicator(c: Option<char>) -> bool {
 /// are left out, and so are the blanks, the breaks and every byte that is not
 /// ASCII.
 fn is_plain_run_byte(byte: u8) -> bool {
-	byte.is_ascii_alphanumeric()
-		|| matches!(
-			byte,
-			b'_' | b'-'
-				| b'.'
-				| b'/'
-				| b'@'
-				| b'='
-				| b'+'
-				| b'%'
-				| b'~'
-				| b'$'
-				| b'('
-				| b')'
-				| b'&'
-				| b';'
-				| b'<'
-				| b'>'
-				| b'^'
-				| b'|'
-				| b'!'
-				| b'\''
-				| b'"'
-				| b'`'
-		)
+	matches!(
+		byte,
+		b'a'..=b'z'
+			| b'A'..=b'Z'
+			| b'0'..=b'9'
+			| b'_' | b'-'
+			| b'.' | b'/'
+			| b'@' | b'='
+			| b'+' | b'%'
+			| b'~' | b'$'
+			| b'(' | b')'
+			| b'&' | b';'
+			| b'<' | b'>'
+			| b'^' | b'|'
+			| b'!' | b'\''
+			| b'"' | b'`'
+	)
 }
 
 /// The blanks and line breaks read after the last text of a plain scalar. They

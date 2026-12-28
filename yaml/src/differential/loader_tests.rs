@@ -154,7 +154,7 @@ fn check_b<P: Policy>(
 			None => {
 				return Err(format!(
 					"unlisted difference on {input:.60?}: reader {ours}, library {theirs}"
-				))
+				));
 			}
 		}
 	}

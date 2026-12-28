@@ -159,7 +159,7 @@ pub struct DeviceReservation {
 
 /// `count: all` or `count: N`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "expected `all` or a number")]
 pub enum CountOrAll {
 	/// String form: only `"all"` is a count.
 	Named(#[serde(deserialize_with = "only_all")] String),

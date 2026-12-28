@@ -265,8 +265,12 @@ pub struct Service {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub runtime: Option<String>,
 	/// `shm_size:` is the size of `/dev/shm` as a size string (e.g. `512m`, `1g`);
-	/// bytes if unitless.
-	#[serde(skip_serializing_if = "Option::is_none")]
+	/// bytes if unitless. The spec also writes it as a number of bytes.
+	#[serde(
+		default,
+		deserialize_with = "super::primitives::deserialize_opt_string_or_number",
+		skip_serializing_if = "Option::is_none"
+	)]
 	pub shm_size: Option<String>,
 	/// `userns_mode:` is the user-namespace mode (e.g. `host`, `keep-id`) controlling
 	/// UID/GID mapping into the container.
@@ -358,15 +362,28 @@ pub struct Service {
 	pub cpu_rt_period: Option<i64>,
 	/// `mem_limit:` is the hard memory cap as a size string (e.g. `512m`, `1g`); bytes
 	/// if unitless. Top-level value wins over `deploy.resources.limits.memory`.
-	#[serde(skip_serializing_if = "Option::is_none")]
+	/// A YAML number is read as bytes, as the spec writes it.
+	#[serde(
+		default,
+		deserialize_with = "super::primitives::deserialize_opt_string_or_number",
+		skip_serializing_if = "Option::is_none"
+	)]
 	pub mem_limit: Option<String>,
 	/// `memswap_limit:` is the total memory + swap limit as a size string; `-1` allows
-	/// unlimited swap.
-	#[serde(skip_serializing_if = "Option::is_none")]
+	/// unlimited swap. A YAML number is read as bytes.
+	#[serde(
+		default,
+		deserialize_with = "super::primitives::deserialize_opt_string_or_number",
+		skip_serializing_if = "Option::is_none"
+	)]
 	pub memswap_limit: Option<String>,
 	/// `mem_reservation:` is the soft memory limit (size string, e.g. `256m`) enforced
-	/// under host memory pressure; must be below `mem_limit`.
-	#[serde(skip_serializing_if = "Option::is_none")]
+	/// under host memory pressure; must be below `mem_limit`. A YAML number is read as bytes.
+	#[serde(
+		default,
+		deserialize_with = "super::primitives::deserialize_opt_string_or_number",
+		skip_serializing_if = "Option::is_none"
+	)]
 	pub mem_reservation: Option<String>,
 	/// `mem_swappiness:` is the swap tendency for the container's memory, `0`–`100`.
 	#[serde(skip_serializing_if = "Option::is_none")]

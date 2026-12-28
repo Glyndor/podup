@@ -208,3 +208,343 @@ fn refused_connection_is_recognised_in_both_wordings() {
 		"this agent is configured for https only"
 	));
 }
+
+/// A canned HTTP answer: status line, extra headers, body. `Content-Length` is
+/// computed from the body.
+fn reply(status: &str, extra: &str, body: &str) -> String {
+	format!(
+		"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}",
+		body.len()
+	)
+}
+
+/// A loopback server answering connection `n` with `script[n]` (the last one
+/// for every connection after). `script` receives the server's own base, so
+/// a `Location` can name it.
+struct Fake {
+	base: String,
+	connections: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+	/// Request line of every request, in arrival order.
+	paths: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+fn fake(script: impl FnOnce(&str) -> Vec<String>) -> Fake {
+	use std::io::Write;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+	use std::sync::{Arc, Mutex};
+
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+	let base = format!("http://{}", listener.local_addr().expect("addr"));
+	let replies = script(&base);
+	let connections = Arc::new(AtomicUsize::new(0));
+	let paths = Arc::new(Mutex::new(Vec::new()));
+	let (count, seen) = (connections.clone(), paths.clone());
+	std::thread::spawn(move || {
+		for mut stream in listener.incoming().flatten() {
+			let n = count.fetch_add(1, Ordering::SeqCst);
+			let answer = replies[n.min(replies.len() - 1)].clone();
+			let seen = seen.clone();
+			std::thread::spawn(move || {
+				use std::io::Read;
+				let mut request = Vec::new();
+				let mut buf = [0u8; 1024];
+				while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+					match stream.read(&mut buf) {
+						Ok(0) | Err(_) => return,
+						Ok(read) => request.extend_from_slice(&buf[..read]),
+					}
+				}
+				let line = String::from_utf8_lossy(&request);
+				seen.lock()
+					.expect("paths")
+					.push(line.lines().next().unwrap_or_default().to_string());
+				let _ = stream.write_all(answer.as_bytes());
+			});
+		}
+	});
+	Fake {
+		base,
+		connections,
+		paths,
+	}
+}
+
+impl Fake {
+	fn connections(&self) -> usize {
+		self.connections.load(std::sync::atomic::Ordering::SeqCst)
+	}
+}
+
+/// The API answers `api` and the releases page answers `page`; returns the
+/// outcome of `latest_version` and the fake server.
+fn ask(api: String, page: impl FnOnce(&str) -> String) -> (crate::Result<String>, Fake) {
+	let server = fake(|base| vec![api, page(base)]);
+	let source = GitHubSource::loopback(&server.base, MAX_METADATA_BYTES, 0);
+	(source.latest_version(), server)
+}
+
+fn tag_page(base: &str) -> String {
+	reply(
+		"302 Found",
+		&format!("Location: {base}/Glyndor/podup/releases/tag/v1.2.3\r\n"),
+		"",
+	)
+}
+
+#[test]
+fn a_forbidden_api_answer_is_answered_by_the_releases_page() {
+	let api = reply("403 Forbidden", "", "");
+	let (got, server) = ask(api, tag_page);
+	assert_eq!(got.unwrap(), "v1.2.3");
+	assert_eq!(server.connections(), 2);
+	let paths = server.paths.lock().unwrap().clone();
+	assert!(
+		paths[0].contains("/repos/Glyndor/podup/releases/latest"),
+		"{paths:?}"
+	);
+	assert!(
+		paths[1].contains("/Glyndor/podup/releases/latest"),
+		"{paths:?}"
+	);
+}
+
+#[test]
+fn a_rate_limited_api_answer_is_answered_by_the_releases_page() {
+	let api = reply("429 Too Many Requests", "retry-after: 60\r\n", "");
+	let (got, server) = ask(api, tag_page);
+	assert_eq!(got.unwrap(), "v1.2.3");
+	assert_eq!(server.connections(), 2);
+}
+
+#[test]
+fn a_releases_page_redirect_to_another_host_is_refused() {
+	let api = reply("403 Forbidden", "", "");
+	let (got, _) = ask(api, |_| {
+		reply(
+			"302 Found",
+			"Location: https://example.com/Glyndor/podup/releases/tag/v1.2.3\r\n",
+			"",
+		)
+	});
+	let error = got.unwrap_err().to_string();
+	assert!(error.contains("GitHub limited the questions"), "{error}");
+}
+
+#[test]
+fn a_releases_page_redirect_to_another_repository_is_refused() {
+	let api = reply("403 Forbidden", "", "");
+	let (got, _) = ask(api, |base| {
+		reply(
+			"302 Found",
+			&format!("Location: {base}/Someone/else/releases/tag/v1.2.3\r\n"),
+			"",
+		)
+	});
+	assert!(got.unwrap_err().to_string().contains("GitHub limited"));
+}
+
+#[test]
+fn a_releases_page_redirect_without_a_tag_is_refused() {
+	let api = reply("403 Forbidden", "", "");
+	let (got, _) = ask(api, |base| {
+		reply(
+			"302 Found",
+			&format!("Location: {base}/Glyndor/podup/releases\r\n"),
+			"",
+		)
+	});
+	assert!(got.unwrap_err().to_string().contains("GitHub limited"));
+}
+
+#[test]
+fn a_releases_page_tag_that_is_not_a_version_is_refused() {
+	let api = reply("403 Forbidden", "", "");
+	let (got, _) = ask(api, |base| {
+		reply(
+			"302 Found",
+			&format!("Location: {base}/Glyndor/podup/releases/tag/vnext\r\n"),
+			"",
+		)
+	});
+	assert!(got.unwrap_err().to_string().contains("GitHub limited"));
+}
+
+#[test]
+fn a_releases_page_answer_without_redirect_is_refused() {
+	let api = reply("403 Forbidden", "", "");
+	let (got, _) = ask(api, |_| reply("200 OK", "", "<html>v1.2.3</html>"));
+	assert!(got.unwrap_err().to_string().contains("GitHub limited"));
+}
+
+#[test]
+fn a_missing_api_release_does_not_ask_the_releases_page() {
+	let server = fake(|_| vec![reply("404 Not Found", "", "")]);
+	let source = GitHubSource::loopback(&server.base, MAX_METADATA_BYTES, 0);
+	let error = source.latest_version().unwrap_err().to_string();
+	assert!(
+		error.contains("cannot reach GitHub releases API"),
+		"{error}"
+	);
+	assert_eq!(server.connections(), 1);
+}
+
+#[test]
+fn a_one_megabyte_location_is_refused_without_being_read_whole() {
+	let api = reply("403 Forbidden", "", "");
+	let (got, _) = ask(api, |base| {
+		let padding = "a".repeat(1024 * 1024);
+		reply(
+			"302 Found",
+			&format!("Location: {base}/Glyndor/podup/releases/tag/v1.2.3{padding}\r\n"),
+			"",
+		)
+	});
+	let error = got.unwrap_err().to_string();
+	assert!(error.contains("GitHub limited"), "{error}");
+	assert!(!error.contains("aaaa"), "{error}");
+}
+
+#[test]
+fn the_refusal_gives_minutes_and_not_the_header() {
+	let reset = unix_now() + 600;
+	let api = reply(
+		"403 Forbidden",
+		&format!("x-ratelimit-reset: {reset}\r\n"),
+		"",
+	);
+	let (got, _) = ask(api, |_| reply("200 OK", "", ""));
+	let error = got.unwrap_err().to_string();
+	assert!(error.contains("try again in about 10 minutes"), "{error}");
+	assert!(error.contains("/Glyndor/podup/releases"), "{error}");
+	assert!(!error.contains("x-ratelimit"), "{error}");
+	assert!(!error.contains(&reset.to_string()), "{error}");
+}
+
+#[test]
+fn a_tag_is_taken_only_from_this_repositorys_tag_page() {
+	let base = "https://github.com";
+	let repo = "Glyndor/podup";
+	assert_eq!(
+		tag_from_location(&format!("{base}/{repo}/releases/tag/v1.2.3"), base, repo).as_deref(),
+		Some("v1.2.3")
+	);
+	for refused in [
+		"https://github.com.evil.example/Glyndor/podup/releases/tag/v1.2.3",
+		"http://github.com/Glyndor/podup/releases/tag/v1.2.3",
+		"https://github.com/Glyndor/other/releases/tag/v1.2.3",
+		"https://github.com/Glyndor/podup/releases",
+		"https://github.com/Glyndor/podup/releases/tag/vnext",
+		"https://github.com/Glyndor/podup/releases/tag/v1.2.3?x=1",
+		"/Glyndor/podup/releases/tag/v1.2.3",
+	] {
+		assert_eq!(tag_from_location(refused, base, repo), None, "{refused}");
+	}
+}
+
+#[test]
+fn the_wait_is_read_from_the_reset_time_or_retry_after_and_bounded() {
+	let now = 1_000;
+	let mut headers = ureq::http::HeaderMap::new();
+	assert_eq!(wait_minutes(&headers, now), None);
+	headers.insert("retry-after", "90".parse().unwrap());
+	assert_eq!(wait_minutes(&headers, now), Some(2));
+	headers.insert("x-ratelimit-reset", "1300".parse().unwrap());
+	assert_eq!(wait_minutes(&headers, now), Some(5));
+	headers.insert("x-ratelimit-reset", "999999999".parse().unwrap());
+	assert_eq!(wait_minutes(&headers, now), Some(60));
+	headers.insert("x-ratelimit-reset", "900".parse().unwrap());
+	assert_eq!(wait_minutes(&headers, now), Some(1));
+}
+
+#[test]
+fn a_releases_page_tag_serves_the_download_without_asking_the_api_again() {
+	let server = fake(|base| {
+		vec![
+			reply("403 Forbidden", "", ""),
+			tag_page(base),
+			reply("200 OK", "", "binary"),
+		]
+	});
+	let source = GitHubSource::loopback(&server.base, MAX_METADATA_BYTES, 1024);
+	assert_eq!(source.latest_version().unwrap(), "v1.2.3");
+	assert_eq!(source.fetch("podup-linux").unwrap(), b"binary".to_vec());
+	assert_eq!(server.connections(), 3);
+	let paths = server.paths.lock().unwrap().clone();
+	assert!(
+		paths[2].contains("/Glyndor/podup/releases/download/v1.2.3/podup-linux"),
+		"{paths:?}"
+	);
+	assert!(!paths[2].contains("/repos/"), "{paths:?}");
+}
+
+#[test]
+fn a_refusal_with_seconds_to_wait_says_about_two_minutes() {
+	let api = reply(
+		"403 Forbidden",
+		"x-ratelimit-reset: soon\r\nretry-after: 120\r\n",
+		"",
+	);
+	let (got, _) = ask(api, |_| reply("200 OK", "", ""));
+	let error = got.unwrap_err().to_string();
+	assert!(error.contains("try again in about 2 minutes"), "{error}");
+}
+
+#[test]
+fn a_refusal_with_a_date_to_wait_until_says_try_again_later_with_the_releases_address() {
+	let api = reply(
+		"403 Forbidden",
+		"retry-after: Wed, 21 Oct 2026 07:28:00 GMT\r\n",
+		"",
+	);
+	let (got, server) = ask(api, |_| reply("200 OK", "", ""));
+	let error = got.unwrap_err().to_string();
+	assert!(error.contains("try again later"), "{error}");
+	assert!(
+		error.contains(&format!("{}/Glyndor/podup/releases", server.base)),
+		"{error}"
+	);
+	assert!(!error.contains("minute"), "{error}");
+	assert!(!error.contains("None"), "{error}");
+}
+
+#[test]
+fn a_302_without_a_location_names_no_tag_and_says_github_limited() {
+	let server = fake(|_| vec![reply("302 Found", "", "")]);
+	let source = GitHubSource::loopback(&server.base, MAX_METADATA_BYTES, 0);
+	assert!(source.tag_from_releases_page().is_none());
+
+	let api = reply("403 Forbidden", "", "");
+	let (got, _) = ask(api, |_| reply("302 Found", "", ""));
+	let error = got.unwrap_err().to_string();
+	assert!(error.contains("GitHub limited"), "{error}");
+	assert!(error.contains("try again later"), "{error}");
+}
+
+#[test]
+fn a_reset_30_seconds_ahead_says_about_1_minute() {
+	let api = reply(
+		"403 Forbidden",
+		&format!("x-ratelimit-reset: {}\r\n", unix_now() + 30),
+		"",
+	);
+	let (got, _) = ask(api, |_| reply("200 OK", "", ""));
+	let error = got.unwrap_err().to_string();
+	assert!(error.contains("try again in about 1 minute"), "{error}");
+}
+
+#[test]
+fn wait_minutes_uses_the_reset_when_both_headers_are_present() {
+	let now = 1_000;
+	let mut headers = ureq::http::HeaderMap::new();
+	headers.insert("retry-after", "90".parse().unwrap());
+	headers.insert("x-ratelimit-reset", "1300".parse().unwrap());
+	assert_eq!(wait_minutes(&headers, now), Some(5));
+}
+
+#[test]
+fn a_reset_that_is_not_a_number_alone_gives_no_wait() {
+	let now = 1_000;
+	let mut headers = ureq::http::HeaderMap::new();
+	headers.insert("x-ratelimit-reset", "soon".parse().unwrap());
+	assert_eq!(wait_minutes(&headers, now), None);
+}

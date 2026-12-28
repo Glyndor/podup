@@ -102,3 +102,15 @@ fn applying_resets_to_a_document_of_the_wrong_shape_changes_nothing() {
 		umask::apply_resets(&mut scalar, &[("jobs", "a".to_string())]);
 	}
 }
+
+#[test]
+fn a_job_type_error_names_the_job_and_the_key() {
+	let yaml = "jobs:\n  nightly:\n    image: alpine\n    ports:\n      too: many\n    triggers: {manual: true}\n";
+	let message = parse_str(yaml)
+		.expect_err("the document must be refused")
+		.to_string();
+	assert!(
+		message.contains("jobs.nightly.ports at line 4, column 5: expected a list"),
+		"{message}"
+	);
+}

@@ -337,3 +337,83 @@ fn a_sequence_with_items_left_unread_is_refused_as_before() {
 		Err("invalid length 2, expected fewer elements in sequence".to_owned())
 	);
 }
+
+/// A borrowed value reads as the owned one does and as the old library's
+/// borrowed value does, and the caller still has the value afterwards.
+#[test]
+fn a_borrowed_value_reads_as_the_owned_one_and_stays_whole() {
+	#[derive(Deserialize, Debug, PartialEq)]
+	struct Pair {
+		a: BTreeMap<String, u8>,
+		b: Option<Vec<i64>>,
+	}
+	let text = "{a: {x: 1, y: 2}, b: [3, 4]}";
+	let value = shaped(text);
+	let borrowed = Pair::deserialize(&value).map_err(|error| error.to_string());
+	let owned = from_value::<Pair>(value.clone()).map_err(|error| error.to_string());
+	let theirs = Pair::deserialize(&old(text)).map_err(|error| error.to_string());
+	assert_eq!(borrowed, owned);
+	assert_eq!(
+		borrowed.as_ref().map(|pair| pair.b.clone()),
+		theirs.as_ref().map(|pair| pair.b.clone())
+	);
+	assert_eq!(value, shaped(text));
+	assert!(borrowed.is_ok());
+}
+
+#[derive(Debug, Deserialize)]
+struct PortsDoc {
+	#[allow(dead_code)]
+	services: BTreeMap<String, PortsService>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PortsService {
+	#[allow(dead_code)]
+	ports: Vec<u16>,
+}
+
+#[test]
+fn a_bad_element_of_a_list_is_named_by_its_index_and_key_path() {
+	let error = from_value::<PortsDoc>(shaped("services:\n  web:\n    ports: [80, \"x\"]\n"))
+		.expect_err("\"x\" is not a port");
+	assert_eq!(error.path().as_deref(), Some("services.web.ports[1]"));
+}
+
+#[derive(Debug, Deserialize)]
+struct CaseService {
+	image: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CaseDoc {
+	services: BTreeMap<String, CaseService>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CaseInner {
+	#[allow(dead_code)]
+	ports: Vec<u8>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CaseOuter {
+	#[serde(rename = "1")]
+	#[allow(dead_code)]
+	one: CaseInner,
+}
+
+#[test]
+fn a_plain_numeric_key_is_read_as_its_text() {
+	let doc = crate::from_str::<CaseDoc>("services:\n  1:\n    image: nginx\n")
+		.expect("a plain scalar is text");
+	assert_eq!(doc.services["1"].image, "nginx");
+}
+
+#[test]
+fn a_failing_value_under_a_numeric_key_is_named_by_its_key_path_on_its_line() {
+	let error =
+		crate::from_str::<CaseOuter>("{\"1\": {\"ports\": 5}}").expect_err("5 is not a list");
+	assert_eq!(error.path().as_deref(), Some("1.ports"));
+	assert_eq!(error.location().map(|at| at.line()), Some(1));
+}

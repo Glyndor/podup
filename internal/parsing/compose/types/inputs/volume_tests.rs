@@ -36,7 +36,7 @@ fn tmpfs_mode_read_straight_from_text_without_its_spelling_is_not_guessed() {
 	// `merging::mode_text`), so there `700` and `0700` are read by the rules.
 	let err = serde_yaml::from_str::<TmpfsOptions>("mode: 700\n").unwrap_err();
 	let text = err.to_string();
-	assert!(text.contains("mode 700") && text.contains("spelling is not known"));
+	assert!(text.contains("spelling is not known") && !text.contains("700"));
 	// A number whose digits are not octal has one reading only.
 	let opts: TmpfsOptions = serde_yaml::from_str("mode: 0o755\n").unwrap();
 	assert_eq!(opts.mode, Some(0o755));

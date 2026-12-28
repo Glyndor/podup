@@ -42,6 +42,12 @@ fn opt_string_or_number_accepts_integer() {
 }
 
 #[test]
+fn opt_string_or_number_keeps_digits_above_i64_max() {
+	let h: CpusHolder = serde_yaml::from_str("cpus: 18446744073709551615\n").unwrap();
+	assert_eq!(h.cpus.as_deref(), Some("18446744073709551615"));
+}
+
+#[test]
 fn opt_string_or_number_absent_is_none() {
 	let h: CpusHolder = serde_yaml::from_str("other: 1\n").unwrap();
 	assert_eq!(h.cpus, None);

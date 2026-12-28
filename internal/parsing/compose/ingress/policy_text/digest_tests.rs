@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use podup_ingress::packs;
 
 /// Each published pack version, its name, its version and the digest of its rules.
-const PUBLISHED: [(&str, &str, &str); 3] = [
+const PUBLISHED: [(&str, &str, &str); 4] = [
 	(
 		"baseline",
 		"1.0.0",
@@ -21,6 +21,11 @@ const PUBLISHED: [(&str, &str, &str); 3] = [
 		"php",
 		"1.0.0",
 		"sha256:5c027c2e032433d0201f271f45c6804a1a53754779948f8280b8d5e5dd434c27",
+	),
+	(
+		"php",
+		"1.1.0",
+		"sha256:012bc9762d3d93fd7972c69b6d6bc44d18a8e8021a76633926e84e4bb3ecd0f0",
 	),
 ];
 

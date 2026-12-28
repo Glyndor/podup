@@ -7,6 +7,7 @@ pub mod networking;
 pub mod primitives;
 pub mod runtime;
 pub mod service;
+pub(crate) mod shape;
 
 pub use inputs::{build, env, volume};
 pub use limits::{deploy, resources};
@@ -289,3 +290,6 @@ fn retain_extension_keys(map: &mut IndexMap<String, serde_yaml::Value>) {
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod refusal_table_tests;

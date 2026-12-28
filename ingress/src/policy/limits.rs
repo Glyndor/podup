@@ -54,13 +54,13 @@ pub struct Limits {
 	pub upgrade_hold_bytes: usize,
 	/// Connections served at once.
 	pub connections: Option<usize>,
-	/// The rate of all requests. It is judged before the seats, so a request refused for want of a seat has already
-	/// spent its rate token.
+	/// The rate of all requests, charged once per request after its head is read. A connection refused for want of a
+	/// seat spends no token.
 	pub rate: Option<Rate>,
 	/// Connections of one client at once.
 	pub client_connections: Option<usize>,
-	/// The rate of one client. It is judged before the seats of that client, so a request refused for want of one has
-	/// already spent its rate token.
+	/// The rate of one client, charged once per request after its head is read. A connection refused for want of a
+	/// seat of that client spends no token.
 	pub client_rate: Option<Rate>,
 	/// Entries of the client table.
 	pub client_table: usize,

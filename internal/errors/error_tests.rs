@@ -169,7 +169,10 @@ fn display_covers_all_variants() {
 		code: 137,
 	}
 	.to_string();
-	assert_eq!(code_137, "container 'web' exited with code 137 (killed by SIGKILL, cause unknown) while waiting for it to be ready");
+	assert_eq!(
+		code_137,
+		"container 'web' exited with code 137 (killed by SIGKILL, cause unknown) while waiting for it to be ready"
+	);
 	assert!(!code_137.contains("OOM"));
 	assert!(!code_137.contains("memory"));
 	let error = ComposeError::WaitServiceOutOfMemory {
@@ -362,4 +365,15 @@ fn sidecar_not_ready_pins_the_bound_in_seconds() {
 		err.to_string(),
 		"proj-web-egress did not become ready in 10 s"
 	);
+}
+
+#[test]
+fn a_top_level_scalar_where_a_mapping_is_expected_is_named_without_a_leading_colon() {
+	let message = crate::compose::parse_str("hello")
+		.expect_err("a scalar is not a compose file")
+		.to_string();
+	// A root scalar has no key path, so the message names no place.
+	assert_eq!(message, "failed to parse compose file: expected a mapping");
+	assert!(!message.starts_with(": "), "{message:?}");
+	assert!(!message.contains(": : "), "{message:?}");
 }

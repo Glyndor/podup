@@ -676,6 +676,7 @@ dependencies = [
  "libc",
  "notify",
  "podup-egress",
+ "podup-ingress",
  "podup-yaml",
  "rustix",
  "serde",
@@ -712,7 +713,7 @@ dependencies = [
 
 [[package]]
 name = "podup-ingress"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "httparse",
  "podup-wire",
@@ -733,7 +734,6 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "serde",
- "yaml_serde",
 ]
 
 [[package]]

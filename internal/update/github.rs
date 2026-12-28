@@ -139,22 +139,16 @@ impl GitHubSource {
 		s
 	}
 
-	/// GET `url`, retrying transient transport failures with exponential
-	/// backoff (up to [`ATTEMPTS`] tries). Deterministic HTTP 4xx responses are
-	/// returned immediately.
-	fn get_with_retry(
+	/// Runs `send` up to [`ATTEMPTS`] times, waiting with exponential backoff
+	/// between tries. Only transport failures and 5xx answers are retried.
+	fn retrying(
 		&self,
-		url: &str,
-		accept: Option<&str>,
+		send: impl Fn() -> Result<ureq::http::Response<ureq::Body>, ureq::Error>,
 	) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
 		let mut delay = self.first_delay;
 		let mut attempt = 1;
 		loop {
-			let mut req = self.agent.get(url);
-			if let Some(a) = accept {
-				req = req.header("Accept", a);
-			}
-			match req.call() {
+			match send() {
 				Ok(resp) => return Ok(resp),
 				Err(e) => {
 					let deterministic = matches!(e, ureq::Error::StatusCode(code) if code < 500);
@@ -168,6 +162,120 @@ impl GitHubSource {
 			}
 		}
 	}
+
+	/// GET `url`, retrying transient transport failures with exponential
+	/// backoff (up to [`ATTEMPTS`] tries). Deterministic HTTP 4xx responses are
+	/// returned immediately.
+	fn get_with_retry(
+		&self,
+		url: &str,
+		accept: Option<&str>,
+	) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+		self.retrying(|| {
+			let mut req = self.agent.get(url);
+			if let Some(a) = accept {
+				req = req.header("Accept", a);
+			}
+			req.call()
+		})
+	}
+
+	/// GET the releases API. A 403 or 429 is returned as a response, not an
+	/// error, so that its rate-limit headers can be read; every other 4xx and
+	/// all 5xx answers are errors, as in [`Self::get_with_retry`].
+	fn get_api_with_retry(
+		&self,
+		url: &str,
+	) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+		self.retrying(|| {
+			let resp = self
+				.agent
+				.get(url)
+				.header("Accept", "application/vnd.github+json")
+				.config()
+				.http_status_as_error(false)
+				.build()
+				.call()?;
+			match resp.status().as_u16() {
+				403 | 429 => Ok(resp),
+				code if code >= 400 => Err(ureq::Error::StatusCode(code)),
+				_ => Ok(resp),
+			}
+		})
+	}
+
+	/// Asks the releases page for the latest tag without following redirects.
+	/// Returns the tag only for a redirect to exactly this repository's tag
+	/// page on the download base; any other answer yields `None`.
+	fn tag_from_releases_page(&self) -> Option<String> {
+		let url = format!("{}/{}/releases/latest", self.dl_base, self.repo);
+		let resp = self
+			.agent
+			.get(&url)
+			.config()
+			.http_status_as_error(false)
+			.max_redirects(0)
+			.build()
+			.call()
+			.ok()?;
+		if !matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+			return None;
+		}
+		let location = resp.headers().get(ureq::http::header::LOCATION)?;
+		if location.len() > MAX_LOCATION_BYTES {
+			return None;
+		}
+		tag_from_location(location.to_str().ok()?, &self.dl_base, &self.repo)
+	}
+
+	/// The error for a refused question: one sentence, with the minutes to wait
+	/// when the server gave them and the releases page as the way out.
+	fn limited(&self, wait_minutes: Option<u64>) -> ComposeError {
+		let when = match wait_minutes {
+			Some(1) => "try again in about 1 minute".to_string(),
+			Some(m) => format!("try again in about {m} minutes"),
+			None => "try again later".to_string(),
+		};
+		ComposeError::Update(format!(
+			"GitHub limited the questions from this address; {when}, or download the release from {}/{}/releases",
+			self.dl_base, self.repo
+		))
+	}
+}
+
+/// Largest `Location` header accepted from the releases page.
+const MAX_LOCATION_BYTES: usize = 2048;
+
+/// The tag named by a `Location` that points exactly at `repo`'s tag page under
+/// `dl_base`, when the tag parses as a version. Anything else is `None`.
+fn tag_from_location(location: &str, dl_base: &str, repo: &str) -> Option<String> {
+	let tag = location.strip_prefix(&format!("{dl_base}/{repo}/releases/tag/"))?;
+	crate::update::verify::parse_version(tag).ok()?;
+	Some(tag.to_string())
+}
+
+/// Integer value of a header, when present and numeric.
+fn header_u64(headers: &ureq::http::HeaderMap, name: &str) -> Option<u64> {
+	headers.get(name)?.to_str().ok()?.trim().parse().ok()
+}
+
+/// Minutes until the API answers again, rounded up and bounded to 1..=60: from
+/// `x-ratelimit-reset` (an epoch second, read against `now`) or else from
+/// `retry-after` (seconds). `None` when neither header is usable.
+fn wait_minutes(headers: &ureq::http::HeaderMap, now: u64) -> Option<u64> {
+	let secs = match header_u64(headers, "x-ratelimit-reset") {
+		Some(reset) => reset.saturating_sub(now),
+		None => header_u64(headers, "retry-after")?,
+	};
+	Some(secs.div_ceil(60).clamp(1, 60))
+}
+
+/// Seconds since the Unix epoch, or zero when the clock is before it.
+fn unix_now() -> u64 {
+	std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map(|d| d.as_secs())
+		.unwrap_or(0)
 }
 
 impl Default for GitHubSource {
@@ -210,8 +318,21 @@ impl ReleaseSource for GitHubSource {
 	fn latest_version(&self) -> crate::Result<String> {
 		let url = format!("{}/repos/{}/releases/latest", self.api_base, self.repo);
 		let resp = self
-			.get_with_retry(&url, Some("application/vnd.github+json"))
+			.get_api_with_retry(&url)
 			.map_err(|e| ComposeError::Update(format!("cannot reach GitHub releases API: {e}")))?;
+		if matches!(resp.status().as_u16(), 403 | 429) {
+			// The address is over the API's unauthenticated limit. The releases
+			// page answers the same question without that limit; only a tag named
+			// by its redirect is taken, and the signature still decides.
+			let wait = wait_minutes(resp.headers(), unix_now());
+			return match self.tag_from_releases_page() {
+				Some(tag) => {
+					let _ = self.resolved_tag.set(tag.clone());
+					Ok(tag)
+				}
+				None => Err(self.limited(wait)),
+			};
+		}
 		let body = read_capped(resp.into_body().into_reader(), self.metadata_cap)?;
 		let tag = parse_latest_tag(&body)?;
 		// Only a tag that parses as a version names a download path; anything

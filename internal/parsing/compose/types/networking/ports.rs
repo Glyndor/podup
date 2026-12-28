@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 /// `InvalidPort` error by [`crate::ports`], instead of leaking serde's generic
 /// "data did not match any variant of untagged enum" message to the user.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "expected a port number or text")]
 pub enum StringOrU16 {
 	/// String form, e.g. a quoted port or range like `"8080-8090"`.
 	String(String),
@@ -45,7 +45,7 @@ mod tests;
 /// field individually and supports all spec options including `mode`, `app_protocol`,
 /// and per-port naming.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "expected text, or a mapping with `target`")]
 pub enum PortMapping {
 	/// Short form: a `host:container[/proto]` string.
 	Short(String),
