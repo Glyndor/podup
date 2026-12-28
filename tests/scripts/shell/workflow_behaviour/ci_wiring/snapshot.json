@@ -1012,7 +1012,7 @@
       "type": "string"
      },
      "toolchain": {
-      "default": "1.100",
+      "default": "1.101",
       "description": "Rust toolchain to pin the audit and deny jobs to",
       "type": "string"
      },
@@ -1480,7 +1480,7 @@
       "type": "string"
      },
      "toolchain": {
-      "default": "1.100",
+      "default": "1.101",
       "description": "Rust toolchain to pin the build, lint and test jobs to",
       "type": "string"
      },

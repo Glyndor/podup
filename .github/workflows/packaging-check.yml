@@ -91,7 +91,7 @@ jobs:
       artifact-name: packaging-deb-${{ matrix.arch }}
       # The package is built for musl, so the toolchain and the target travel
       # together, and they are the ones the release builds it with.
-      rust-toolchain: "1.100"
+      rust-toolchain: "1.101"
       rust-target: ${{ matrix.target }}
 
   # The checks, over the packages built from the .deb of this pull request.
