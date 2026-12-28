@@ -60,4 +60,6 @@ mod build_context_ignore;
 mod context_loading;
 mod legacy_fallback;
 mod pipeline;
+#[cfg(all(test, unix))]
+mod restart_settle;
 mod spec_semantics;

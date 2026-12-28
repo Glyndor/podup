@@ -195,7 +195,7 @@ impl Engine {
 					.restart_one_service(
 						names,
 						self.grace_period_secs(service),
-						&service.pre_stop,
+						service,
 						"Restarted (dependency)",
 						acted,
 					)

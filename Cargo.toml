@@ -1,6 +1,6 @@
 [package]
 name = "podup"
-version = "8.1.0"
+version = "8.2.0"
 edition = "2021"
 rust-version = "1.91"
 # podup is a binary that happens to build a library, not a library that ships a
@@ -129,6 +129,10 @@ path = "tests/cli/output/config_contract.rs"
 [[test]]
 name = "profile_parity"
 path = "tests/cli/profile/parity.rs"
+
+[[test]]
+name = "quadlet_profile_refusals"
+path = "tests/cli/generate/quadlet_profile_refusals.rs"
 
 [[test]]
 name = "host_binding_warnings"
@@ -495,6 +499,10 @@ name = "up_exit_codes"
 path = "tests/cli/up/up_exit_codes.rs"
 
 [[test]]
+name = "ingress_up"
+path = "tests/cli/up/ingress_up.rs"
+
+[[test]]
 name = "stop_timeout"
 path = "tests/cli/lifecycle/stop_timeout.rs"
 
@@ -568,6 +576,8 @@ sha2 = "0.11"
 base64 = "0.23"
 # The rules the proxy applies are the rules compose validation applies.
 podup-egress = { path = "egress" }
+# The policy the filter reads is the policy compose validation applies.
+podup-ingress = { path = "ingress" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

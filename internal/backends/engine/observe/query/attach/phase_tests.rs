@@ -3,7 +3,7 @@
 
 use futures_util::stream::FuturesUnordered;
 
-use super::{first_exit, wait_phase, Phase, StreamEnd};
+use super::{first_exit, wait_for_phase, Phase, StreamEnd};
 use crate::ui::progress::{Delegation, Stop};
 
 /// A signal waiting at the exit of a container is the caller's to act on first:
@@ -38,7 +38,7 @@ async fn the_claim_outlives_the_wait_so_a_signal_after_it_is_held() {
 		"proj-web-1".to_string(),
 		StreamEnd::ContainerStopped,
 	)));
-	let phase = wait_phase(&mut signals, streams, true, false).await;
+	let phase = wait_for_phase(&mut signals, streams, true, false).await;
 	assert!(
 		matches!(phase, Phase::FirstExited { .. }),
 		"the wait did not end with the exit"
@@ -61,8 +61,8 @@ async fn phase_when_the_stream_ends(
 		.into_iter()
 		.map(|end| async move { ("web".to_string(), "proj-web-1".to_string(), end) })
 		.collect();
-	let (phase, _signals) = super::wait_for_phase(streams, abort_on_exit, abort_on_failure).await;
-	phase
+	let (mut signals, _deliver) = Delegation::local(&[Stop::Interrupt, Stop::Terminate]);
+	wait_for_phase(&mut signals, streams, abort_on_exit, abort_on_failure).await
 }
 
 /// A stream that ends with its container stopped, with no abort asked for, ends the

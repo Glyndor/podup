@@ -41,6 +41,8 @@ mod autostart_service_boot;
 mod build_cache_invalidation;
 #[path = "engine_integration/images/build/build_images.rs"]
 mod build_images;
+#[path = "engine_integration/images/commit/commit_message.rs"]
+mod commit_message;
 // Unix only: it reaches the Podman socket by its `/run/user/<uid>` path.
 #[cfg(unix)]
 #[path = "engine_integration/images/build/build_labels.rs"]
@@ -65,6 +67,10 @@ mod cp_transfer;
 mod explicit_network;
 #[path = "engine_integration/objects/resources/external_resources.rs"]
 mod external_resources;
+#[path = "engine_integration/ingress/ingress_live.rs"]
+mod ingress_live;
+#[path = "engine_integration/ingress/ingress_php_live.rs"]
+mod ingress_php_live;
 #[path = "engine_integration/objects/resources/long_form_refs.rs"]
 mod long_form_refs;
 #[path = "engine_integration/workload/recreate/orphan_sweep.rs"]

@@ -9,6 +9,7 @@ mod parse;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::Path;
 
 use crate::error::{ComposeError, Result};
@@ -320,17 +321,32 @@ pub fn load_dotenv(dir: &Path) -> HashMap<String, String> {
 /// valid UTF-8 cannot be interpolated into a compose file, so it is left out
 /// instead of making `std::env::vars` panic.
 fn process_vars() -> HashMap<String, String> {
-	std::env::vars_os()
+	text_vars(std::env::vars_os())
+}
+
+fn text_vars(env: impl IntoIterator<Item = (OsString, OsString)>) -> HashMap<String, String> {
+	env.into_iter()
 		.filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
 		.collect()
 }
 
 /// Build the full variable map: process env + dotenv (process env wins).
 pub fn build_vars(dir: &Path) -> HashMap<String, String> {
-	let mut vars = process_vars();
-	for (k, v) in load_dotenv(dir) {
-		if names::get(&vars, &k, names::IGNORE_CASE).is_none() {
-			names::put(&mut vars, &k, v, names::IGNORE_CASE);
+	vars_from(std::env::vars_os(), load_dotenv(dir), names::IGNORE_CASE)
+}
+
+/// The variable map of a process environment and a dotenv layer. A layer name
+/// already held by the process is dropped, matched under `ignore_case` (the
+/// Windows rule), so the process value wins whatever the spelling in the file.
+fn vars_from(
+	env: impl IntoIterator<Item = (OsString, OsString)>,
+	layer: impl IntoIterator<Item = (String, String)>,
+	ignore_case: bool,
+) -> HashMap<String, String> {
+	let mut vars = text_vars(env);
+	for (k, v) in layer {
+		if names::get(&vars, &k, ignore_case).is_none() {
+			names::put(&mut vars, &k, v, ignore_case);
 		}
 	}
 	project_name::apply(&mut vars);
@@ -379,14 +395,11 @@ fn build_vars_with_env_files_inner(
 	let file_vars = dotenv_layer(dir, extra)?;
 
 	// Process env wins over every file value.
-	let mut vars = process_vars();
-	for (k, v) in file_vars {
-		if names::get(&vars, &k, names::IGNORE_CASE).is_none() {
-			names::put(&mut vars, &k, v, names::IGNORE_CASE);
-		}
-	}
-	project_name::apply(&mut vars);
-	Ok(vars)
+	Ok(vars_from(
+		std::env::vars_os(),
+		file_vars,
+		names::IGNORE_CASE,
+	))
 }
 
 // ---------------------------------------------------------------------------

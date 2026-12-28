@@ -185,6 +185,9 @@ pub(crate) fn run_generate(
 	file: &podup::compose::types::ComposeFile,
 	output: Option<&std::path::Path>,
 ) -> podup::Result<()> {
+	// The refusal is checked on the whole file: the profile filter below could
+	// drop the service that declares, and leave podup's networks behind.
+	podup::quadlet::refuse_unexportable(file)?;
 	// Honor active profiles so `generate quadlet` emits the same services
 	// `up` would start, instead of also emitting units for inactive-profile
 	// services (which would make `--profile` a no-op on this subcommand).

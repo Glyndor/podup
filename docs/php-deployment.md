@@ -103,6 +103,44 @@ curl -s -F "file=@marker.php" http://127.0.0.1:8080/upload.php
 
 Remove it with `podup -f ... -p podup-php-guide down -v`. `down -v` also removes the uploads volume.
 
+## Putting the ingress filter in front of nginx
+
+The ingress filter can stand between the host and `web`. Its `php` pack refuses the requests that name a script nobody declared, such as `/uploads/evil.php` and the variants of it, before nginx sees them. [The PHP pack](ingress-php.md) lists the rules.
+
+To add it, change `web` in `compose.yaml`:
+
+- remove `ports:`, because the filter publishes the same address;
+- add the `x-podup-ingress` block, with `port` set to the port nginx listens on.
+
+```yaml
+services:
+  web:
+    image: docker.io/nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03 # nginx 1.30.6
+    networks: [edge, backend]
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 8080
+      publish: "127.0.0.1:8080"
+      pack:
+        name: php
+        version: "1.0.0"
+        digest: "sha256:5c027c2e032433d0201f271f45c6804a1a53754779948f8280b8d5e5dd434c27"
+
+networks:
+  edge: {}
+  backend:
+    internal: true
+```
+
+Next to `compose.yaml`, write `ingress.policy` with the public host of the application:
+
+```text
+podup-ingress 1
+public-host app.example.com
+```
+
+Then `curl -s -H "Host: app.example.com" http://127.0.0.1:8080/index.php` goes through the filter, and a request for `/uploads/evil.php` returns 403 without reaching nginx. Only the script paths declared in the pack's `scripts` set run; the [pack page](ingress-php.md) explains how to declare more.
+
 ## Measured results
 
 Each row was run on the example as deployed. The outputs were kept in the session log and are summarised here.

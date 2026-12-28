@@ -14,6 +14,9 @@
 
 mod harness;
 
+#[path = "config_contract/ingress_reload.rs"]
+mod ingress_reload;
+
 use harness::{bin, podman_up};
 use std::process::Command;
 use tempfile::tempdir;

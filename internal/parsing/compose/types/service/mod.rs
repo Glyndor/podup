@@ -19,7 +19,9 @@ use super::{
 };
 
 pub(crate) mod devices;
+pub(crate) mod ingress;
 pub(crate) mod umask;
+pub use ingress::{IngressSpec, PackChoice, PackRef};
 
 /// A single service definition.
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -501,6 +503,23 @@ pub struct Service {
 		skip_serializing_if = "Option::is_none"
 	)]
 	pub egress: Option<Vec<EgressRule>>,
+
+	/// `x-podup-ingress:` declares the filter podup places in front of this
+	/// service: the policy it reads, the port of the service, the address it
+	/// publishes on, the pack of rules it starts from, and the limits it runs
+	/// under. Absent means no filter.
+	#[serde(
+		default,
+		rename = "x-podup-ingress",
+		skip_serializing_if = "Option::is_none"
+	)]
+	pub ingress: Option<IngressSpec>,
+	/// Whether the raw document declared `x-podup-ingress:` on this service
+	/// with a value the typed field cannot hold (null). `validate` refuses such
+	/// a declaration whatever the typed value is, so an override's null cannot
+	/// drop a base's filter silently.
+	#[serde(skip)]
+	pub(crate) ingress_declared: bool,
 
 	/// Keys present in the YAML that don't map to a known service field. Captured
 	/// (rather than silently dropped) so the parser can warn about likely typos

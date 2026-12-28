@@ -129,3 +129,63 @@ fn a_record_with_a_non_string_key_removes_nothing() {
 		Some("http://app-egress:3128")
 	);
 }
+
+/// A service that declares the egress proxy and the ingress filter, on one
+/// internal network.
+const WITH_BOTH: &str = "services:
+  app:
+    image: x
+    networks: [inside]
+    x-podup-egress:
+      - host: example.com
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: \"127.0.0.1:8080\"
+networks:
+  inside:
+    internal: true
+";
+
+/// One load in the order `parsing.rs` runs the generators: the egress proxies,
+/// then the ingress filters.
+fn load_both(file: &mut ComposeFile, dir: &std::path::Path) {
+	add_proxies(file).expect("the proxy is generated");
+	crate::compose::ingress::add_ingress(file, dir).expect("the filter is generated");
+}
+
+#[test]
+fn a_service_with_both_declarations_keeps_its_no_proxy_and_record_on_a_second_load() {
+	let dir = tempfile::tempdir().expect("a temporary directory");
+	std::fs::write(
+		dir.path().join("ingress.policy"),
+		"podup-ingress 1\npublic-host www.example.com\n",
+	)
+	.expect("the policy is written");
+	let mut file = crate::parse_str(WITH_BOTH).expect("the project parses");
+	crate::compose::normalize_default_network(&mut file);
+	load_both(&mut file, dir.path());
+	let first_no_proxy = env_value(&file, "app", "NO_PROXY");
+	let first_record = serde_yaml::to_string(&record_of(&file, "app-egress")).unwrap();
+
+	load_both(&mut file, dir.path());
+	assert_eq!(env_value(&file, "app", "NO_PROXY"), first_no_proxy);
+	assert!(!env_value(&file, "app", "NO_PROXY")
+		.unwrap_or_default()
+		.contains("app-ingress"));
+	let record = record_of(&file, "app-egress");
+	assert_eq!(serde_yaml::to_string(&record).unwrap(), first_record);
+	let mut names: Vec<&str> = record.keys().filter_map(|key| key.as_str()).collect();
+	names.sort_unstable();
+	assert_eq!(
+		names,
+		[
+			"HTTPS_PROXY",
+			"HTTP_PROXY",
+			"NO_PROXY",
+			"http_proxy",
+			"https_proxy",
+			"no_proxy"
+		]
+	);
+}

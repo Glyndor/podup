@@ -25,8 +25,8 @@ mod slow_socket;
 mod spec;
 mod warnings;
 
-use resolve::translate_bind_sources;
 pub(crate) use resolve::{config_hash, effective_env, resolve_bind_source};
+use resolve::{explain_create_error, translate_bind_sources};
 use resolve::{resolve_stop_signal, resolve_volumes_from};
 pub(crate) use spec::{build_spec_generator, NamespaceInputs, SecurityInputs, SpecInputs};
 use warnings::host_mode;
@@ -39,6 +39,7 @@ pub(crate) use fields::{
 pub(crate) use host_mode::check_host_mode;
 pub(crate) use security::parse_device_cgroup_rule;
 
+use crate::backends::engine::workload::readiness::sidecar::Origin;
 use crate::engine::container_config::{
 	build_healthcheck, build_healthcheck_inheriting, build_log_config, build_resource_limits,
 	build_restart_policy, build_ulimits,
@@ -113,9 +114,14 @@ impl Engine {
 		let result = match created {
 			Ok(_) if start => {
 				start_attempted = true;
-				self.start_surviving_timeout(container_name)
-					.await
-					.map_err(ComposeError::Podman)
+				match self.start_surviving_timeout(container_name).await {
+					Err(e) => Err(ComposeError::Podman(e)),
+					// A generated sidecar is checked after its start; nothing else is.
+					Ok(()) => {
+						self.settle_sidecar(container_name, service, Origin::StartedNow)
+							.await
+					}
+				}
 			}
 			Ok(_) => Ok(()),
 			Err(e) => Err(e),
@@ -219,6 +225,7 @@ impl Engine {
 		// Relative bind sources resolve against the project base directory and, on
 		// Windows, translate to the path inside the Podman machine.
 		translate_bind_sources(&mut mounts, service_name, &self.base_dir)?;
+		let machine_sources: Vec<String> = mounts.iter().filter_map(|m| m.source.clone()).collect();
 		// Map each named-volume reference to the actual volume name created by
 		// create_volumes (project-prefixed, custom `name:`, or external).
 		for nv in &mut named_volumes {
@@ -535,7 +542,9 @@ impl Engine {
 				image,
 			)
 			.await
-			.map_err(ComposeError::Podman)?;
+			.map_err(|e| {
+				explain_create_error(e, &machine_sources, crate::host_path::PathStyle::host())
+			})?;
 		drop(keep_id_guard);
 		self.settle_pod_handover(container_name);
 		if replacing {

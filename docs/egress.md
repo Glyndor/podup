@@ -5,6 +5,11 @@ its list names. Podup places it on internal networks only and generates one
 proxy container for it, named `<service>-egress`. The proxy is the only
 container with a route out; the service's own networks have none.
 
+The networks `egress-in-<service>` and `egress-out-<service>` belong to podup:
+only the proxy and the service, with its own init steps, may join the first,
+only the proxy the second; and a file where another container names one of
+them, takes the proxy's network namespace or names its live network, is refused. A container that takes the network namespace of the service is, for the network, the service: its way out is the same proxy, and it reaches the service without passing through the proxy.
+
 Its `pre_start` steps run on the service's generated inbound network. A step
 reaches the outside through the proxy only when it declares the same
 `x-podup-egress:` list as its service. A step that declares nothing has no
@@ -68,6 +73,8 @@ literal address must be edited before podup can stop or inspect it.
 
 Repeat `up` when a destination moves. A run that starts only the proxy, such as
 `up SERVICE-egress`, resolves the names of the service it serves in the same way.
+
+`podup up` waits up to 10 seconds for the proxy to be ready; if it exits or does not become ready, `up` ends with an error that shows its last log lines.
 
 ## Rules file
 

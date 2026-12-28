@@ -64,9 +64,22 @@ const CASES: &[Group] = &[
 			("OPTIONS * HTTP/1.1\r\nHost: www.example.com\r\n\r\n", 200, ""),
 			("GET / HTTP/1.1\r\nHost: www.example.com\r\n\r\n", 200, ""),
 			("GET / HTTP/1.1\r\nHost: evil.test\r\n\r\n", 421, "host.unlisted"),
+			("GET / HTTP/1.1\r\nHost: evil.test:8080\r\n\r\n", 421, "host.unlisted"),
 			// L1
 			("GET / HTTP/1.0\r\n\r\n", 421, "host.unlisted"),
 			("GET / HTTP/1.1\r\nHost: www.example.com\r\nUpgrade: websocket\r\nConnection: upgrade\r\n\r\n", 403, "upgrade.refused"),
+		],
+	),
+	(
+		"",
+		&[
+			("GET / HTTP/1.1\r\nHost: www.example.com:99999\r\n\r\n", 400, "core.host-malformed"),
+			("GET / HTTP/1.1\r\nHost: www.example.com:\r\n\r\n", 400, "core.host-malformed"),
+			("GET / HTTP/1.1\r\nHost: www.example.com:abc\r\n\r\n", 400, "core.host-malformed"),
+			("GET / HTTP/1.1\r\nHost: example.com:99999\r\n\r\n", 400, "core.host-malformed"),
+			("GET / HTTP/1.1\r\nHost: example.com:\r\n\r\n", 400, "core.host-malformed"),
+			("GET / HTTP/1.1\r\nHost: example.com:abc\r\n\r\n", 400, "core.host-malformed"),
+			("GET / HTTP/1.1\r\nHost: www.example.com:8080\r\n\r\n", 200, ""),
 		],
 	),
 	(
@@ -465,4 +478,19 @@ fn an_upstream_whose_connection_names_content_length_is_refused_as_invalid() {
 		line.contains("\"rule\":\"upstream.invalid\",\"status\":502,"),
 		"{line}"
 	);
+}
+
+#[test]
+fn a_tls_hello_on_the_plain_port_reaches_nothing_and_the_next_client_is_served() {
+	let upstream = Upstream::start(OK);
+	let filter = Filter::start(upstream.port, "");
+	let hello = [0x16, 0x03, 0x01, 0x02, 0x00, 0x01, 0x00, 0xfc, 0x03, 0x03];
+	// No blank line ends this head, so the head timeout answers it; the status is not in the docs for a TLS hello.
+	let got = filter.send(&hello);
+	assert_eq!(status(&got), 408);
+	assert_eq!(upstream.connections(), 0);
+	assert!(upstream.received().is_empty());
+	let line = filter.line("\"event\":\"refused\"");
+	assert!(line.contains("\"status\":408,"), "{line}");
+	assert_eq!(status(&filter.send(GET)), 200);
 }

@@ -238,3 +238,40 @@ fn a_stopped_machine_on_windows_names_the_pipe_and_the_start_command() {
 	assert!(msg.contains("podman machine start"), "{msg}");
 	assert!(!msg.contains("systemctl"), "{msg}");
 }
+
+/// On macOS the socket is named with `unix://` in DOCKER_HOST; the setting
+/// that chose the path is still found and named with its own value.
+#[test]
+fn a_unix_docker_host_that_chose_the_socket_is_named() {
+	assert_eq!(
+		configured_setting(
+			"/var/run/podman/podman.sock",
+			None,
+			Some("unix:///var/run/podman/podman.sock"),
+		),
+		Some((
+			"DOCKER_HOST",
+			"unix:///var/run/podman/podman.sock".to_string()
+		))
+	);
+}
+
+/// A missing macOS socket that DOCKER_HOST chose names the setting, and gives
+/// the machine advice, never the Linux systemctl one.
+#[test]
+fn a_missing_socket_named_by_a_unix_docker_host_names_the_setting() {
+	let msg = machine_msg(
+		Endpoint::Socket,
+		ErrorKind::NotFound,
+		Some((
+			"DOCKER_HOST",
+			"unix:///var/run/podman/podman.sock".to_string(),
+		)),
+	);
+	assert!(
+		msg.contains("DOCKER_HOST is set to \"unix:///var/run/podman/podman.sock\""),
+		"{msg}"
+	);
+	assert!(msg.contains("podman machine start"), "{msg}");
+	assert!(!msg.contains("systemctl"), "{msg}");
+}

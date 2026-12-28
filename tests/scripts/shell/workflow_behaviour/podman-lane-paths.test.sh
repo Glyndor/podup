@@ -209,11 +209,11 @@ check "the VM job never runs for a pull request or the queue" 1 \
 # The crates podup compiles: the library of the proxy and the crate both proxies share are linked into it, so the
 # lane boots for their sources. The proxy's own entry point, its integration tests and its container file are not.
 for path in wire/src/lib.rs wire/Cargo.toml egress/src/lib.rs egress/src/rules.rs egress/src/serve/mod.rs \
-	egress/src/rules_tests.rs egress/Cargo.toml egress/build.rs; do
+	egress/src/rules_tests.rs egress/Cargo.toml egress/build.rs ingress/src/lib.rs ingress/Cargo.toml; do
 	run_case 1 "$path"
 done
-for path in egress/src/main.rs egress/tests/program.rs egress/Containerfile ingress/src/main.rs ingress/src/lib.rs \
-	ingress/Cargo.toml; do
+for path in egress/src/main.rs egress/tests/program.rs egress/Containerfile ingress/src/main.rs ingress/tests/program.rs \
+	ingress/Containerfile; do
 	run_case 0 "$path"
 done
 # The premise of the exemptions, read from the manifests with no cargo and no network: every source of every crate

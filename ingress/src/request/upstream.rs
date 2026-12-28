@@ -13,6 +13,8 @@
 //! reaches the upstream as the client sent it, except `X-Forwarded-Client-IP`, which the rewrite drops from a peer that
 //! is not a declared proxy. The baseline pack strips this list with the rule `base.client-identity`, which an operator
 //! can exempt by its id; an operator whose upstream reads another such header adds a `strip` rule for it.
+//! The baseline pack also refuses a request that carries `Remote-User`, or one of the names an authenticating proxy writes
+//! for the user, with `base.identity`, since no client sends them.
 
 use std::collections::HashSet;
 use std::net::IpAddr;

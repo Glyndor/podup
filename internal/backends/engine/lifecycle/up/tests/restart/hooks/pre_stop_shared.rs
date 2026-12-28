@@ -215,7 +215,6 @@ async fn pre_stop_restart_shares_one_budget() {
 	tracing::callsite::rebuild_interest_cache();
 	let _serial = super::super::LOG_CAPTURE.lock().await;
 	let file = two_hooks();
-	let hooks = &file.services["web"].pre_stop;
 	let budget = crate::engine::lifecycle::restart_deadline(0)
 		.expect("the restart deadline reads the socket timeout")
 		.expect("a zero grace has a finite restart deadline");
@@ -231,7 +230,7 @@ async fn pre_stop_restart_shares_one_budget() {
 	let mut op = pin!(engine.restart_one_service(
 		vec!["proj-web-1".to_string()],
 		0,
-		hooks,
+		&file.services["web"],
 		"Restarted",
 		&acted,
 	));
@@ -436,7 +435,6 @@ fn hanging_restart_host(probe: HookProbe) -> FakePodman {
 #[tokio::test(start_paused = true)]
 async fn pre_stop_restart_request_keeps_its_own_budget() {
 	let file = two_hooks();
-	let hooks = &file.services["web"].pre_stop;
 	let budget = crate::engine::lifecycle::restart_deadline(0)
 		.expect("the restart deadline reads the socket timeout")
 		.expect("a zero grace has a finite restart deadline");
@@ -447,7 +445,7 @@ async fn pre_stop_restart_request_keeps_its_own_budget() {
 	let mut op = pin!(engine.restart_one_service(
 		vec!["proj-web-1".to_string()],
 		0,
-		hooks,
+		&file.services["web"],
 		"Restarted",
 		&acted,
 	));

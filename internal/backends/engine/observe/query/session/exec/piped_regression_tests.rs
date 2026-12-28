@@ -318,3 +318,42 @@ async fn a_failing_stdin_still_ends_the_command_input() {
 		.expect("a failing stdin is not a failed exec");
 	assert_eq!(stdout, b"done");
 }
+
+/// Input of 0 bytes, 1 byte, one 8 KiB buffer, one byte more and 3 MB: every
+/// byte reaches the command, the command sees the end of its input, and the
+/// output is read to its end. The command reports how many bytes it read,
+/// and the test compares the bytes it received with the input.
+#[tokio::test]
+async fn every_input_size_arrives_and_its_end_is_seen() {
+	for size in [0usize, 1, 8192, 8193, 3_000_000] {
+		let input: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+		let (session, peer) = tokio::io::duplex(64 * 1024);
+		let command = tokio::spawn(async move {
+			let (mut read, mut write) = tokio::io::split(peer);
+			let mut received = Vec::new();
+			read.read_to_end(&mut received).await.unwrap();
+			// Stdout is capped at 1 MiB, so the echo is the byte count.
+			let count = received.len().to_string();
+			write.write_all(&frame(1, count.as_bytes())).await.unwrap();
+			write.shutdown().await.unwrap();
+			received
+		});
+		let mut stdout = Vec::new();
+		let mut stderr = Vec::new();
+		tokio::time::timeout(
+			Duration::from_secs(10),
+			pump_piped(
+				session,
+				std::io::Cursor::new(input.clone()),
+				&mut stdout,
+				&mut stderr,
+			),
+		)
+		.await
+		.unwrap_or_else(|_| panic!("size {size}: the end of input never reached the command"))
+		.unwrap();
+		assert_eq!(command.await.unwrap(), input, "size {size}");
+		assert_eq!(stdout, input.len().to_string().into_bytes(), "size {size}");
+		assert!(stderr.is_empty(), "size {size}");
+	}
+}

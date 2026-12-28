@@ -410,6 +410,9 @@ pub fn render_list_checks_json_to<W: Write>(w: &mut W) -> io::Result<()> {
 #[path = "egress_proxy_tests.rs"]
 mod egress_proxy_tests;
 #[cfg(test)]
+#[path = "ingress_filter_tests.rs"]
+mod ingress_filter_tests;
+#[cfg(test)]
 #[path = "list_checks_tests.rs"]
 mod list_checks_tests;
 #[cfg(test)]

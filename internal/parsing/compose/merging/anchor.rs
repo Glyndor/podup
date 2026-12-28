@@ -2,8 +2,9 @@
 //!
 //! A service pulled in via `include:` or an external `extends: { file: ... }`
 //! carries paths (build context, env_file, bind-mount sources, secret/config
-//! files) that the compose spec resolves relative to the directory of the file
-//! that defined them, not the top-level project directory. The engine resolves
+//! files, the policy of an `x-podup-ingress` declaration) that the compose spec
+//! resolves relative to the directory of the file that defined them, not the
+//! top-level project directory. The engine resolves
 //! every relative path against a single project base directory, so before such
 //! content is merged we rewrite its relative paths to absolute paths anchored at
 //! the imported file's directory. Absolute paths then pass through the engine's
@@ -57,6 +58,13 @@ pub(in super::super) fn anchor_service(svc: &mut Service, dir: &Path) {
 					*context = Some(a);
 				}
 			}
+		}
+	}
+	// The policy of the filter is a file the declaration names, anchored like the
+	// build context and the env files above.
+	if let Some(spec) = svc.ingress.as_mut() {
+		if let Some(anchored) = anchor_fs(&spec.policy, dir) {
+			spec.policy = anchored;
 		}
 	}
 
@@ -147,14 +155,15 @@ fn anchor_short_volume(s: &str, dir: &Path) -> Option<String> {
 
 /// [`anchor_short_volume`] with the folder text and the path rules as arguments.
 pub(super) fn anchor_short_volume_in(s: &str, dir: &str, style: PathStyle) -> Option<String> {
-	let src_end = s.find(':').unwrap_or(s.len());
+	// The source ends at the first colon after a leading drive prefix, the same
+	// rule the short-form parser uses, so `\\?\C:` is never taken as the source.
+	let scan_from = host_path::volume_drive_len(s);
+	let src_end = s[scan_from..].find(':').map_or(s.len(), |i| scan_from + i);
 	let src = &s[..src_end];
 	src.starts_with('.').then(|| {
-		format!(
-			"{}{}",
-			host_path::join_anchor(dir, src, style),
-			&s[src_end..]
-		)
+		let mut out = host_path::join_anchor(dir, src, style);
+		out.push_str(&s[src_end..]);
+		out
 	})
 }
 

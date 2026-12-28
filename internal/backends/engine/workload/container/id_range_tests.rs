@@ -5,7 +5,8 @@
 
 use super::{block_for, KEEP_ID_ADVICE as ADVICE};
 use crate::backends::engine::Engine;
-use crate::compose::egress::MARK;
+use crate::compose::egress::MARK as EGRESS_MARK;
+use crate::compose::ingress::MARK as INGRESS_MARK;
 use crate::engine::fake_podman;
 use crate::libpod::PodmanError;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -38,7 +39,7 @@ struct Run {
 /// One `create_with_id_range` call against the fake. The first `fail_creates`
 /// creates answer 500 with `message`; the rest succeed.
 async fn run(
-	generated: bool,
+	mark: Option<&str>,
 	userns: Option<&str>,
 	rootless: bool,
 	unused: u64,
@@ -47,7 +48,7 @@ async fn run(
 ) -> Run {
 	run_with_info(
 		200,
-		generated,
+		mark,
 		userns,
 		rootless,
 		(unused, unused),
@@ -61,7 +62,7 @@ async fn run(
 /// given separately as `(uid, gid)`.
 async fn run_with_info(
 	info_status: u16,
-	generated: bool,
+	mark: Option<&str>,
 	userns: Option<&str>,
 	rootless: bool,
 	(uid, gid): (u64, u64),
@@ -89,17 +90,29 @@ async fn run_with_info(
 	let engine = Engine::with_base_dir(fake.client(), "proj".into(), std::env::temp_dir());
 	let file = crate::parse_str("services:\n  web:\n    image: img\n").unwrap();
 	let mut service = file.services.get("web").unwrap().clone();
-	if generated {
+	if let Some(mark) = mark {
 		service
 			.unknown
-			.insert(MARK.to_string(), serde_yaml::Value::Null);
+			.insert(mark.to_string(), serde_yaml::Value::Null);
 	}
 	service.userns_mode = userns.map(str::to_string);
 	let spec = serde_json::json!({ "name": "proj-web-1", "image": "img" });
 	let result = engine
 		.create_with_id_range("web", &service, "proj-web-1", &spec, None, "img")
 		.await;
-	let bodies = fake.bodies.lock().unwrap().clone();
+	// Keep the body of each create only: the fake records every request, and
+	// the `/libpod/info` reads that precede a retry carry no body.
+	let requests = fake.requests.lock().unwrap().clone();
+	let bodies = fake
+		.bodies
+		.lock()
+		.unwrap()
+		.clone()
+		.into_iter()
+		.zip(requests)
+		.filter(|(_, request)| request.contains("/containers/create"))
+		.map(|(body, _)| body)
+		.collect();
 	Run {
 		result,
 		creates: creates.load(Ordering::SeqCst),
@@ -138,21 +151,21 @@ fn zero_blocks_gives_no_block() {
 
 #[tokio::test]
 async fn zero_blocks_keeps_the_original_error() {
-	let run = run(true, None, true, 1023, 1, NO_UNUSED).await;
+	let run = run(Some(EGRESS_MARK), None, true, 1023, 1, NO_UNUSED).await;
 	assert!(run.result.is_err(), "{run:?}");
 	assert_eq!(run.creates, 1, "no retry when the range has no block");
 }
 
 #[tokio::test]
 async fn not_rootless_never_retries() {
-	let run = run(true, None, false, 65_536, 1, NO_UNUSED).await;
+	let run = run(Some(EGRESS_MARK), None, false, 65_536, 1, NO_UNUSED).await;
 	assert!(run.result.is_err());
 	assert_eq!(run.creates, 1);
 }
 
 #[tokio::test]
 async fn user_service_never_retries_and_gets_the_advice() {
-	let run = run(false, Some("auto"), true, 65_536, 1, NO_UNUSED).await;
+	let run = run(None, Some("auto"), true, 65_536, 1, NO_UNUSED).await;
 	assert_eq!(run.creates, 1, "a user's own service is not retried");
 	match run.result {
 		Err(PodmanError::Api { message, .. }) => {
@@ -165,21 +178,21 @@ async fn user_service_never_retries_and_gets_the_advice() {
 
 #[tokio::test]
 async fn a_different_500_is_not_retried() {
-	let run = run(true, None, true, 65_536, 1, "boom").await;
+	let run = run(Some(EGRESS_MARK), None, true, 65_536, 1, "boom").await;
 	assert!(run.result.is_err());
 	assert_eq!(run.creates, 1);
 }
 
 #[tokio::test]
 async fn retries_exactly_once() {
-	let run = run(true, None, true, 65_536, usize::MAX, NO_UNUSED).await;
+	let run = run(Some(EGRESS_MARK), None, true, 65_536, usize::MAX, NO_UNUSED).await;
 	assert!(run.result.is_err(), "a second failure is returned");
 	assert_eq!(run.creates, 2, "one retry, no more");
 }
 
 #[tokio::test]
 async fn retry_creates_with_a_private_namespace_and_the_block() {
-	let run = run(true, None, true, 65_536, 1, NO_UNUSED).await;
+	let run = run(Some(EGRESS_MARK), None, true, 65_536, 1, NO_UNUSED).await;
 	assert!(run.result.is_ok(), "{:?}", run.result);
 	assert_eq!(run.creates, 2);
 	// The fake also records the info GET, which has no body: keep the creates only.
@@ -208,7 +221,16 @@ async fn retry_creates_with_a_private_namespace_and_the_block() {
 /// 500 is returned after one create, with no second attempt.
 #[tokio::test]
 async fn an_unreadable_info_keeps_the_original_error_and_does_not_retry() {
-	let run = run_with_info(500, true, None, true, (65_536, 65_536), 1, NO_UNUSED).await;
+	let run = run_with_info(
+		500,
+		Some(EGRESS_MARK),
+		None,
+		true,
+		(65_536, 65_536),
+		1,
+		NO_UNUSED,
+	)
+	.await;
 	assert_eq!(run.creates, 1, "no retry without the host's facts");
 	match run.result {
 		Err(PodmanError::Api { message, .. }) => assert!(message.contains(NO_UNUSED), "{message}"),
@@ -216,11 +238,31 @@ async fn an_unreadable_info_keeps_the_original_error_and_does_not_retry() {
 	}
 }
 
+/// A generated filter is created with `userns_mode: auto:size=1024`; when the
+/// first create hits the missing-IDs error, it is retried once with a block.
+#[tokio::test]
+async fn ingress_filter_retries_once_with_the_explicit_map() {
+	let run = run(
+		Some(INGRESS_MARK),
+		Some("auto:size=1024"),
+		true,
+		65_536,
+		1,
+		NO_UNUSED,
+	)
+	.await;
+	assert!(run.result.is_ok(), "{:?}", run.result);
+	assert_eq!(run.creates, 2, "one retry for the filter");
+	let retry: serde_json::Value = serde_json::from_slice(&run.bodies[1]).unwrap();
+	assert_eq!(retry["userns"]["nsmode"], "private");
+	assert_eq!(retry["idmappings"]["UIDMap"][0]["size"], 1024);
+}
+
 /// A user's service that is not generated and has no `userns_mode` is not
 /// retried either: one create, and the Podman error comes back unchanged.
 #[tokio::test]
 async fn a_user_service_without_userns_is_created_once_with_the_original_error() {
-	let run = run(false, None, true, 65_536, 1, NO_UNUSED).await;
+	let run = run(None, None, true, 65_536, 1, NO_UNUSED).await;
 	assert_eq!(run.creates, 1, "no retry for a user's own service");
 	match run.result {
 		Err(PodmanError::Api { status, message }) => {
@@ -235,7 +277,16 @@ async fn a_user_service_without_userns_is_created_once_with_the_original_error()
 /// UIDs with only 1023 unused GIDs hold no whole block, so there is no retry.
 #[tokio::test]
 async fn a_small_gid_range_gives_no_block_and_no_retry() {
-	let run = run_with_info(200, true, None, true, (65_536, 1023), 1, NO_UNUSED).await;
+	let run = run_with_info(
+		200,
+		Some(EGRESS_MARK),
+		None,
+		true,
+		(65_536, 1023),
+		1,
+		NO_UNUSED,
+	)
+	.await;
 	assert_eq!(run.creates, 1, "no retry when the GID range has no block");
 	match run.result {
 		Err(PodmanError::Api { message, .. }) => assert_eq!(message, NO_UNUSED),

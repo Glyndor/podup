@@ -336,6 +336,33 @@ fn a_file_source_with_too_many_lines_is_refused() {
 }
 
 #[test]
+fn a_file_source_of_exactly_the_line_limit_is_read() {
+	let mut text = P0.to_string();
+	for n in 0..(3072 - 4) {
+		text.push_str(&format!("deny d{n}.x prefix=/p{n}\n"));
+	}
+	assert!(of(&[("f", &text, SourceKind::File)]).is_ok());
+	text.push_str("deny last.x prefix=/last\n");
+	let Err(got) = of(&[("f", &text, SourceKind::File)]) else {
+		panic!("the file was accepted");
+	};
+	assert!(got.contains("too many lines"), "{got}");
+}
+
+#[test]
+fn a_zero_or_overflowing_limit_refuses_the_whole_policy() {
+	assert_eq!(
+		file("limit body-bytes 0\n").unwrap_err(),
+		"f: line 5: limit body-bytes must be from 1 to 1099511627776 or off"
+	);
+	assert_eq!(
+		file("limit body-bytes 1099511627777\n").unwrap_err(),
+		"f: line 5: limit body-bytes must be from 1 to 1099511627776 or off"
+	);
+	assert!(file("limit body-bytes 1099511627776\n").is_ok());
+}
+
+#[test]
 fn a_generated_source_may_hold_the_identity_directive() {
 	assert!(allowed(SourceKind::Generated, "identity").is_ok());
 }

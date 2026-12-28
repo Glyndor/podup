@@ -505,3 +505,11 @@ fn a_job_named_like_a_declaring_service_is_refused_at_load() {
 #[cfg(test)]
 #[path = "names_more_tests.rs"]
 mod more_tests;
+
+#[test]
+fn a_service_on_a_generated_proxy_network_with_no_proxy_in_the_file_is_refused() {
+	let err = load_err(
+		"services:\n  app:\n    image: x\n    networks: [egress-in-app]\nnetworks:\n  egress-in-app:\n    internal: true\n",
+	);
+	assert!(err.contains("'app'"), "{err}");
+}

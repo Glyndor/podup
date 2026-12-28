@@ -1,3 +1,4 @@
+use super::ComposeFile;
 use crate::parse_str;
 
 #[test]
@@ -37,6 +38,87 @@ configs:
 	assert_eq!(
 		file.configs["env_config"].environment.as_deref(),
 		Some("CONFIG_FROM_ENV")
+	);
+}
+
+/// A project whose service `app` declares the ingress filter, with the config
+/// the loader generates for it. The config's content is written inline.
+fn filter_config_file(declaring: &str, config_name: &str) -> ComposeFile {
+	let yaml = format!(
+		r#"
+services:
+  {declaring}:
+    image: x
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: "127.0.0.1:8080"
+configs:
+  {config_name}:
+    content: effective-policy-body
+"#
+	);
+	parse_str(&yaml).unwrap()
+}
+
+#[test]
+fn redaction_keeps_the_content_of_the_config_of_a_declared_filter() {
+	let mut file = filter_config_file("app", "ingress-app");
+	file.redact_inline_content();
+	assert_eq!(
+		file.configs["ingress-app"].content.as_deref(),
+		Some("effective-policy-body"),
+		"the effective policy of a declared filter stays readable"
+	);
+}
+
+#[test]
+fn redaction_hides_a_config_named_like_a_filter_of_a_service_that_declares_nothing() {
+	let mut file = parse_str(
+		r#"
+services:
+  app:
+    image: x
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: "127.0.0.1:8080"
+  web:
+    image: nginx
+configs:
+  ingress-web:
+    content: web-config-body
+"#,
+	)
+	.unwrap();
+	file.redact_inline_content();
+	assert_eq!(
+		file.configs["ingress-web"].content.as_deref(),
+		Some("<redacted>"),
+		"`web` declares no filter, so no config is reserved for it"
+	);
+}
+
+#[test]
+fn redaction_hides_a_config_with_any_other_name() {
+	let mut file = filter_config_file("app", "app-settings");
+	file.redact_inline_content();
+	assert_eq!(
+		file.configs["app-settings"].content.as_deref(),
+		Some("<redacted>"),
+		"only the reserved `ingress-<owner>` name is kept"
+	);
+}
+
+#[test]
+fn redaction_hides_an_ingress_named_config_when_its_owner_does_not_declare_the_filter() {
+	let mut file = filter_config_file("app", "ingress-app");
+	file.services.get_mut("app").unwrap().ingress = None;
+	file.redact_inline_content();
+	assert_eq!(
+		file.configs["ingress-app"].content.as_deref(),
+		Some("<redacted>"),
+		"`app` does not declare the filter, so its name is not reserved"
 	);
 }
 

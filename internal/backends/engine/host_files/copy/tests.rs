@@ -390,3 +390,28 @@ fn has_dot_contents_suffix_payload_backslash_double_dot_is_not_the_cue() {
 fn has_dot_contents_suffix_payload_backslash_dot_is_not_the_cue_backslash_is_ordinary_on_unix() {
 	assert!(!super::has_dot_contents_suffix("payload\\."));
 }
+
+#[test]
+fn a_one_letter_service_on_windows_gets_the_drive_hint() {
+	let msg = super::endpoint::neither_endpoint_message("v:/data", "/tmp/x", true);
+	assert!(msg.starts_with("cp: one of src or dst must be SERVICE:PATH; "));
+	assert!(msg.contains("read as a drive letter"));
+	assert!(msg.contains("`vol:/data`"));
+	let msg = super::endpoint::neither_endpoint_message("/tmp/x", "d:/y", true);
+	assert!(msg.contains("read as a drive letter"));
+}
+
+#[test]
+fn a_one_letter_service_off_windows_keeps_the_plain_message() {
+	// On Unix `v:/data` is a valid endpoint, so this text only shows on Windows.
+	let msg = super::endpoint::neither_endpoint_message("v:/data", "/tmp/x", false);
+	assert_eq!(msg, "cp: one of src or dst must be SERVICE:PATH");
+}
+
+#[test]
+fn a_longer_service_name_keeps_the_plain_message_on_windows() {
+	let msg = super::endpoint::neither_endpoint_message("web:/data", "/tmp/x", true);
+	assert_eq!(msg, "cp: one of src or dst must be SERVICE:PATH");
+	let msg = super::endpoint::neither_endpoint_message("/tmp/a", "/tmp/b", true);
+	assert_eq!(msg, "cp: one of src or dst must be SERVICE:PATH");
+}

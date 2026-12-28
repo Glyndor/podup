@@ -20,6 +20,7 @@ mod links;
 mod matching;
 mod placement;
 mod removal;
+mod restart;
 pub(in crate::backends::engine) mod sync;
 #[cfg(feature = "test-helpers")]
 mod test_helpers;
@@ -626,20 +627,12 @@ impl Engine {
 			}
 			WatchAction::Restart => {
 				let _lock = self.action_lock(per_action_lock).await?;
-				self.watch_restart(
-					&entry.container_name,
-					self.watch_grace(file, &entry.service_name),
-				)
-				.await?;
+				self.watch_restart_settled(file, entry).await?;
 			}
 			WatchAction::SyncAndRestart => {
 				self.maybe_sync(entry, path, ensured).await?;
 				let _lock = self.action_lock(per_action_lock).await?;
-				self.watch_restart(
-					&entry.container_name,
-					self.watch_grace(file, &entry.service_name),
-				)
-				.await?;
+				self.watch_restart_settled(file, entry).await?;
 			}
 			WatchAction::SyncAndExec => {
 				self.maybe_sync(entry, path, ensured).await?;

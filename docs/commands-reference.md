@@ -31,6 +31,18 @@ Push each service's `image:` and each `build.tags` entry to its registry. A serv
 | `--ignore-push-failures` | Continue after a failure. | off |
 | `--tls-verify <BOOL>` | Verify the registry TLS cert; `false` allows an insecure/HTTP registry. | Podman default |
 
+### `commit <SERVICE> <IMAGE>`
+Commit a service container's current state to a new image reference.
+
+| Flag | Description | Default |
+|---|---|---|
+| `--index <N>` | Select a replica (1-based) of a scaled service. | 1 |
+| `-m, --message <MSG>` | Commit message recorded on the image. The image is written in the docker format, the only one that records a message. An empty message counts as none. | none |
+| `--format <FORMAT>` | Image format, `oci` or `docker`. With `--message` it defaults to `docker`; `--format oci` with `--message` is refused before Podman is called. | Podman's default (`oci`) |
+| `-a, --author <AUTHOR>` | Author recorded on the image. | none |
+| `-c, --change <INSTRUCTION>` | Apply a Dockerfile instruction to the created image. Repeatable. | none |
+| `-p, --pause [<BOOL>]` | Pause the container during commit for a consistent snapshot. `--pause=false` snapshots it live. | **on** |
+
 ## Generate
 
 ### `generate quadlet`
@@ -183,6 +195,7 @@ A finding in JSON looks like this:
 | `private_port_published` | high | A declared private service port is published on the host | Declarations come only from the top-level `x-podup-private-ports` extension. Fires for any host address, including loopback and engine-assigned host ports. A service that shares a network namespace (`network_mode: host`, `service:*`, `container:*`) is reported as an unresolved boundary, never as private. A `ports` entry with no host port (`9000`) publishes the container port on a host port the engine assigns, and the finding says so. A `ports` entry the port parser cannot read is reported as unknown (whether the private port is published cannot be decided), never as a publication and never skipped. |
 | `dev_server_published` | high | A development server is published on the host | Detected from the service command, read as the words the engine runs. A runner's own options are skipped (`npx --yes next dev`, `npx -p vite vite`, `pnpm exec`, `bun x`, `yarn`, `exec`). `node` running a server script is matched by the script's name (`node ./node_modules/vite/bin/vite.js`). A server word inside the quotes of `sh -c` is not a server. A string `command:` is split as Compose splits it: an unquoted `;`, `&`, `|` or `<` ends the words, so the engine never runs what follows it. Long-form ports read `host_ip` like the short form; `[::]` and `0.0.0.0` are wildcards. A positional argument is not an option: `vite ./app` (the project root) is still a server. `build`, `preview` and `optimize` exclude vite only as the subcommand, so `vite --outDir build` is a server. A bare container port (`5173`), or an empty host port (`127.0.0.1::5173`), is published on a host port the engine assigns, and the finding says so. |
 | `dev_server_on_loopback` | low | A development server is published on loopback | A local development file can publish on `127.0.0.1` to lower the finding. |
+| `nextjs_without_ingress_filter` | low | A Next.js server is published on the host with no ingress filter of the `nextjs` pack. Informational, a low finding: it counts for `--strict` and `--fail-on low` like the other low checks | Silent when `x-podup-ingress` declares the `nextjs` pack. The finding names the lines to add; see `docs/ingress-nextjs.md`. |
 | `dev_script_unknown` | low | A package script named like a development server is published on the host, and its content is not visible | A wrapper script can hide the server. Silent when the command is a server the audit recognised. |
 | `default_network` | low | A service joins the default network: it names no network, an empty list or map, or `default` | Opt-in: enable with `--default-network`. A `network_mode` (`none`, `host`, `container:*`, `service:*`) replaces compose networks and is not judged. |
 | `network_not_internal` | medium | A service is attached to a network that is not internal: no `internal` setting, or `internal: false`; the default network counts unless the file declares it internal. A `network_mode` other than `none`, `host`, `service:*` or `container:*` (such as `bridge`) is reported as a route the file does not mark as internal | Opt-in: enable with `--network-not-internal`. Reported once per network name. External networks are left to `external_network_unknown`. |
@@ -279,7 +292,7 @@ Replace the running binary with the latest signed release. Available on direct-b
 The signed manifest and selected digest are verified before replacement. The post-install version test attempts rollback on mismatch. See [self-update.md](self-update.md) for freshness limits and verification.
 
 ### `autostart` (alias `boot`)
-Manage a boot-time autostart unit for this compose project: rootless, user-scope `systemctl --user` (enable lingering with `loginctl enable-linger`). The subcommand is `install`, `uninstall`, `status`, or `rebuild`; `--mode` and `--auto-update` belong to `install`. It needs systemd, so `install` and `rebuild` run on Linux only: on Windows, macOS, or a Linux host without `systemctl`, they exit 1 before writing anything. `install --dry-run` prints the units without systemd on a Linux host without `systemctl`; it is refused on Windows and macOS. `status` reports that autostart is not supported there and lists the files an earlier version left; `uninstall` removes them. See the autostart guide for setup details.
+Manage a boot-time autostart unit for this compose project: rootless, user-scope `systemctl --user` (enable lingering with `loginctl enable-linger`). The subcommand is `install`, `uninstall`, `status`, or `rebuild`; `--mode` and `--auto-update` belong to `install`. It needs systemd, so `install` and `rebuild` run on Linux only: on Windows, macOS, or a Linux host without `systemctl`, they exit 1 before writing anything. `install --dry-run` prints the units without systemd on a Linux host without `systemctl`; it is refused on Windows and macOS. `rebuild --dry-run` and `uninstall --dry-run` print the `systemctl` actions and file removals they would make and change nothing; `uninstall --purge --dry-run` names the `down -v` teardown without connecting to Podman. `status` reports that autostart is not supported there and lists the files an earlier version left; `uninstall` removes them. See the autostart guide for setup details.
 
 | Subcommand | Description |
 |---|---|
@@ -294,6 +307,8 @@ Manage a boot-time autostart unit for this compose project: rootless, user-scope
 | `--no-start` | Service/start: do not enable or start. Quadlet: still build and write boot wiring, but do not start containers. | off |
 | `--auto-update <FREQ>` | Service-only timer running `podup up -d` hourly, daily or weekly. | none |
 | `--dry-run` | Print what would be written and run; change nothing. Linux only, like `install`. | off |
+
+`--dry-run` is also accepted by `rebuild` and `uninstall` (with or without `--purge`): it prints the actions and changes nothing. `--purge --dry-run` does not connect to Podman.
 
 ### `version`
 Print version information. `podup --version` prints the same.
@@ -394,6 +409,7 @@ Env files (`.env` and `--env-file`) must be UTF-8. A `.env` that is not, such as
 | `x-podman-autoupdate` | under a service | `registry` or `local`; see [Auto-update](#auto-update). | yes |
 | `x-podup-private-ports` | top level; a mapping from service names to lists of `PORT/PROTOCOL` strings, the protocol `tcp` or `udp` in any letter case (`9000/TCP`) | Declares service listener ports that must not be published on the host; audit reports `private_port_published` when they are. | no |
 | `x-podup-egress` | under a service | The destinations the service may reach: a generated proxy is the only route out; see [Egress declarations](egress.md). | no |
+| `x-podup-ingress` | under a service | The filter podup places in front of the service: it reads the policy the declaration names, and publishes on the address the declaration gives. Every declaration is enforced; only a null value is refused. See [Ingress filter](security-model.md#the-ingress-policy). | no |
 | `noexec`, `nosuid`, `nodev` | under a long-form volume's `volume:` | mount-hardening flags; see [Per-mount hardening options](docker-migration.md#per-mount-hardening-options-noexec-nosuid-nodev). | no |
 | `x-podup-profile` | under a service | `hardened` fills the keys the service leaves out with a documented baseline. | no |
 
@@ -430,6 +446,37 @@ What is refused, before anything is created:
 - services that disagree on `userns_mode`;
 - services that give one network different addresses, MAC addresses, aliases, interface names or driver options;
 - a changed pod that `run`, a targeted `up`, `scale` or `up --no-recreate` would replace.
+
+### The ingress filter
+
+A service that declares `x-podup-ingress:` gets a filter in front of it, generated by podup and named `<service>-ingress`. The filter reads one policy text, which podup composes from the operator's policy file and the pack. It decides nothing on its own. A complete example, with each request in order, is in [the ingress filter page](ingress.md).
+
+```yaml
+services:
+  app:
+    image: example/app
+    x-podup-ingress:
+      policy: ./ingress.policy      # required, relative to the project directory
+      port: 3000                    # required, the port the service listens on
+      publish: "127.0.0.1:8080"     # required, IP:PORT ("[::1]:8080" for IPv6)
+      pack:                         # absent: the baseline; "none": no pack
+        name: baseline
+        version: "1.0.0"
+        digest: "sha256:6e85cb6fb30d8800f13ab8f13cfe6a82525002b968536cbe4ef797d4d0d3436e"
+      mem_limit: 128m               # optional, default 128m
+      cpus: "1.0"                   # optional, default 1.0
+```
+
+The policy file starts with the line `podup-ingress 1`. Its settings, rules and starting values are in [the security model](security-model.md#the-ingress-policy).
+
+The filter is the only container with the published address: the service itself publishes nothing. A request for a host that is not listed is answered `421`, unless the policy says otherwise. The service waits for the filter (`depends_on`, `service_started`). The filter does not wait for the service, and it answers `503` while the service is down. The filter joins two networks of its own, `ingress-in-<service>` (internal, shared with the service) and `ingress-pub-<service>` (the one it is published on). It never joins the default network. It runs with a read-only root, every capability dropped, `no-new-privileges`, a pids limit of 64, and the memory and CPU of the declaration. When the declaration sets no `mem_limit`, the filter gets `128m` of memory, with swap capped at the same amount; when it sets no `cpus`, the filter gets `1.0` CPU.
+
+`podup config` prints the effective policy: the header, the pack in force with its version and digest, the identity, the listener, the upstream, the rules of the pack and the rules of the operator.
+
+Two things to know before the first request:
+
+- In `forwarded rewrite`, the default, the filter writes its own `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Host`. It drops the client's `Forwarded` and `X-Real-IP`, and it drops the client's `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` unless the peer is a `trusted-proxy`. Vendor headers that carry a client address, such as `X-Client-IP` or `CF-Connecting-IP`, are removed by the baseline pack's `base.client-identity` rule. With `pack: none` they reach the service as the client sent them. A service that must trust the client's address needs `trusted-proxy` lines naming the proxies it trusts. Without them every client is the peer that opened the connection.
+- On a rootless bridge the peer address may be one address for every client of the network (#1994). The per-client limits are therefore off by default: a service that turns them on may charge every client for the same bucket. The connection and rate limits are per filter, so they count for the whole service, not per visitor.
 
 ### Healthcheck timing on a `service_healthy` gate
 

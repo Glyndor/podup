@@ -281,6 +281,12 @@ pub struct ContainerRestartPolicy {
 /// Container state sub-object.
 #[derive(Deserialize, Default)]
 pub struct ContainerState {
+	/// When the container was last started, as the engine writes it (RFC 3339,
+	/// engine clock). Passed back as `since` when the sidecar's log is read, so
+	/// a line of an earlier start is not taken for this one.
+	#[serde(rename = "StartedAt", default)]
+	pub started_at: Option<String>,
+
 	/// Lifecycle status (`running`, `exited`, ...). Read while waiting to detect a
 	/// container that exited before becoming ready.
 	#[serde(rename = "Status")]

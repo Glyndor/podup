@@ -209,7 +209,7 @@ fn command_words(command: &Command) -> Vec<String> {
 	}
 }
 
-fn started(service: &Service) -> Vec<Vec<String>> {
+pub(super) fn started(service: &Service) -> Vec<Vec<String>> {
 	let mut words = service
 		.entrypoint
 		.as_ref()

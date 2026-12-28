@@ -17,6 +17,7 @@ mod limits;
 mod mounts;
 mod namespaces;
 mod network;
+mod nextjs;
 mod overrides;
 mod ports;
 mod private_ports;
@@ -43,6 +44,7 @@ pub use network::{
 	check_default_network, check_external_network_unknown, check_network_not_internal,
 	check_undeclared_outbound,
 };
+pub use nextjs::check_nextjs_without_ingress_filter;
 pub use overrides::{check_custom_dns, check_sysctl_override, check_ulimit_unbounded};
 pub use ports::{check_port_published_on_all_interfaces, check_port_published_on_wildcard};
 pub use private_ports::check_private_port_published;

@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::backends::engine::workload::readiness::sidecar::Origin;
 use crate::compose::pre_start::build_steps;
 use crate::compose::types::{ComposeFile, Service};
 use crate::engine::container::Issued;
@@ -66,13 +67,21 @@ impl Engine {
 		service: &Service,
 		file: &ComposeFile,
 	) -> Result<()> {
+		// Read before anything here starts the container: a container already
+		// running is accepted at once by the sidecar check, not waited for.
+		let origin = if self.container_still_running(container_name).await == Some(true) {
+			Origin::AlreadyRunning
+		} else {
+			Origin::StartedNow
+		};
 		if !service.pre_start.is_empty()
 			&& self.container_still_running(container_name).await != Some(true)
 		{
 			self.run_pre_start(container_name, name, service, file)
 				.await?;
 		}
-		self.ensure_started(container_name).await
+		self.ensure_started(container_name).await?;
+		self.settle_sidecar(container_name, service, origin).await
 	}
 
 	/// Recreate the service container the way `up` does: the `pre_start`

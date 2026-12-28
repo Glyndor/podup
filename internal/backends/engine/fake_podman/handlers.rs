@@ -111,7 +111,14 @@ pub(super) async fn serve_one(
 			.to_string(),
 	);
 
-	match respond(&method, &target) {
+	let reply = match respond(&method, &target) {
+		FakeReply::Delayed(delay, inner) => {
+			tokio::time::sleep(delay).await;
+			*inner
+		}
+		other => other,
+	};
+	match reply {
 		FakeReply::Body(status, body) => {
 			let response = format!(
 				"HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {len}\r\nconnection: close\r\n\r\n{body}",
@@ -143,6 +150,7 @@ pub(super) async fn serve_one(
 		FakeReply::ClosedWithoutResponse => {
 			// Write nothing. The shutdown below is the entire reply.
 		}
+		FakeReply::Delayed(..) => unreachable!("a delay wraps one reply only"),
 		FakeReply::Silent => {
 			// The request was read; the connection stays open without a
 			// response, so the client blocks on the read until its own

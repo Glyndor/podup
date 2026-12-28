@@ -205,3 +205,25 @@ fn the_status_asks_about_the_unit_the_units_actually_name() {
 		);
 	}
 }
+
+#[test]
+fn status_does_not_count_another_projects_legacy_timer_as_this_projects() {
+	with_env(|root| {
+		let dir = root.join("systemd/user");
+		std::fs::create_dir_all(&dir).unwrap();
+		let other = dir.join("podup-proj-update.timer");
+		std::fs::write(
+			&other,
+			"[Unit]\nDescription=podup other auto-update timer\n",
+		)
+		.unwrap();
+		let files = crate::autostart::systemd::status::leftover_files("proj").unwrap();
+		assert!(!files.contains(&other), "{files:?}");
+
+		let own = dir.join("podup-proj-update.service");
+		std::fs::write(&own, "[Unit]\nDescription=podup proj auto-update\n").unwrap();
+		let files = crate::autostart::systemd::status::leftover_files("proj").unwrap();
+		assert!(files.contains(&own), "{files:?}");
+		assert!(!files.contains(&other), "{files:?}");
+	});
+}

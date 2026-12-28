@@ -185,6 +185,24 @@ fn the_active_profiles_select_the_container_the_start_unit_names() {
 	assert_eq!(container, "proj-web-1");
 }
 
+/// The Quadlet install refuses a declaration behind an inactive profile before
+/// the profile drops it, as `generate quadlet` does. The refusal comes out of
+/// the selection, so the install that follows it never runs.
+#[test]
+fn a_quadlet_install_refuses_a_declaration_behind_an_inactive_profile() {
+	let file = podup::parse_str(
+		"services:\n  web:\n    image: nginx\n  app:\n    image: nginx\n    profiles: [debug]\n    x-podup-ingress:\n      policy: ./ingress.policy\n      port: 3000\n      publish: \"127.0.0.1:8080\"\n",
+	)
+	.expect("the file parses");
+	let err = quadlet_selected(&file, &[])
+		.expect_err("the declaration is refused before the profile drops it")
+		.to_string();
+	assert!(
+		err.contains("service 'app' declares x-podup-ingress"),
+		"{err}"
+	);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn uninstall_dispatch_recognises_a_lone_owned_pod_and_leaves_foreign_pods() {
