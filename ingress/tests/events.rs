@@ -112,6 +112,7 @@ fn a_stuck_log_does_not_stop_the_stop() {
 
 /// Asserts that `line` is one JSON object on one line: the strings close, the escapes are valid, and no raw control
 /// byte is left in it.
+#[cfg(unix)]
 fn assert_one_json_object(line: &str) {
 	let bytes = line.as_bytes();
 	assert!(
@@ -143,6 +144,7 @@ fn assert_one_json_object(line: &str) {
 	assert!(!in_str && !escaped && depth == 0, "{line}");
 }
 
+#[cfg(unix)]
 #[test]
 fn hostile_bytes_in_the_path_give_one_record_that_parses() {
 	// Each target and Host value with the status it gets: a raw quote or backslash is not a valid target, so the head
@@ -174,6 +176,7 @@ fn hostile_bytes_in_the_path_give_one_record_that_parses() {
 			want,
 			"{path} {host:?}"
 		);
+		// Only a stopped program has a final output, so exactly one record is counted after the stop (stop sends TERM, which Windows lacks).
 		filter.stop();
 		let records: Vec<String> = filter
 			.lines_to_end()
