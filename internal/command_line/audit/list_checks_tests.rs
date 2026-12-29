@@ -53,6 +53,7 @@ const EXPECTED_ID_SEVERITIES: &[(&str, Severity)] = &[
 	("dev_server_published", Severity::High),
 	("device_cgroup_rule", Severity::Critical),
 	("external_network_unknown", Severity::Low),
+	("framework_without_ingress_filter", Severity::Low),
 	("host_device", Severity::Critical),
 	("host_namespace", Severity::Critical),
 	("mount_missing_hardening", Severity::Low),
@@ -79,6 +80,7 @@ const EXPECTED_ID_SEVERITIES: &[(&str, Severity)] = &[
 	("sensitive_host_source", Severity::High),
 	("swap_unbounded", Severity::Medium),
 	("sysctl_override", Severity::Low),
+	("telemetry_enabled", Severity::Low),
 	("tmpfs_unbounded", Severity::Medium),
 	("ulimit_unbounded", Severity::Low),
 	("unconfined_security_opt", Severity::Critical),
@@ -172,6 +174,11 @@ services:
     image: alpine
     x-podup-profile: hardened
     networks: [front]
+  grafana:
+    image: grafana/grafana:11
+  wordpress:
+    image: wordpress:6
+    ports: [\"127.0.0.1:8085:80\"]
 volumes:
   data: {}
 secrets:
@@ -317,6 +324,24 @@ fn opt_in_check_fires_when_its_flag_is_present() {
 	assert!(
 		!wildcard_reasons.iter().any(|r| r.contains("5432")),
 		"wildcard finding must NOT cover the 5432 mapping: {wildcard_reasons:?}"
+	);
+}
+
+/// The two checks added for telemetry and frameworks run with no opt-in flag:
+/// the same dirty compose, audited with an empty flag list, must still carry
+/// both ids among its findings.
+#[test]
+fn the_new_low_checks_run_without_any_opt_in_flag() {
+	let file = parse_str(DIRTY_COMPOSE).expect("dirty compose parses");
+	let report = audit_file(&file, &[]);
+	let ids: std::collections::BTreeSet<&str> = report.findings.iter().map(|f| f.check).collect();
+	assert!(
+		ids.contains("telemetry_enabled"),
+		"`telemetry_enabled` must fire without any opt-in flag: {ids:?}"
+	);
+	assert!(
+		ids.contains("framework_without_ingress_filter"),
+		"`framework_without_ingress_filter` must fire without any opt-in flag: {ids:?}"
 	);
 }
 

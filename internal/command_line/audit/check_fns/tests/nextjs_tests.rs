@@ -278,3 +278,19 @@ fn a_package_json_one_byte_over_the_limit_is_not_read() {
 	.unwrap();
 	assert!(reported(&app(None, true, false), dir.path()).is_empty());
 }
+
+#[test]
+fn a_package_json_whose_shape_does_not_hold_a_next_dependency_is_not_read_as_next() {
+	let contents = [
+		r#"[{"dependencies":{"next":"14.2.3"}}]"#,
+		r#"{"dependencies":["next"]}"#,
+		r#"{"dependencies":"next"}"#,
+		r#"{"workspaces":{"app":{"dependencies":{"next":"14.2.3"}}}}"#,
+	];
+	for text in contents {
+		let dir = tempfile::tempdir().unwrap();
+		fs::write(dir.path().join("package.json"), text).unwrap();
+		let found = reported(&app(None, true, false), dir.path());
+		assert!(found.is_empty(), "{text}: {found:?}");
+	}
+}
