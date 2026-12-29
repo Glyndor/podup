@@ -121,6 +121,8 @@ Plainly:
 - A script is refused when its path is not listed in `scripts`. Every path listed there runs as PHP, so an operator who lists a file that is not an entry point of the application gives up the refusal for that file.
 - The pack is no reason to delay an upgrade of PHP to a release that fixes the flaws of PHP and its extensions.
 
+The filter always removes the `X-Powered-By` and `Server` headers from answers, so the PHP and web server versions are not shown to clients. This hides the versions; it does not fix them. Keeping PHP and the web server up to date is still what matters.
+
 ## How the inventory is kept
 
 The inventory is `ingress/packs/php/1.1.0/coverage.tsv`. It has one row for each class of problem the pack covers, 11 rows in all. Each row has eight tab-separated fields: the advisory id, the date it was published, its severity, its class, the rules that cover it, its configuration, the condition under which the rule applies, and the class of problem. The first three fields are `-`, because the pack is not written from one advisory.

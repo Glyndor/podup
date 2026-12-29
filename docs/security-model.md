@@ -153,6 +153,8 @@ The profile fills only the keys the service leaves out: every explicit value win
 - Default logging omits secret values. `RUST_LOG=debug` may expose environment values and resolved paths; use a trusted log sink.
 - podup writes no secret material to its own persistent state.
 
+The ingress filter always removes the response headers that name the software and its version (`Server`, `X-Powered-By` and the other names listed in [the ingress guide](ingress.md)). This is not a setting. It hides the software name from outside readers; it does not make the software safer, so keeping it updated remains the real defence.
+
 ## Memory safety
 
 The crate forbids `unsafe` by default (`#![deny(unsafe_code)]`). The few unavoidable FFI calls (rootless uid/gid lookups, `flock`, `stat`) are isolated, individually justified with safety comments, and unit-tested.

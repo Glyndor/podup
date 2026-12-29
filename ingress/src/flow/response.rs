@@ -3,6 +3,7 @@
 use httparse::Status;
 use podup_wire::framing::{check_body_length, check_line_ends, connection_tokens, Bad};
 
+use super::revealing::reveals;
 use crate::header::underscored_framing;
 
 /// The most header lines a response may have.
@@ -110,9 +111,11 @@ pub fn parse(
 			let low = field.name.to_ascii_lowercase();
 			let listed = tokens.iter().any(|t| t.eq_ignore_ascii_case(&low));
 			// `Upgrade` is kept only on a switching response; anywhere else it is hop-by-hop like the other listed names.
+			// A header that names the software is dropped from every answer, and nothing turns that off.
 			if low == "connection"
 				|| low == "keep-alive"
 				|| (listed && (low != "upgrade" || !switching))
+				|| reveals(field.name)
 			{
 				continue;
 			}

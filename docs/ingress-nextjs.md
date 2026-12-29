@@ -105,6 +105,8 @@ Plainly:
 - The pack is no reason to delay an upgrade of Next.js to a release that fixes the advisories.
 - Three rules of issue 2762 are not in the pack. `next-public-authority` is covered by `public-host`: a request whose Host is not listed gets 421, so the pack writes no rule of its own for it. `next-unique-query` and `next-no-head-streaming` are optional rules, `next.unique-query` and `next.no-head-streaming`, because each one refuses a request that some applications send legitimately. Their advisories, GHSA-v3w4-h9c5-whmh and GHSA-88fg-wmqf-r2vf, are withdrawn, so their two rows in the inventory name the rule and no advisory.
 
+The filter always removes the `X-Powered-By` and `Server` headers from answers, so the Next.js version is not shown to clients. This hides the version; it does not fix it. Keeping Next.js up to date is still what matters.
+
 ## How the inventory is kept
 
 The inventory is `ingress/packs/nextjs/1.0.0/coverage.tsv`. It has one row per advisory, 84 rows in all, read from the GitHub Advisory Database on 2026-12-25. Each row has eight tab-separated fields: the advisory id, the date it was published, its severity, its class, the rules that cover it, its configuration, the condition under which the rule applies, and the trigger as the advisory states it.
