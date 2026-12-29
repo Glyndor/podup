@@ -230,3 +230,65 @@ fn a_whole_number_above_u64_is_not_called_a_fraction() {
 		),
 	}
 }
+
+#[test]
+fn leading_zero_in_user_is_refused() {
+	let message = refused("services:\n  a:\n    image: x\n    user: 0644\n");
+	assert!(
+		message.contains("service 'a': user: 0644 starts with a zero"),
+		"{message}"
+	);
+}
+
+#[test]
+fn leading_zero_in_second_group_add_item_is_refused() {
+	let message = refused("services:\n  a:\n    image: x\n    group_add: [1000, 0644]\n");
+	assert!(
+		message.contains("group_add: 0644 starts with a zero"),
+		"{message}"
+	);
+}
+
+#[test]
+fn user_and_group_add_forms_that_are_not_a_leading_zero_load() {
+	accepted("services:\n  a:\n    image: x\n    user: \"0644\"\n");
+	accepted("services:\n  a:\n    image: x\n    user: 0644:0644\n");
+	accepted("services:\n  a:\n    image: x\n    user: www-data\n");
+	accepted("services:\n  a:\n    image: x\n    group_add: [\"0644\"]\n");
+}
+
+#[test]
+fn leading_zero_in_user_through_a_placeholder_is_refused() {
+	let mut vars = HashMap::new();
+	vars.insert("U".to_string(), "0644".to_string());
+	let message = deserialize_with_merge_interp(
+		"services:\n  a:\n    image: x\n    user: ${U}\n",
+		Some(&vars),
+	)
+	.expect_err("the file must be refused")
+	.to_string();
+	assert!(
+		message.contains("user: 0644 starts with a zero"),
+		"{message}"
+	);
+}
+
+#[test]
+fn leading_zero_in_a_later_merge_source_only_is_refused() {
+	let message = refused(
+		"x-a: &a {image: x}\nx-b: &b {scale: 0644}\nservices:\n  a:\n    <<: [*a, *b]\n    image: x\n",
+	);
+	assert!(
+		message.contains("service 'a': scale: 0644 starts with a zero"),
+		"{message}"
+	);
+}
+
+#[test]
+fn leading_zero_in_expose_list_is_refused() {
+	let message = refused("services:\n  a:\n    image: x\n    expose: [80, 0644]\n");
+	assert!(
+		message.contains("expose: 0644 starts with a zero"),
+		"{message}"
+	);
+}

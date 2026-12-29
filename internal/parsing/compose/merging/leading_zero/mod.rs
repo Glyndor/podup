@@ -34,6 +34,8 @@ const NUMBER_EXTRA: &[&[&str]] = &[
 	&["deploy", "resources", "limits", "cpus"],
 	&["deploy", "resources", "reservations", "cpus"],
 	&["expose", "*"],
+	&["user"],
+	&["group_add", "*"],
 	&["blkio_config", "device_read_bps", "*", "rate"],
 	&["blkio_config", "device_write_bps", "*", "rate"],
 	&["blkio_config", "device_read_iops", "*", "rate"],
