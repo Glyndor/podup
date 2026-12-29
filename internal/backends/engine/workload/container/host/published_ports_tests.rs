@@ -1,20 +1,7 @@
 use super::*;
 use crate::compose::types::PortMapping;
 use crate::error::ComposeError;
-
-/// A loopback port held by a listener for as long as the listener lives.
-pub(super) async fn held_port() -> (tokio::net::TcpListener, u16) {
-	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-	let port = listener.local_addr().unwrap().port();
-	(listener, port)
-}
-
-/// A loopback port that nothing holds at the time of the call.
-pub(in crate::backends::engine::workload::container) async fn free_port() -> u16 {
-	let (listener, port) = held_port().await;
-	drop(listener);
-	port
-}
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Whether `port` on the loopback address is bound by someone right now.
 pub(in crate::backends::engine::workload::container) async fn is_bound(port: u16) -> bool {
@@ -63,23 +50,50 @@ pub(in crate::backends::engine::workload::container) enum Attempt {
 	Wrong(String),
 }
 
-/// Runs `attempt` on a port that was free a moment ago, up to three times. The
-/// attempt says whether a port it needed was taken meanwhile; any other failure
-/// ends the test at once.
+/// Ranges handed out by this process so far. Each call to [`next_range_first`]
+/// takes the next slot, so two tests of one process never pick the same range.
+static RANGES_HANDED_OUT: AtomicU32 = AtomicU32::new(0);
+/// First port of the window the tests take their ranges from. It is above 1024 and
+/// below both the Linux (32768-60999) and macOS (49152-65535) ephemeral ranges, where
+/// the outgoing connections of other tests take ports.
+const WINDOW_FIRST: u32 = 20_000;
+/// Three-port ranges that fit in the window (20000-31999).
+const WINDOW_SLOTS: u32 = 4_000;
+/// Ranges tried before the test gives up.
+const ATTEMPTS: u32 = 50;
+
+/// The first port of the next range. The slot is taken from a counter, so the tests
+/// of one process take turns, and it starts at a place that depends on the process
+/// id, so that two test processes do not walk the window in step.
+fn next_range_first() -> u16 {
+	let turn = RANGES_HANDED_OUT.fetch_add(1, Ordering::Relaxed);
+	let slot = std::process::id().wrapping_mul(7919).wrapping_add(turn) % WINDOW_SLOTS;
+	(WINDOW_FIRST + slot * 3) as u16
+}
+
+/// Runs `attempt` on a range of ports that was free when it was picked, up to
+/// [`ATTEMPTS`] times, each time on another range. The attempt says whether a port it
+/// needed was taken meanwhile; any other failure ends the test at once.
 pub(in crate::backends::engine::workload::container) async fn on_free_port<F, Fut>(mut attempt: F)
 where
 	F: FnMut(u16) -> Fut,
 	Fut: std::future::Future<Output = Attempt>,
 {
-	for _ in 0..3 {
-		let port = free_port().await;
-		match attempt(port).await {
+	let mut last = 0;
+	for _ in 0..ATTEMPTS {
+		let first = next_range_first();
+		last = first;
+		match attempt(first).await {
 			Attempt::Held => return,
 			Attempt::TakenMeanwhile => {}
 			Attempt::Wrong(reason) => panic!("{reason}"),
 		}
 	}
-	panic!("a port needed by the test was taken by another test in every attempt");
+	panic!(
+		"a port needed by the test was taken by another test in every attempt \
+		 ({ATTEMPTS} attempts, the last range {last}-{})",
+		last + 2
+	);
 }
 
 pub(super) fn parsed(spec: &str) -> Vec<ParsedPort> {
@@ -108,28 +122,39 @@ pub(super) fn no_claims() -> HostPortClaims {
 
 #[tokio::test]
 async fn a_range_publishes_one_free_port_of_it() {
-	// The first port of the range is held, so the pick is one of the next two.
-	let (_held, first) = held_port().await;
-	let last = first + 2;
-	let ports = parsed(&format!("127.0.0.1:{first}-{last}:80"));
-	assert_eq!(ports.len(), 3);
-	let chosen = choose_range_ports(
-		&no_claims(),
-		"proj-web-1",
-		ports,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_eq!(chosen.len(), 1, "{chosen:?}");
-	let port = chosen[0].host_port.expect("a host port");
-	assert!(
-		port != first && (first + 1..=last).contains(&port),
-		"{port}"
-	);
-	assert!(chosen[0].host_range.is_none());
-	assert_eq!(chosen[0].container_port, 80);
+	on_free_port(|first| async move {
+		let last = first + 2;
+		// The first port of the range is held, so the pick is one of the next two.
+		let Ok(_held) = tokio::net::TcpListener::bind(("127.0.0.1", first)).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		let ports = parsed(&format!("127.0.0.1:{first}-{last}:80"));
+		assert_eq!(ports.len(), 3);
+		let chosen = match choose_range_ports(
+			&no_claims(),
+			"proj-web-1",
+			ports,
+			&[],
+			&std::collections::HashSet::new(),
+		)
+		.await
+		{
+			Ok(chosen) => chosen,
+			Err(error) => {
+				return refused_pick(error, first..=last, &[first + 1, last], 1).await;
+			}
+		};
+		assert_eq!(chosen.len(), 1, "{chosen:?}");
+		let port = chosen[0].host_port.expect("a host port");
+		assert!(
+			port != first && (first + 1..=last).contains(&port),
+			"{port}"
+		);
+		assert!(chosen[0].host_range.is_none());
+		assert_eq!(chosen[0].container_port, 80);
+		Attempt::Held
+	})
+	.await;
 }
 
 #[tokio::test]
@@ -160,20 +185,23 @@ async fn the_lowest_free_port_is_picked_when_nothing_was_published_before() {
 async fn the_port_the_replaced_container_publishes_is_kept_while_free() {
 	// The replaced container is running, so its port is returned without a probe:
 	// no port of the range has to be free for this test.
-	let first = free_port().await;
-	let last = first + 2;
-	let ports = parsed(&format!("127.0.0.1:{first}-{last}:80"));
-	let previous = [binding(last, 80, "tcp", true)];
-	let chosen = choose_range_ports(
-		&no_claims(),
-		"proj-web-1",
-		ports,
-		&previous,
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_eq!(chosen[0].host_port, Some(last));
+	on_free_port(|first| async move {
+		let last = first + 2;
+		let ports = parsed(&format!("127.0.0.1:{first}-{last}:80"));
+		let previous = [binding(last, 80, "tcp", true)];
+		let chosen = choose_range_ports(
+			&no_claims(),
+			"proj-web-1",
+			ports,
+			&previous,
+			&std::collections::HashSet::new(),
+		)
+		.await
+		.unwrap();
+		assert_eq!(chosen[0].host_port, Some(last));
+		Attempt::Held
+	})
+	.await;
 }
 
 #[tokio::test]
@@ -207,9 +235,9 @@ async fn a_stopped_previous_container_does_not_keep_a_busy_port() {
 		// The stopped container holds no port, so its configured port is probed,
 		// and the lowest free port of the range is taken instead.
 		let last = first + 2;
-		let _busy = tokio::net::TcpListener::bind(("127.0.0.1", last))
-			.await
-			.expect("the port is free for the test");
+		let Ok(_busy) = tokio::net::TcpListener::bind(("127.0.0.1", last)).await else {
+			return Attempt::TakenMeanwhile;
+		};
 		let ports = parsed(&format!("127.0.0.1:{first}-{last}:80"));
 		let previous = [binding(last, 80, "tcp", false)];
 		let chosen = choose_range_ports(
@@ -236,23 +264,26 @@ async fn a_stopped_previous_container_does_not_keep_a_busy_port() {
 async fn a_running_previous_container_keeps_its_port_without_a_probe() {
 	// The running container is removed before the new one starts, so its port
 	// is taken as it is, even though the listener here holds it.
-	let first = free_port().await;
-	let last = first + 2;
-	let _busy = tokio::net::TcpListener::bind(("127.0.0.1", last))
+	on_free_port(|first| async move {
+		let last = first + 2;
+		let Ok(_busy) = tokio::net::TcpListener::bind(("127.0.0.1", last)).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		let ports = parsed(&format!("127.0.0.1:{first}-{last}:80"));
+		let previous = [binding(last, 80, "tcp", true)];
+		let chosen = choose_range_ports(
+			&no_claims(),
+			"proj-web-1",
+			ports,
+			&previous,
+			&std::collections::HashSet::new(),
+		)
 		.await
-		.expect("the port is free for the test");
-	let ports = parsed(&format!("127.0.0.1:{first}-{last}:80"));
-	let previous = [binding(last, 80, "tcp", true)];
-	let chosen = choose_range_ports(
-		&no_claims(),
-		"proj-web-1",
-		ports,
-		&previous,
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_eq!(chosen[0].host_port, Some(last));
+		.unwrap();
+		assert_eq!(chosen[0].host_port, Some(last));
+		Attempt::Held
+	})
+	.await;
 }
 
 #[tokio::test]
@@ -337,21 +368,29 @@ async fn a_claim_is_given_back_with_its_container() {
 
 #[tokio::test]
 async fn a_range_with_no_free_port_is_refused() {
-	let (_first_held, first) = held_port().await;
-	let _second_held = tokio::net::TcpListener::bind(("127.0.0.1", first + 1))
+	on_free_port(|first| async move {
+		let Ok(_first_held) = tokio::net::TcpListener::bind(("127.0.0.1", first)).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		let Ok(_second_held) = tokio::net::TcpListener::bind(("127.0.0.1", first + 1)).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		let ports = parsed(&format!("127.0.0.1:{first}-{}:80", first + 1));
+		match choose_range_ports(
+			&no_claims(),
+			"proj-web-1",
+			ports,
+			&[],
+			&std::collections::HashSet::new(),
+		)
 		.await
-		.expect("the next port is free for the test");
-	let ports = parsed(&format!("127.0.0.1:{first}-{}:80", first + 1));
-	let err = choose_range_ports(
-		&no_claims(),
-		"proj-web-1",
-		ports,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.expect_err("both ports are taken");
-	assert!(err.to_string().contains("no free host port"), "{err}");
+		{
+			Err(err) if err.to_string().contains("no free host port") => Attempt::Held,
+			Err(err) => Attempt::Wrong(format!("{err}")),
+			Ok(chosen) => Attempt::Wrong(format!("both ports are taken, got {chosen:?}")),
+		}
+	})
+	.await;
 }
 
 #[tokio::test]
@@ -428,9 +467,9 @@ async fn a_port_kept_on_another_address_is_probed() {
 	on_free_port(|first| async move {
 		let last = first + 2;
 		// `last` is bound on every interface, so the probe on the wildcard finds it taken.
-		let _busy = tokio::net::TcpListener::bind(("0.0.0.0", last))
-			.await
-			.expect("the port is free for the test");
+		let Ok(_busy) = tokio::net::TcpListener::bind(("0.0.0.0", last)).await else {
+			return Attempt::TakenMeanwhile;
+		};
 		let ports = parsed(&format!("0.0.0.0:{first}-{last}:80"));
 		let previous = [Binding {
 			host_port: last,
@@ -462,22 +501,39 @@ async fn a_port_kept_on_another_address_is_probed() {
 /// A UDP range probes UDP ports: a UDP port bound on the address is skipped.
 #[tokio::test]
 async fn a_udp_range_skips_a_busy_udp_port() {
-	let busy = tokio::net::UdpSocket::bind(("127.0.0.1", 0))
+	on_free_port(|first| async move {
+		let Ok(_busy) = tokio::net::UdpSocket::bind(("127.0.0.1", first)).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		let ports = parsed(&format!("127.0.0.1:{first}-{}:80/udp", first + 1));
+		let chosen = match choose_range_ports(
+			&no_claims(),
+			"proj-web-1",
+			ports,
+			&[],
+			&std::collections::HashSet::new(),
+		)
 		.await
-		.expect("a loopback UDP port");
-	let first = busy.local_addr().unwrap().port();
-	let ports = parsed(&format!("127.0.0.1:{first}-{}:80/udp", first + 1));
-	let chosen = choose_range_ports(
-		&no_claims(),
-		"proj-web-1",
-		ports,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_eq!(chosen[0].host_port, Some(first + 1));
-	assert_eq!(chosen[0].protocol, "udp");
+		{
+			Ok(chosen) => chosen,
+			Err(error) => {
+				// Only the UDP port of the range counts as taken here.
+				if tokio::net::UdpSocket::bind(("127.0.0.1", first + 1))
+					.await
+					.is_err()
+				{
+					return Attempt::TakenMeanwhile;
+				}
+				return Attempt::Wrong(format!("{error}"));
+			}
+		};
+		if chosen[0].host_port != Some(first + 1) {
+			return Attempt::Wrong(format!("{chosen:?}"));
+		}
+		assert_eq!(chosen[0].protocol, "udp");
+		Attempt::Held
+	})
+	.await;
 }
 
 /// The addresses an entry without host address is probed on: the wildcard and

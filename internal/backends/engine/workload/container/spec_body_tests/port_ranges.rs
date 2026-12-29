@@ -1,6 +1,6 @@
 use super::*;
 use crate::backends::engine::workload::container::host::published_ports::tests::{
-	free_port, is_bound, on_free_port, refused_pick, Attempt,
+	is_bound, on_free_port, refused_pick, Attempt,
 };
 use crate::error::ComposeError;
 
@@ -93,7 +93,7 @@ async fn a_host_range_on_one_container_port_publishes_one_port_of_it() {
 #[cfg(unix)]
 async fn a_range_keeps_the_port_the_replaced_container_publishes() {
 	// The replaced port must be free when the create probes it: another test of
-	// this run may bind it between the pick of `free_port` and the probe.
+	// this run may bind it between the pick of the range and the probe.
 	on_free_port(|first| async move {
 		let last = first + 2;
 		let inspect = format!(
@@ -222,58 +222,59 @@ async fn a_container_created_without_a_start_keeps_its_port_from_the_next_create
 #[tokio::test]
 #[cfg(unix)]
 async fn a_range_with_every_port_taken_is_refused_before_the_create() {
-	let mut held = None;
-	for _ in 0..10 {
-		let first = free_port().await;
-		let a = tokio::net::TcpListener::bind(("127.0.0.1", first)).await;
-		let b = tokio::net::TcpListener::bind(("127.0.0.1", first + 1)).await;
-		if let (Ok(a), Ok(b)) = (a, b) {
-			held = Some((a, b, first));
-			break;
+	on_free_port(|first| async move {
+		let last = first + 1;
+		// Both ports of the range are held, so the range has no free port.
+		let Ok(_a) = tokio::net::TcpListener::bind(("127.0.0.1", first)).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		let Ok(_b) = tokio::net::TcpListener::bind(("127.0.0.1", last)).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		let fake = fake_podman::start(|method, target| {
+			if method == "GET" && target.contains("/json") {
+				(404, r#"{"message":"no such container"}"#.to_string())
+			} else if method == "GET" && target.contains("/containers/json") {
+				(200, "[]".to_string())
+			} else if method == "POST" && target.contains("/containers/create") {
+				(200, r#"{"Id":"abc","Warnings":[]}"#.to_string())
+			} else if method == "POST" && target.contains("/start") {
+				(200, String::new())
+			} else {
+				(404, r#"{"message":"unexpected request"}"#.to_string())
+			}
+		});
+		let engine = engine_for(&fake);
+		let file = crate::compose::parse_str(&format!(
+			"services:\n  web:\n    image: example/web:1\n    ports:\n      - \"127.0.0.1:{first}-{last}:80\"\n"
+		))
+		.expect("compose must parse");
+		let web = file.services.get("web").unwrap().clone();
+		let err = match engine
+			.create_and_start(
+				"proj-web-1",
+				"web",
+				&web,
+				&file,
+				true,
+				&std::collections::BTreeMap::new(),
+			)
+			.await
+		{
+			Err(err) => err,
+			Ok(_) => return Attempt::Wrong("no port of the range is free, yet the create ran".into()),
+		};
+		let text = err.to_string();
+		if !text.contains(&format!("no free host port in {first}-{last}")) {
+			return Attempt::Wrong(text);
 		}
-	}
-	let (_a, _b, first) = held.expect("two consecutive free ports for the test");
-	let last = first + 1;
-	let fake = fake_podman::start(|method, target| {
-		if method == "GET" && target.contains("/json") {
-			(404, r#"{"message":"no such container"}"#.to_string())
-		} else if method == "GET" && target.contains("/containers/json") {
-			(200, "[]".to_string())
-		} else if method == "POST" && target.contains("/containers/create") {
-			(200, r#"{"Id":"abc","Warnings":[]}"#.to_string())
-		} else if method == "POST" && target.contains("/start") {
-			(200, String::new())
-		} else {
-			(404, r#"{"message":"unexpected request"}"#.to_string())
+		let requests = fake.requests.lock().unwrap().clone();
+		if requests.iter().any(|r| r.contains("/containers/create")) {
+			return Attempt::Wrong(format!("{requests:?}"));
 		}
-	});
-	let engine = engine_for(&fake);
-	let file = crate::compose::parse_str(&format!(
-		"services:\n  web:\n    image: example/web:1\n    ports:\n      - \"127.0.0.1:{first}-{last}:80\"\n"
-	))
-	.expect("compose must parse");
-	let web = file.services.get("web").unwrap().clone();
-	let err = engine
-		.create_and_start(
-			"proj-web-1",
-			"web",
-			&web,
-			&file,
-			true,
-			&std::collections::BTreeMap::new(),
-		)
-		.await
-		.expect_err("no port of the range is free");
-	let text = err.to_string();
-	assert!(
-		text.contains(&format!("no free host port in {first}-{last}")),
-		"{text}"
-	);
-	let requests = fake.requests.lock().unwrap().clone();
-	assert!(
-		requests.iter().all(|r| !r.contains("/containers/create")),
-		"{requests:?}"
-	);
+		Attempt::Held
+	})
+	.await;
 }
 
 /// Creates `web` on the range `first`..=`last`, while `api` names `api_port` in

@@ -458,48 +458,61 @@ async fn a_leftover_staged_container_is_removed_before_the_replacement_is_create
 #[cfg(unix)]
 #[tokio::test]
 async fn a_refused_one_off_create_gives_back_the_port_it_claimed() {
+	use crate::backends::engine::workload::container::host::published_ports::tests::{
+		is_bound, on_free_port, refused_pick, Attempt,
+	};
 	use crate::engine::Engine;
-	let held = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-	let first = held.local_addr().expect("address").port();
-	drop(held);
-	let creates = std::sync::atomic::AtomicUsize::new(0);
-	let fake = crate::engine::fake_podman::start(move |method, target| {
-		if method == "GET" && target.contains("/json") {
-			(404, r#"{"message":"not found"}"#.to_string())
-		} else if method == "POST" && target.contains("/containers/create") {
-			if creates.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-				(500, r#"{"message":"create refused"}"#.to_string())
+	on_free_port(|first| async move {
+		let creates = std::sync::atomic::AtomicUsize::new(0);
+		let fake = crate::engine::fake_podman::start(move |method, target| {
+			if method == "GET" && target.contains("/json") {
+				(404, r#"{"message":"not found"}"#.to_string())
+			} else if method == "POST" && target.contains("/containers/create") {
+				if creates.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+					(500, r#"{"message":"create refused"}"#.to_string())
+				} else {
+					(200, r#"{"Id":"abc","Warnings":[]}"#.to_string())
+				}
 			} else {
-				(200, r#"{"Id":"abc","Warnings":[]}"#.to_string())
+				(200, String::new())
 			}
-		} else {
-			(200, String::new())
+		});
+		let e = Engine::with_base_dir(fake.client(), "proj".into(), std::env::temp_dir());
+		let file = crate::parse_str(&format!(
+			"services:\n  web:\n    image: img\n    ports:\n      - \"127.0.0.1:{first}-{}:80\"\n",
+			first + 2
+		))
+		.unwrap();
+		let web = file.services["web"].clone();
+		let env = std::collections::BTreeMap::new();
+		if e.create_container("proj-run-1", "web", &web, &file, &env, true)
+			.await
+			.is_ok()
+		{
+			return Attempt::Wrong("the one-off create was not refused".to_string());
 		}
-	});
-	let e = Engine::with_base_dir(fake.client(), "proj".into(), std::env::temp_dir());
-	let file = crate::parse_str(&format!(
-		"services:\n  web:\n    image: img\n    ports:\n      - \"127.0.0.1:{first}-{}:80\"\n",
-		first + 2
-	))
-	.unwrap();
-	let web = file.services["web"].clone();
-	let env = std::collections::BTreeMap::new();
-	e.create_container("proj-run-1", "web", &web, &file, &env, true)
-		.await
-		.expect_err("the one-off create is refused");
-	e.create_and_start("proj-web-1", "web", &web, &file, false, &env)
-		.await
-		.expect("the replica is created");
-	let bodies = fake.bodies.lock().unwrap().clone();
-	let body = bodies
-		.iter()
-		.rev()
-		.find(|b| !b.is_empty())
-		.expect("the replica's create carries a body");
-	let body: serde_json::Value = serde_json::from_slice(body).expect("the body must be JSON");
-	assert_eq!(
-		body["portmappings"][0]["host_port"],
-		u64::from(first),
-		"{body}"
-	);
+		let range = first..=first + 2;
+		let eligible = [first, first + 1, first + 2];
+		if let Err(error) = e
+			.create_and_start("proj-web-1", "web", &web, &file, false, &env)
+			.await
+		{
+			return refused_pick(error, range, &eligible, 1).await;
+		}
+		let bodies = fake.bodies.lock().unwrap().clone();
+		let body = bodies
+			.iter()
+			.rev()
+			.find(|b| !b.is_empty())
+			.expect("the replica's create carries a body");
+		let body: serde_json::Value = serde_json::from_slice(body).expect("the body must be JSON");
+		if body["portmappings"][0]["host_port"] == u64::from(first) {
+			return Attempt::Held;
+		}
+		if is_bound(first).await {
+			return Attempt::TakenMeanwhile;
+		}
+		Attempt::Wrong(format!("{body}"))
+	})
+	.await;
 }
