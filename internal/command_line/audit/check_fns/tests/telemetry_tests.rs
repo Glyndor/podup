@@ -352,6 +352,59 @@ fn grafana_with_a_host_entry_in_egress_is_reported_naming_the_host() {
 	assert!(found[0].contains("stats.grafana.org"), "{}", found[0]);
 }
 
+/// A Grafana service on the internal network `data`, with the given egress lines.
+fn grafana_on_internal(egress: &str) -> String {
+	format!(
+		"services:\n  app:\n    image: grafana/grafana:11\n    networks: [data]\n{egress}networks:\n  data:\n    internal: true\n"
+	)
+}
+
+#[test]
+fn a_host_rule_that_covers_the_report_host_is_reported() {
+	for rule in [
+		"'*.grafana.org'",
+		"'*.org'",
+		"'STATS.grafana.org.'",
+		"stats.grafana.org",
+	] {
+		let dir = empty_project();
+		let body = format!("    x-podup-egress: [{{host: {rule}}}]\n");
+		let found = reported(&grafana_on_internal(&body), dir.path());
+		assert_eq!(found.len(), 1, "{rule}: {found:?}");
+	}
+}
+
+#[test]
+fn a_host_rule_that_does_not_cover_the_report_host_is_silent() {
+	for rule in ["example.org", "'*.example.org'", "grafana.org"] {
+		let dir = empty_project();
+		let body = format!("    x-podup-egress: [{{host: {rule}}}]\n");
+		let found = reported(&grafana_on_internal(&body), dir.path());
+		assert!(found.is_empty(), "{rule}: {found:?}");
+	}
+}
+
+#[test]
+fn a_rule_for_another_port_does_not_allow_the_report_destination() {
+	let cases = [
+		(
+			"    x-podup-egress: [{host: stats.grafana.org, ports: [80]}]\n",
+			false,
+		),
+		(
+			"    x-podup-egress: [{host: stats.grafana.org, ports: [80, 443]}]\n",
+			true,
+		),
+		("    x-podup-egress: [{tcp: stats.grafana.org:443}]\n", true),
+		("    x-podup-egress: [{tcp: stats.grafana.org:25}]\n", false),
+	];
+	for (body, reported_expected) in cases {
+		let dir = empty_project();
+		let found = reported(&grafana_on_internal(body), dir.path());
+		assert_eq!(!found.is_empty(), reported_expected, "{body}: {found:?}");
+	}
+}
+
 /// How a product's service is shaped for the check.
 #[derive(Clone, Copy)]
 enum Probe {

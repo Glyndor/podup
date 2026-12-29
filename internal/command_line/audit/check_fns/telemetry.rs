@@ -11,6 +11,7 @@ use std::io::Read;
 use std::path::Path;
 
 use podup::compose::types::{EgressRule, Service};
+use podup_egress::rules::{normalise_host, Host};
 
 use super::super::HostContext;
 use super::package_json::{lists_dependency, open_regular, PACKAGE_LIMIT};
@@ -63,18 +64,55 @@ fn set_in_environment(service: &Service, product: &Product) -> bool {
 	service.environment.to_map().contains_key(product.variable)
 }
 
-/// Whether one egress rule allows the host, on any port.
+/// The port the report goes to: HTTPS.
+const REPORT_PORT: u16 = 443;
+
+/// Whether an allowed host covers the destination as the egress proxy decides:
+/// the same name, or under `*.` any name below it, never the domain itself. None
+/// when the allowed host cannot be read as a name.
+fn covers(allowed: &str, destination: &str) -> Option<bool> {
+	let (body, wildcard) = allowed
+		.strip_prefix("*.")
+		.map_or((allowed, false), |rest| (rest, true));
+	let domain = match normalise_host(body) {
+		Ok(Host::Name(name)) => name,
+		Ok(Host::Address(_)) => return Some(false),
+		Err(_) => return None,
+	};
+	Some(if wildcard {
+		destination
+			.strip_suffix(domain.as_str())
+			.and_then(|rest| rest.strip_suffix('.'))
+			.is_some_and(|rest| !rest.is_empty())
+	} else {
+		destination == domain
+	})
+}
+
+/// Whether one egress rule lets the report through: its host covers the
+/// destination, on the report's port. A rule that cannot be read counts as
+/// allowing, so the finding is kept rather than silenced.
 fn allows(rule: &EgressRule, host: &str) -> bool {
-	let by_host = rule
-		.host
-		.as_deref()
-		.is_some_and(|allowed| allowed.eq_ignore_ascii_case(host));
-	let by_tcp = rule
-		.tcp
-		.as_deref()
-		.and_then(|tcp| tcp.rsplit_once(':'))
-		.is_some_and(|(allowed, _port)| allowed.eq_ignore_ascii_case(host));
-	by_host || by_tcp
+	let (allowed, on_port) = match (&rule.host, &rule.tcp) {
+		(Some(allowed), _) => (
+			allowed.as_str(),
+			rule.ports.is_empty() || rule.ports.contains(&REPORT_PORT),
+		),
+		(None, Some(tcp)) => match tcp.rsplit_once(':') {
+			Some((allowed, port)) => (
+				allowed,
+				port.parse::<u16>()
+					.ok()
+					.is_none_or(|port| port == REPORT_PORT),
+			),
+			None => return true,
+		},
+		(None, None) => return true,
+	};
+	match covers(allowed, host) {
+		Some(covered) => covered && on_port,
+		None => true,
+	}
 }
 
 fn runs_reason(product: &Product) -> String {
