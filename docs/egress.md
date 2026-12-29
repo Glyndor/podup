@@ -215,6 +215,16 @@ the file does not resolve, is reported as `unknown`, not as safe. The generated
 proxies are not reported; their way out belongs to the service that declares
 them. `network_mode: none` is not reported.
 
+## Usage reports of the software you run
+
+Some images report usage to their makers unless they are told not to. A service
+that declares `x-podup-egress` can reach only the destinations its list names, so
+such a report goes nowhere unless you list its destination. `podup audit` names
+the services it recognises and the variable that turns the report off; see the
+[audit table](commands-reference.md#audit) for the `telemetry_enabled` check. A
+build is not covered by that list, because an image is built before the service
+exists: there the variable goes in the Containerfile.
+
 ## The proxy's ID range
 
 The proxy runs as uid and gid 1000 and asks Podman for a block of 1024 IDs for

@@ -250,6 +250,8 @@ A pack for a framework extends the baseline. Each pack has its own page, which s
 - [nextjs](ingress-nextjs.md), for an application that runs on Next.js.
 - [php](ingress-php.md), for an application that runs PHP.
 
+Django, Laravel and WordPress have no pack. Their optional rules, and what the filter does not do for them, are in [ingress-frameworks.md](ingress-frameworks.md).
+
 ## Commands
 
 - `podup config` prints the policy text the filter reads: the header, the pack in force with its version and digest, the identity, the listener, the upstream, the rules of the pack and the rules of the operator.

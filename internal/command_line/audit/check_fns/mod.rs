@@ -11,6 +11,7 @@ use super::{Finding, Severity};
 
 mod confinement;
 mod dev_server;
+mod frameworks;
 mod host_escape;
 mod image;
 mod limits;
@@ -19,12 +20,15 @@ mod namespaces;
 mod network;
 mod nextjs;
 mod overrides;
+mod package_json;
 mod ports;
 mod private_ports;
 mod privileges;
 mod profile;
 mod root_filesystem;
 mod secrets;
+mod telemetry;
+mod telemetry_table;
 
 pub use confinement::{
 	check_custom_confinement_profile, check_custom_selinux_label, check_unmasked_system_paths,
@@ -32,6 +36,7 @@ pub use confinement::{
 pub use dev_server::{
 	check_dev_script_unknown, check_dev_server_on_loopback, check_dev_server_published,
 };
+pub use frameworks::check_framework_without_ingress_filter;
 pub use host_escape::{
 	check_bind_outside_project, check_device_cgroup_rule, check_host_device,
 	check_sensitive_host_source, check_unconfined_security_opt,
@@ -55,6 +60,7 @@ pub use privileges::{
 pub use profile::{check_profile_no_healthcheck, check_profile_no_user};
 pub use root_filesystem::check_writable_root;
 pub use secrets::{check_secret_in_environment, segments};
+pub use telemetry::check_telemetry_enabled;
 
 /// Construct one [`Finding`]. Private to this module so callers always go
 /// through `run_checks`, and so the field-name ordering (service, check,
