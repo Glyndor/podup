@@ -31,16 +31,20 @@ fn payload(len: usize) -> Vec<u8> {
 		.collect()
 }
 
+/// The project of one test: a single `app` service, taken down with
+/// `down -v` when the test ends, however it ends. The run's default network
+/// is `<project>_default`, which `run --rm` does not remove.
+fn piped_guard(tag: &str) -> DownGuard {
+	DownGuard::new(tag, &format!("services:\n  app:\n    image: {IMAGE}\n"))
+}
+
 /// Run `podup -f <compose> -p <project> <args>` with `input` on its standard
 /// input, or with no input at all when `input` is `None`.
-fn run_podup(project: &str, dir: &tempfile::TempDir, args: &[&str], input: Option<Vec<u8>>) -> Ran {
-	let compose = dir.path().join("compose.yaml");
-	std::fs::write(&compose, format!("services:\n  app:\n    image: {IMAGE}\n"))
-		.expect("write the compose file");
+fn run_podup(down: &DownGuard, args: &[&str], input: Option<Vec<u8>>) -> Ran {
 	let mut child = Command::new(env!("CARGO_BIN_EXE_podup"))
-		.args(["-f", compose.to_str().unwrap(), "-p", project])
+		.args(["-f", down.compose_path(), "-p", down.name()])
 		.args(args)
-		.current_dir(dir.path())
+		.current_dir(down.dir())
 		.stdin(if input.is_some() {
 			Stdio::piped()
 		} else {
@@ -119,12 +123,11 @@ async fn zero_bytes_of_input_end_the_command_with_no_output() {
 		Some(d) => d,
 		None => return,
 	};
-	let project = proj("pipe-zero");
-	let dir = tempfile::tempdir().unwrap();
+	let down = piped_guard("pipe-zero");
+	let project = down.name().to_string();
 
 	let ran = run_podup(
-		&project,
-		&dir,
+		&down,
 		&["run", "--rm", "-i", "-T", "app", "wc", "-c"],
 		Some(Vec::new()),
 	);
@@ -145,12 +148,11 @@ async fn one_line_of_input_reaches_the_command() {
 		Some(d) => d,
 		None => return,
 	};
-	let project = proj("pipe-line");
-	let dir = tempfile::tempdir().unwrap();
+	let down = piped_guard("pipe-line");
+	let project = down.name().to_string();
 
 	let ran = run_podup(
-		&project,
-		&dir,
+		&down,
 		&["run", "--rm", "-i", "-T", "app", "cat"],
 		Some(b"hello\n".to_vec()),
 	);
@@ -171,13 +173,12 @@ async fn five_megabytes_of_input_come_back_unchanged() {
 		Some(d) => d,
 		None => return,
 	};
-	let project = proj("pipe-five");
-	let dir = tempfile::tempdir().unwrap();
+	let down = piped_guard("pipe-five");
+	let project = down.name().to_string();
 	let input = payload(5 * 1024 * 1024);
 
 	let ran = run_podup(
-		&project,
-		&dir,
+		&down,
 		&["run", "--rm", "-i", "-T", "app", "cat"],
 		Some(input.clone()),
 	);
@@ -203,14 +204,13 @@ async fn head_of_five_megabytes_ends_at_once() {
 		Some(d) => d,
 		None => return,
 	};
-	let project = proj("pipe-head");
-	let dir = tempfile::tempdir().unwrap();
+	let down = piped_guard("pipe-head");
+	let project = down.name().to_string();
 	let input = payload(5 * 1024 * 1024);
 	let first_line = input[..=input.iter().position(|b| *b == b'\n').unwrap()].to_vec();
 
 	let ran = run_podup(
-		&project,
-		&dir,
+		&down,
 		&["run", "--rm", "-i", "-T", "app", "head", "-1"],
 		Some(input),
 	);
@@ -236,12 +236,11 @@ async fn the_exit_code_of_the_command_is_the_status_of_podup() {
 		Some(d) => d,
 		None => return,
 	};
-	let project = proj("pipe-exit");
-	let dir = tempfile::tempdir().unwrap();
+	let down = piped_guard("pipe-exit");
+	let project = down.name().to_string();
 
 	let ran = run_podup(
-		&project,
-		&dir,
+		&down,
 		&[
 			"run",
 			"--rm",
@@ -270,12 +269,11 @@ async fn stdout_and_stderr_arrive_on_their_own_channels() {
 		Some(d) => d,
 		None => return,
 	};
-	let project = proj("pipe-split");
-	let dir = tempfile::tempdir().unwrap();
+	let down = piped_guard("pipe-split");
+	let project = down.name().to_string();
 
 	let ran = run_podup(
-		&project,
-		&dir,
+		&down,
 		&[
 			"run",
 			"--rm",
@@ -311,12 +309,11 @@ async fn run_detached_with_i_still_attaches_nothing() {
 		Some(d) => d,
 		None => return,
 	};
-	let project = proj("pipe-detach");
-	let dir = tempfile::tempdir().unwrap();
+	let down = piped_guard("pipe-detach");
+	let project = down.name().to_string();
 
 	let ran = run_podup(
-		&project,
-		&dir,
+		&down,
 		&["run", "-d", "-i", "-T", "app", "sh", "-c", "sleep 30"],
 		Some(b"x\n".to_vec()),
 	);
@@ -343,12 +340,11 @@ async fn without_i_the_input_is_not_sent_and_the_run_ends_at_once() {
 		Some(d) => d,
 		None => return,
 	};
-	let project = proj("pipe-noi");
-	let dir = tempfile::tempdir().unwrap();
+	let down = piped_guard("pipe-noi");
+	let project = down.name().to_string();
 
 	let ran = run_podup(
-		&project,
-		&dir,
+		&down,
 		&["run", "--rm", "-T", "app", "cat"],
 		Some(b"ignored\n".to_vec()),
 	);
