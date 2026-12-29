@@ -9,12 +9,16 @@
 //! that missed output is often all the output there was. `exec` does not have
 //! this problem (the container is already up) which is why it can attach and
 //! start in a single call and this cannot.
+//!
+//! The attach, the start and the wait for the exit code are shared with the
+//! piped path in `piped.rs`, which differs only in how the output is handed on.
 
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 
 use crate::error::{ComposeError, Result};
+use crate::libpod::client::Hijacked;
 use crate::libpod::{urlencoded, API_PREFIX};
 
 /// Upper bound on the kernel-buffer drain when `start` refuses the container.
@@ -33,10 +37,32 @@ impl crate::engine::Engine {
 		&self,
 		container_name: &str,
 	) -> Result<i64> {
-		// stdin=1 so keystrokes reach the command; stream=1 keeps the connection
-		// open both ways. With a TTY the stream is raw, with no 8-byte frame headers,
-		// because the pty merges stdout and stderr, which is also why an
-		// interactive run cannot separate them, exactly as `podman run -it`.
+		let hijacked = self.attach_and_start(container_name).await?;
+
+		// Raw mode only once the container is known to have started; entering it
+		// before would leave the caller's terminal unusable behind a failed start.
+		self.pump_terminal(
+			hijacked,
+			&format!("containers/{}", urlencoded(container_name)),
+		)
+		.await?;
+
+		// The stream ending means the command finished; ask for its status.
+		self.wait_for_exit(container_name).await
+	}
+
+	/// Open the attach stream of a created container, then start it. The stream
+	/// is opened first so no output is missed. On a refused start the stream is
+	/// drained and the start error is returned.
+	pub(in crate::backends::engine::lifecycle) async fn attach_and_start(
+		&self,
+		container_name: &str,
+	) -> Result<Hijacked> {
+		// stdin=1 so the caller's input reaches the command; stream=1 keeps the
+		// connection open both ways. With a TTY the stream is raw, with no 8-byte
+		// frame headers, because the pty merges stdout and stderr, which is also why
+		// an interactive run cannot separate them, exactly as `podman run -it`.
+		// Without a TTY the stream is framed and carries the two channels apart.
 		let attach_path = format!(
 			"{API_PREFIX}/containers/{}/attach?stream=1&stdin=1&stdout=1&stderr=1",
 			urlencoded(container_name),
@@ -64,16 +90,14 @@ impl crate::engine::Engine {
 			drain_hijacked(hijacked).await;
 			return Err(ComposeError::Podman(e));
 		}
+		Ok(hijacked)
+	}
 
-		// Raw mode only once the container is known to have started; entering it
-		// before would leave the caller's terminal unusable behind a failed start.
-		self.pump_terminal(
-			hijacked,
-			&format!("containers/{}", urlencoded(container_name)),
-		)
-		.await?;
-
-		// The stream ending means the command finished; ask for its status.
+	/// Ask the daemon for the exit code of a container whose output has ended.
+	pub(in crate::backends::engine::lifecycle) async fn wait_for_exit(
+		&self,
+		container_name: &str,
+	) -> Result<i64> {
 		let wait_path = format!(
 			"{API_PREFIX}/containers/{}/wait?condition=stopped",
 			urlencoded(container_name),
@@ -89,13 +113,13 @@ impl crate::engine::Engine {
 /// until the peer closes it, bounded by [`START_FAILURE_DRAIN_BUDGET`] so a
 /// wedged peer cannot pin the caller.
 ///
-/// Used on the `start` failure path of [`Engine::run_attached`]: the success
+/// Used on the `start` failure path of [`Engine::attach_and_start`]: the success
 /// path drains the same buffer through `pump_terminal` while it pumps bytes
 /// to the caller's terminal, and the failure path must not enter raw mode or
 /// read from stdin (that is the whole reason `pump_terminal` is gated on a
 /// successful start) so this is the bounded-read variant that drops the
 /// bytes on the floor.
-async fn drain_hijacked(hijacked: crate::libpod::client::Hijacked) {
+async fn drain_hijacked(hijacked: Hijacked) {
 	let mut stream = hijacked.stream;
 	let drain = async {
 		let mut sink = [0u8; 8 * 1024];

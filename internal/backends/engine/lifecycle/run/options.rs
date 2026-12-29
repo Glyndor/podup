@@ -73,7 +73,7 @@ pub struct RunOverrides {
 	pub volumes: Vec<String>,
 	/// Extra published ports in compose short form (`-p/--publish`).
 	pub publish: Vec<String>,
-	/// Keep STDIN open on the container (`-i/--interactive`).
+	/// Keep STDIN open and attach it to the command (`-i/--interactive`).
 	pub interactive: bool,
 	/// Do not start `depends_on` services before the run (`--no-deps`).
 	pub no_deps: bool,

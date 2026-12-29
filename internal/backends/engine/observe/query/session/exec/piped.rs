@@ -41,7 +41,7 @@ async fn write_frame<W: AsyncWrite + Unpin>(sink: &mut W, bytes: &[u8]) -> std::
 /// The output is demultiplexed here and the payload bytes are handed to the
 /// caller untouched: a command that writes a compressed archive to stdout
 /// gets that archive, not a transcription of it.
-pub(super) async fn pump_piped<S, I, O, E>(
+pub(in crate::backends::engine) async fn pump_piped<S, I, O, E>(
 	session: S,
 	mut stdin: I,
 	mut stdout: O,
@@ -67,14 +67,14 @@ where
 				Ok(n) => {
 					if session_write.write_all(&to_session[..n]).await.is_err() {
 						// A command may finish without consuming all its input.
-						tracing::debug!("exec: the command stopped reading its stdin");
+						tracing::debug!("the command stopped reading its stdin");
 						break;
 					}
 				}
 				Err(_) => {
 					// The caller's stdin is over either way; half-close the session
 					// so the command sees the end of its input instead of waiting.
-					tracing::debug!("exec: reading the caller's stdin failed");
+					tracing::debug!("reading the caller's stdin failed");
 					let _ = session_write.shutdown().await;
 					break;
 				}
