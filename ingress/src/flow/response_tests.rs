@@ -1,4 +1,5 @@
 use super::*;
+use crate::flow::body::copy_chunked;
 
 fn run(bytes: &str, upgrading: &[&str]) -> Result<Option<ResponseHead>, Bad> {
 	let upgrading: Vec<String> = upgrading.iter().map(|p| p.to_string()).collect();
@@ -178,4 +179,85 @@ fn a_head_of_exactly_the_maximum_length_is_accepted_and_one_byte_less_is_refused
 	let head = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
 	assert!(parse(head, Some(head.len()), &[]).unwrap().is_some());
 	assert_eq!(parse(head, Some(head.len() - 1), &[]), Err(Bad));
+}
+
+#[test]
+fn the_software_names_are_dropped_from_the_final_answer() {
+	let head = "HTTP/1.1 200 OK\r\nServer: nginx/1.30.6\r\nX-Powered-By: Next.js\r\nx-powered-by: again\r\nX-Server-Timing: cpu;dur=1\r\nX-Runtime:  0.02 \r\nSERVER: twice\r\nX-LiteSpeed-Cache: hit\r\nContent-Length: 2\r\nX_Generator: Drupal 9\r\n\r\n";
+	let got = run(&format!("{head}ok"), &[]).unwrap().unwrap();
+	assert_eq!(
+		got.bytes,
+		b"HTTP/1.1 200 OK\r\nX-Server-Timing: cpu;dur=1\r\nContent-Length: 2\r\nConnection: close\r\n\r\n".to_vec()
+	);
+	assert_eq!((got.length, got.consumed), (Some(2), head.len()));
+}
+
+#[test]
+fn a_software_name_is_dropped_when_it_is_first_last_or_alone() {
+	let kept = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
+	let first = run(
+		"HTTP/1.1 200 OK\r\nServer: a\r\nContent-Length: 0\r\n\r\n",
+		&[],
+	);
+	assert_eq!(first.unwrap().unwrap().bytes, kept);
+	let last = run(
+		"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Runtime: 1\r\n\r\n",
+		&[],
+	);
+	assert_eq!(last.unwrap().unwrap().bytes, kept);
+	let only = run("HTTP/1.1 200 OK\r\nX-Generator: x\r\n\r\n", &[]);
+	assert_eq!(
+		only.unwrap().unwrap().bytes,
+		b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec()
+	);
+}
+
+#[test]
+fn the_software_names_are_dropped_from_an_interim_and_the_final_answer() {
+	let bytes = "HTTP/1.1 100 Continue\r\nServer: x\r\n\r\nHTTP/1.1 200 OK\r\nServer: y\r\nContent-Length: 0\r\n\r\n";
+	let got = run(bytes, &[]).unwrap().unwrap();
+	assert_eq!(
+		got.bytes,
+		b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+	);
+	assert_eq!(got.consumed, bytes.len());
+}
+
+#[test]
+fn a_switch_drops_the_software_names_and_keeps_the_upgrade() {
+	let bytes = "HTTP/1.1 101 Switching Protocols\r\nServer: nginx\r\nUpgrade: websocket\r\nX-Powered-By: x\r\nConnection: Upgrade\r\n\r\n";
+	let got = run(bytes, &["websocket"]).unwrap().unwrap();
+	assert!(got.switching);
+	assert_eq!(
+		got.bytes,
+		b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: upgrade\r\n\r\n"
+			.to_vec()
+	);
+}
+
+#[test]
+fn a_software_name_counts_toward_the_head_limit() {
+	let head = b"HTTP/1.1 200 OK\r\nServer: nginx/1.30.6\r\nContent-Length: 0\r\n\r\n";
+	assert!(parse(head, Some(head.len()), &[]).unwrap().is_some());
+	assert_eq!(parse(head, Some(head.len() - 1), &[]), Err(Bad));
+}
+
+#[tokio::test]
+async fn a_streamed_chunked_answer_keeps_its_body_byte_for_byte() {
+	let head = "HTTP/1.1 200 OK\r\nServer: nginx\r\nTransfer-Encoding: chunked\r\n\r\n";
+	let body = "4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
+	let bytes = format!("{head}{body}");
+	let got = run(&bytes, &[]).unwrap().unwrap();
+	assert_eq!(
+		got.bytes,
+		b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec()
+	);
+	assert_eq!((got.length, got.consumed), (None, head.len()));
+	let mut from: &[u8] = &[];
+	let mut out = Vec::new();
+	let rest = bytes.as_bytes().get(got.consumed..).unwrap_or_default();
+	copy_chunked(&mut from, &mut out, rest, None, None, None, None)
+		.await
+		.unwrap();
+	assert_eq!(out, body.as_bytes());
 }

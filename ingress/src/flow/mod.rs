@@ -5,3 +5,4 @@ pub mod clients;
 pub mod event;
 pub mod gate;
 pub mod response;
+pub mod revealing;
