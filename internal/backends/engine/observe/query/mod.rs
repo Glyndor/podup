@@ -18,6 +18,7 @@ pub(crate) use bound::{absolute_bound, absolute_since};
 use listing::inspect;
 use listing::ps;
 use session::exec;
+pub(in crate::backends::engine) use session::exec::pump_piped;
 pub(crate) use session::terminal;
 
 #[cfg(test)]

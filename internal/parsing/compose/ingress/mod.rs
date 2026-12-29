@@ -457,6 +457,10 @@ mod owner_names_tests;
 mod pack_docs_tests;
 
 #[cfg(test)]
+#[path = "framework_docs_tests.rs"]
+mod framework_docs_tests;
+
+#[cfg(test)]
 #[path = "reload_case_tests.rs"]
 mod reload_case_tests;
 

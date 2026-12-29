@@ -33,7 +33,10 @@ pub(super) fn acquire(target: &Path) -> crate::Result<File> {
 		options.share_mode(0);
 	}
 	let file = options.open(&path).map_err(|e| {
-		ComposeError::Update(format!("cannot open update lock {}: {e}", path.display()))
+		ComposeError::Update(format!(
+			"cannot open update lock {}: {e}",
+			crate::update::shown_text(&path)
+		))
 	})?;
 	// A root run creates the sidecar as root; hand it to the owner of the target
 	// so that owner can take the lock on the next run.
@@ -43,7 +46,7 @@ pub(super) fn acquire(target: &Path) -> crate::Result<File> {
 	try_lock(&file).map_err(|e| {
 		ComposeError::Update(format!(
 			"cannot acquire update lock {} (another update may be running): {e}",
-			path.display()
+			crate::update::shown_text(&path)
 		))
 	})?;
 	Ok(file)

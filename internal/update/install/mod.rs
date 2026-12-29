@@ -56,7 +56,7 @@ pub fn install_binary(
 	let target = std::fs::canonicalize(&exe).map_err(|e| {
 		ComposeError::Update(format!(
 			"cannot resolve the real path of {}: {e}",
-			exe.display()
+			crate::update::shown_text(&exe)
 		))
 	})?;
 	install_verified_at(
@@ -143,7 +143,7 @@ pub fn install_at(target: &Path, new_bytes: &[u8]) -> crate::Result<()> {
 	let dir = target.parent().ok_or_else(|| {
 		ComposeError::Update(format!(
 			"target {} has no parent directory",
-			target.display()
+			crate::update::shown_text(target)
 		))
 	})?;
 

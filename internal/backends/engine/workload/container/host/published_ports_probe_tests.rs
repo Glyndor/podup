@@ -1,4 +1,4 @@
-use super::tests::{no_claims, parsed};
+use super::tests::{is_bound, no_claims, on_free_port, parsed, refused_pick, Attempt};
 use super::*;
 
 fn v4(a: Ipv4Addr) -> IpAddr {
@@ -85,20 +85,34 @@ async fn a_port_held_only_on_the_ipv6_loopback_is_not_chosen() {
 		eprintln!("skipped: this machine has no IPv6 loopback to hold a port on");
 		return;
 	}
-	let held = tokio::net::TcpListener::bind(SocketAddr::new(v6(Ipv6Addr::LOCALHOST), 0))
+	on_free_port(|first| async move {
+		let Ok(_held) =
+			tokio::net::TcpListener::bind(SocketAddr::new(v6(Ipv6Addr::LOCALHOST), first)).await
+		else {
+			return Attempt::TakenMeanwhile;
+		};
+		let ports = parsed(&format!("{first}-{}:80", first + 1));
+		let chosen = match choose_range_ports(
+			&no_claims(),
+			"proj-web-1",
+			ports,
+			&[],
+			&std::collections::HashSet::new(),
+		)
 		.await
-		.expect("a port on [::1]");
-	let first = held.local_addr().unwrap().port();
-	let ports = parsed(&format!("{first}-{}:80", first + 1));
-	let chosen = choose_range_ports(
-		&no_claims(),
-		"proj-web-1",
-		ports,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_eq!(chosen[0].host_port, Some(first + 1), "{chosen:?}");
-	drop(held);
+		{
+			Ok(chosen) => chosen,
+			Err(error) => {
+				return refused_pick(error, first..=first + 1, &[first + 1], 1).await;
+			}
+		};
+		if chosen[0].host_port == Some(first + 1) {
+			return Attempt::Held;
+		}
+		if is_bound(first + 1).await {
+			return Attempt::TakenMeanwhile;
+		}
+		Attempt::Wrong(format!("{chosen:?}"))
+	})
+	.await;
 }

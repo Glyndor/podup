@@ -218,3 +218,35 @@ fn write_temp_lands_the_bytes_at_tmp_over_a_leftover_on_windows() {
 		"the verified bytes must land at tmp, not the leftover"
 	);
 }
+
+#[test]
+fn a_rename_error_names_the_target_by_its_plain_path() {
+	let target = Path::new(r"\\?\C:\Program Files\podup\podup.exe");
+	for error in [
+		std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+		std::io::Error::other("disk gone"),
+	] {
+		let text = rename_error(error, target).to_string();
+		assert!(text.contains(r"C:\Program Files\podup\podup.exe"), "{text}");
+		assert!(!text.contains(r"\\?\"), "{text}");
+	}
+}
+
+/// Windows only: the open of the temp file is the step that names a path, and
+/// a verbatim path cannot be opened on Unix without creating a file named with
+/// backslashes in the working directory. The directory does not exist, so the
+/// open fails and nothing is created.
+#[cfg(windows)]
+#[test]
+fn a_failed_temp_write_names_the_temp_path_by_its_plain_form() {
+	let tmp = Path::new(r"\\?\C:\podup-no-such-dir\podup.exe.new");
+	let target = Path::new(r"\\?\C:\Program Files\podup\podup.exe");
+	let text = write_temp(tmp, b"new", target)
+		.expect_err("a temp file in a missing directory cannot be written")
+		.to_string();
+	assert!(
+		text.contains(r"C:\podup-no-such-dir\podup.exe.new"),
+		"{text}"
+	);
+	assert!(!text.contains(r"\\?\"), "{text}");
+}

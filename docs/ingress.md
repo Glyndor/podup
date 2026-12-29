@@ -130,6 +130,8 @@ The rest is yours. Each setting below starts at the value given in [the settings
 - Rules: `deny`, `strip`, `allow-method`, `script` and `set`. Rule ids are lowercase words with dots and dashes. The prefixes `core.`, `limit.`, `host.`, `upgrade.`, `log.` and `upstream.` are reserved.
 - Pack rules: `except ID REASON` turns off one rule of the pack, with a reason of up to 200 bytes. An `except` that names a rule the policy does not hold is refused. For example: `except base.source-map the source map is public`. The baseline pack refuses a path with two slashes, an encoded separator, `.git` and `.env`, among others; its rules are in [the baseline pack](../ingress/packs/baseline/1.0.0/rules.policy).
 
+The filter always removes the response headers that name the software behind the service: `Server`, `X-Powered-By`, `X-AspNet-Version`, `X-AspNetMvc-Version`, `X-Generator`, `X-Runtime`, `X-Powered-CMS`, `X-Redirect-By`, `X-Drupal-Cache`, `X-Drupal-Dynamic-Cache` and every `X-LiteSpeed-*` header. The names are compared without regard to case, repeated lines are removed too, and no policy line, `except` or compose key turns this off. It hides the names; it does not fix anything. Updating the framework or the server is still what matters.
+
 ## Allow a WebSocket
 
 Add a line that names the protocol and the path:
@@ -247,6 +249,8 @@ A pack for a framework extends the baseline. Each pack has its own page, which s
 
 - [nextjs](ingress-nextjs.md), for an application that runs on Next.js.
 - [php](ingress-php.md), for an application that runs PHP.
+
+Django, Laravel and WordPress have no pack. Their optional rules, and what the filter does not do for them, are in [ingress-frameworks.md](ingress-frameworks.md).
 
 ## Commands
 

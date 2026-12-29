@@ -11,6 +11,8 @@ mod environment;
 mod init_service;
 pub(super) mod options;
 mod overrides;
+mod piped;
+mod settle;
 
 use completion::finish_run;
 use environment::merge_run_environment;

@@ -44,9 +44,10 @@ pub(crate) struct RunArgs {
 	/// Publish an extra port (HOST:CONTAINER[/PROTO]); repeatable.
 	#[arg(short = 'p', long = "publish")]
 	pub(crate) publish: Vec<String>,
-	/// Keep the container's STDIN open (sets `stdin_open`). Whether a live
-	/// terminal is attached is decided by stdin and stdout both being
-	/// terminals, and by `-T`, not by this flag.
+	/// Keep STDIN open and attach it to the command. With a terminal on both
+	/// stdin and stdout the command gets a live terminal. Otherwise the
+	/// standard input is forwarded to the command and closed when it ends.
+	/// Without this flag the standard input is not sent to the command.
 	#[arg(short, long)]
 	pub(crate) interactive: bool,
 	/// Disable pseudo-TTY allocation. `run` allocates one when stdin and

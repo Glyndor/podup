@@ -43,13 +43,14 @@ pub(in super::super) fn parse_included_file(
 				crate::error::sanitize_name(&p)
 			)),
 			ComposeError::Parse(yaml_err) => {
+				let reason = crate::error::reason_suffix(&yaml_err);
 				let msg = match yaml_err.location() {
 					Some(loc) => format!(
-						"failed to parse included compose file '{display}' at line {}, column {}",
+						"failed to parse included compose file '{display}' at line {}, column {}{reason}",
 						loc.line(),
 						loc.column()
 					),
-					None => format!("failed to parse included compose file '{display}'"),
+					None => format!("failed to parse included compose file '{display}'{reason}"),
 				};
 				ComposeError::Include(msg)
 			}

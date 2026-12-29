@@ -298,7 +298,7 @@ fn shown_path_is_the_canonical_path_in_plain_form() {
 /// Production files that keep a direct `canonicalize` on purpose. Each one reads
 /// or compares a path on disk, or keys a cache, and never shows or stores the
 /// result; a path that is shown, stored or sent goes through `shown_path`.
-const DIRECT_CANONICALIZE: [&str; 17] = [
+const DIRECT_CANONICALIZE: [&str; 16] = [
 	"backends/engine/host_files/copy/extract/destination.rs",
 	"backends/engine/host_files/copy/pack/archive.rs",
 	"backends/engine/host_files/copy/pack/linked_dir.rs",
@@ -314,8 +314,9 @@ const DIRECT_CANONICALIZE: [&str; 17] = [
 	"parsing/compose/merging/include.rs",
 	"parsing/compose/project_name.rs",
 	"parsing/substitute/file_values.rs",
+	// Replaces the running binary through its real path, which is never shown.
+	// The error that names it goes through shown_text.
 	"update/install/mod.rs",
-	"update/pkg.rs",
 ];
 
 #[test]

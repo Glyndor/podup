@@ -85,6 +85,8 @@ mod port_query;
 mod remove_orphans;
 #[path = "engine_integration/workload/run/run_oneshot.rs"]
 mod run_oneshot;
+#[path = "engine_integration/workload/run/run_piped_live.rs"]
+mod run_piped_live;
 #[path = "engine_integration/workload/scaling/scaled_replicas.rs"]
 mod scaled_replicas;
 #[path = "engine_integration/observe/inspect/top_images.rs"]
