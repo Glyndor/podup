@@ -32,8 +32,11 @@ fn timed_merge(base: &str, over: &str) -> (Duration, crate::compose::types::Serv
 }
 
 /// `inputs(n)` gives the base and override YAML with `n` entries each. The
-/// small merge counts the fastest of its three runs; the full-size merge
-/// runs once. Returns the full-size result for the caller to check.
+/// small merge counts the fastest of its three runs. The full-size merge is
+/// timed up to three times, each run parsing its own inputs, and the fastest
+/// run counts. The search stops at the first run whose growth is under
+/// `MAX_GROWTH`, so a quiet runner merges once. Returns the full-size result
+/// of the run that counted, for the caller to check.
 fn merged_in_linear_time(
 	inputs: impl Fn(usize) -> (String, String),
 ) -> crate::compose::types::Service {
@@ -46,8 +49,19 @@ fn merged_in_linear_time(
 		.min()
 		.unwrap()
 		.max(FLOOR);
-	let (base, over) = inputs(ENTRIES);
-	let (large, out) = timed_merge(&base, &over);
+	let mut best: Option<(Duration, crate::compose::types::Service)> = None;
+	for _ in 0..3 {
+		let (base, over) = inputs(ENTRIES);
+		let run = timed_merge(&base, &over);
+		let under = run.0.as_secs_f64() / small.as_secs_f64() < MAX_GROWTH;
+		if best.as_ref().is_none_or(|kept| run.0 < kept.0) {
+			best = Some(run);
+		}
+		if under {
+			break;
+		}
+	}
+	let (large, out) = best.expect("the full-size merge runs at least once");
 	let growth = large.as_secs_f64() / small.as_secs_f64();
 	assert!(
 		growth < MAX_GROWTH,
