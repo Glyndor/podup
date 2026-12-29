@@ -463,7 +463,7 @@ fn the_script_stops_on_error_quotes_every_argument_and_ends_every_option_list() 
 	let rest = rest.replace("$((0$m))", "").replace("$((0$4))", "");
 	let bytes = rest.as_bytes();
 	for (at, _) in rest.match_indices('$') {
-		if matches!(bytes.get(at + 1), Some(b'1' | b'2' | b'3' | b'4')) {
+		if matches!(bytes.get(at + 1), Some(b'1'..=b'4')) {
 			assert!(
 				at > 0 && matches!(bytes[at - 1], b'"' | b'=') && bytes.get(at + 2) == Some(&b'"'),
 				"an unquoted parameter at in"

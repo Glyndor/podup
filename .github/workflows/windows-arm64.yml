@@ -74,7 +74,7 @@ jobs:
           # Keep in step with the build job of reusable-release-build.yml and its `toolchain`
           # default. pin-watch.yml reads the nine sites that write this number
           # and reports them disagreeing.
-          RUST_TOOLCHAIN: "1.100"
+          RUST_TOOLCHAIN: "1.101"
         run: |
           set -euo pipefail
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
