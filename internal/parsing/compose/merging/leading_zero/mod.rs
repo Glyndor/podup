@@ -518,13 +518,10 @@ impl Raw<'_> {
 }
 
 #[cfg(test)]
-#[path = "leading_zero_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "leading_zero_more_tests.rs"]
 mod more_tests;
 
 #[cfg(test)]
-#[path = "leading_zero_cost_tests.rs"]
 mod cost_tests;
