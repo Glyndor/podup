@@ -33,7 +33,7 @@ pub(crate) fn move_target_aside(target: &Path) -> crate::Result<PathBuf> {
 	if backup == *target {
 		return Err(ComposeError::Update(format!(
 			"refusing to clobber the target with a sibling of the same path: {}",
-			backup.display()
+			crate::update::shown_text(&backup)
 		)));
 	}
 	if !target.exists() {
@@ -44,15 +44,15 @@ pub(crate) fn move_target_aside(target: &Path) -> crate::Result<PathBuf> {
 			std::fs::rename(&backup, target).map_err(|e| {
 				ComposeError::Update(format!(
 					"cannot put the previous binary back ({} -> {}): {e}",
-					backup.display(),
-					target.display()
+					crate::update::shown_text(&backup),
+					crate::update::shown_text(target)
 				))
 			})?;
 			std::fs::hard_link(target, &backup).map_err(|e| {
 				ComposeError::Update(format!(
 					"cannot keep a rollback copy of the previous binary ({} -> {}): {e}",
-					target.display(),
-					backup.display()
+					crate::update::shown_text(target),
+					crate::update::shown_text(&backup)
 				))
 			})?;
 		}
@@ -66,7 +66,7 @@ pub(crate) fn move_target_aside(target: &Path) -> crate::Result<PathBuf> {
 		if e.kind() != std::io::ErrorKind::NotFound {
 			return Err(ComposeError::Update(format!(
 				"cannot remove stale backup {}: {e}",
-				backup.display()
+				crate::update::shown_text(&backup)
 			)));
 		}
 	}
@@ -75,8 +75,8 @@ pub(crate) fn move_target_aside(target: &Path) -> crate::Result<PathBuf> {
 		std::fs::rename(target, &backup).map_err(|e| {
 			ComposeError::Update(format!(
 				"cannot move the current binary aside before the swap ({} -> {}): {e}",
-				target.display(),
-				backup.display()
+				crate::update::shown_text(&target),
+				crate::update::shown_text(&backup)
 			))
 		})?;
 	}
@@ -93,8 +93,8 @@ pub(crate) fn move_target_aside(target: &Path) -> crate::Result<PathBuf> {
 			std::fs::rename(target, &backup).map_err(|e| {
 				ComposeError::Update(format!(
 					"cannot move the current binary aside before the swap ({} -> {}): {e}",
-					target.display(),
-					backup.display()
+					crate::update::shown_text(target),
+					crate::update::shown_text(&backup)
 				))
 			})?;
 		}
@@ -120,7 +120,7 @@ pub(crate) fn restore_from_backup(target: &Path, backup: &Path) -> crate::Result
 			std::fs::remove_file(backup).map_err(|e| {
 				ComposeError::Update(format!(
 					"failed to remove the unused backup {}: {e}",
-					backup.display()
+					crate::update::shown_text(backup)
 				))
 			})?;
 			return Ok(());
@@ -129,7 +129,7 @@ pub(crate) fn restore_from_backup(target: &Path, backup: &Path) -> crate::Result
 	std::fs::rename(backup, target).map_err(|e| {
 		ComposeError::Update(format!(
 			"failed to roll back to the previous binary from {}: {e}",
-			backup.display()
+			crate::update::shown_text(backup)
 		))
 	})
 }

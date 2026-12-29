@@ -11,3 +11,6 @@ mod project_name;
 
 #[path = "compose_interpolation/review_tests.rs"]
 mod review_tests;
+
+#[path = "compose_interpolation/bom_config.rs"]
+mod bom_config;

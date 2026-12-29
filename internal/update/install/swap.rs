@@ -36,7 +36,10 @@ pub(crate) fn write_temp(tmp: &Path, new_bytes: &[u8], target: &Path) -> crate::
 			.mode(0o600)
 			.open(tmp)
 			.map_err(|e| {
-				ComposeError::Update(format!("cannot write update to {}: {e}", tmp.display()))
+				ComposeError::Update(format!(
+					"cannot write update to {}: {e}",
+					crate::update::shown_text(tmp)
+				))
 			})?
 	};
 	#[cfg(windows)]
@@ -64,12 +67,18 @@ pub(crate) fn write_temp(tmp: &Path, new_bytes: &[u8], target: &Path) -> crate::
 			.custom_flags(0x0020_0000)
 			.open(tmp)
 			.map_err(|e| {
-				ComposeError::Update(format!("cannot write update to {}: {e}", tmp.display()))
+				ComposeError::Update(format!(
+					"cannot write update to {}: {e}",
+					crate::update::shown_text(tmp)
+				))
 			})?
 	};
 	#[cfg(not(any(unix, windows)))]
 	let mut f = std::fs::File::create(tmp).map_err(|e| {
-		ComposeError::Update(format!("cannot write update to {}: {e}", tmp.display()))
+		ComposeError::Update(format!(
+			"cannot write update to {}: {e}",
+			crate::update::shown_text(tmp)
+		))
 	})?;
 	f.write_all(new_bytes).map_err(ComposeError::Io)?;
 	f.flush().map_err(ComposeError::Io)?;
@@ -211,12 +220,12 @@ pub(crate) fn rename_error(e: std::io::Error, target: &Path) -> ComposeError {
 		ComposeError::Update(format!(
 			"permission denied writing {}; re-run with elevated privileges \
 			 (e.g. sudo) or set a writable install location",
-			target.display()
+			crate::update::shown_text(target)
 		))
 	} else {
 		ComposeError::Update(format!(
 			"failed to install update to {}: {e}",
-			target.display()
+			crate::update::shown_text(target)
 		))
 	}
 }
