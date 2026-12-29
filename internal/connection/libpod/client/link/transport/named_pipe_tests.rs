@@ -130,24 +130,22 @@ pub(super) async fn leave_unread<W: tokio::io::AsyncWrite + Unpin>(writer: &mut 
 	}
 }
 
-/// Reads until the other end fails. An empty message before that fails the test:
-/// after a drop the bytes already in the pipe may still arrive, but the empty
-/// message never does.
+/// Reads once and checks that the pipe has ended.
+///
+/// The server's read reports a closed pipe as `Ok(0)`, because mio maps
+/// `ERROR_BROKEN_PIPE` to end of file, so it looks the same as the empty
+/// message. To tell them apart, a test keeps a client handle open and checks
+/// that the read stays pending, and only then calls this.
 #[cfg(windows)]
-pub(super) async fn read_until_broken_pipe(
-	server: &mut tokio::net::windows::named_pipe::NamedPipeServer,
-	step: &str,
-) -> std::io::Result<()> {
+async fn read_closed(server: &mut tokio::net::windows::named_pipe::NamedPipeServer, step: &str) {
 	use tokio::io::AsyncReadExt;
 
-	let mut buf = vec![0u8; 4 << 20];
-	loop {
-		match within(step, server.read(&mut buf)).await {
-			Ok(0) => panic!("{step}: the empty message arrived after a drop"),
-			Ok(_) => {}
-			Err(e) => return Err(e),
-		}
-	}
+	let next = within(step, server.read(&mut [0u8; 1])).await;
+	assert!(
+		matches!(&next, Ok(0))
+			|| matches!(&next, Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe),
+		"{step}: expected the end of the pipe, got {next:?}"
+	);
 }
 
 /// Writes each block through a `PipeStream`, then checks that the shutdown is
@@ -225,14 +223,14 @@ async fn writes_with_a_4_kib_server_out_buffer_arrive_whole_then_the_end() {
 
 /// Starts a drain and drops the stream at once, 200 times, with a server that
 /// never reads and keeps its end open. Each drain thread ends on its own, and
-/// the server then sees the broken pipe after the byte, never an empty message.
-/// Without the repeated cancel, a drop that lands after the drain thread's check
-/// of the flag leaves the flush blocked and the pipe open.
+/// the server then gets the data and the end of the pipe. No `PipeStream` is
+/// involved, so nothing here can write an empty message. Without the repeated
+/// cancel, a drop that lands after the drain thread's check of the flag leaves
+/// the flush blocked and the pipe open.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_drain_dropped_as_it_starts_always_ends() {
 	use super::drain::Drain;
-	use std::io::ErrorKind;
 	use std::sync::atomic::Ordering;
 	use std::time::{Duration, Instant};
 
@@ -261,11 +259,7 @@ async fn a_drain_dropped_as_it_starts_always_ends() {
 			UNREAD,
 			"round {round}"
 		);
-		let next = read_until_broken_pipe(&mut server, "reading after the client is gone").await;
-		assert!(
-			matches!(&next, Err(e) if e.kind() == ErrorKind::BrokenPipe),
-			"round {round}: expected a broken pipe, got {next:?}"
-		);
+		read_closed(&mut server, "reading after the client is gone").await;
 	}
 }
 
@@ -364,13 +358,23 @@ async fn a_write_after_an_abandoned_shutdown_is_refused_and_the_data_arrives() {
 }
 
 /// A stream dropped while it drains sends no empty message: the other end gets
-/// the data, then a broken pipe.
+/// the data, then nothing while the pipe is still open, then its end.
+///
+/// The server reads only after the drop, because a read before it would end the
+/// drain and let the shutdown complete. A second handle to the client end keeps
+/// the pipe open, so that an empty message cannot be confused with the closing
+/// of the pipe (see `read_closed`).
 #[cfg(windows)]
 #[tokio::test]
 async fn a_drop_while_draining_sends_no_end_of_input() {
-	use tokio::io::AsyncWriteExt;
+	use std::os::windows::io::AsHandle;
+	use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 	let (mut server, client) = message_pair().await;
+	let held = client
+		.as_handle()
+		.try_clone_to_owned()
+		.expect("a second handle to the client end");
 	let writer = tokio::spawn(async move {
 		let mut stream = super::PipeStream::new(client);
 		leave_unread(&mut stream).await;
@@ -380,6 +384,9 @@ async fn a_drop_while_draining_sends_no_end_of_input() {
 		}
 		drop(stream);
 	});
+	within("the writer task", writer)
+		.await
+		.expect("writer task");
 
 	assert_eq!(
 		read_bytes(&mut server, UNREAD, "reading the data")
@@ -387,14 +394,10 @@ async fn a_drop_while_draining_sends_no_end_of_input() {
 			.len(),
 		UNREAD
 	);
-	let next = read_until_broken_pipe(&mut server, "reading after the drop").await;
-	assert!(
-		matches!(&next, Err(e) if e.kind() == ErrorKind::BrokenPipe),
-		"after a drop the other end must see a broken pipe, not {next:?}"
-	);
-	within("the writer task", writer)
-		.await
-		.expect("writer task");
+	let stray = tokio::time::timeout(HOLD, server.read(&mut [0u8; 1])).await;
+	assert!(stray.is_err(), "the empty message arrived after a drop");
+	drop(held);
+	read_closed(&mut server, "reading after the pipe is closed").await;
 }
 
 /// One megabyte written to a server that reads late arrives whole and in order,
