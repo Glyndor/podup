@@ -13,6 +13,9 @@ use serde_yaml::limits::Limits;
 use serde_yaml::scanner::ScalarStyle;
 use serde_yaml::Value;
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// How the value at a path is read.
 #[derive(Clone, Copy)]
@@ -50,6 +53,9 @@ const SECTIONS: &[&str] = &["services", "jobs"];
 /// The deepest chain of aliases and merge keys that is followed.
 const MAX_DEPTH: usize = 16;
 
+/// The most mapping entries that are built while merge keys are resolved.
+const MAX_MERGED_ENTRIES: usize = 1_000_000;
+
 /// One step of a path into the document.
 #[derive(Clone)]
 enum Seg {
@@ -68,6 +74,11 @@ struct Found {
 /// differently from its text. Documents that do not parse as a whole are left
 /// to the typed parse, which reports them.
 pub(super) fn refuse_leading_zeros(content: &str, value: &Value) -> Result<()> {
+	refuse_leading_zeros_within(content, value, MAX_MERGED_ENTRIES)
+}
+
+/// `refuse_leading_zeros` with the number of entries it may build.
+fn refuse_leading_zeros_within(content: &str, value: &Value, budget: usize) -> Result<()> {
 	let mut loader = Loader::new(content, Limits::default());
 	let Some(document) = loader.next_document() else {
 		return Ok(());
@@ -75,7 +86,21 @@ pub(super) fn refuse_leading_zeros(content: &str, value: &Value) -> Result<()> {
 	if document.error().is_some() {
 		return Ok(());
 	}
-	let raw = Raw { doc: &document };
+	let raw = Raw {
+		doc: &document,
+		cache: RefCell::default(),
+		left: Cell::new(budget),
+		over: Cell::new(false),
+	};
+	let within_budget = || {
+		if raw.over.get() {
+			Err(ComposeError::Invalid(format!(
+				"the compose file merges too many entries with '<<' to check its numbers (more than {MAX_MERGED_ENTRIES}); use fewer or smaller merge keys"
+			)))
+		} else {
+			Ok(())
+		}
+	};
 	let Some(root) = raw.resolve(0) else {
 		return Ok(());
 	};
@@ -91,6 +116,7 @@ pub(super) fn refuse_leading_zeros(content: &str, value: &Value) -> Result<()> {
 			let mut found = Vec::new();
 			let mut path = vec![Seg::Key((*section).to_string())];
 			raw.collect(section_at, &full, &mut path, &mut found, *check);
+			within_budget()?;
 			for hit in &found {
 				if let Some(message) = check_value(hit, value) {
 					return Err(ComposeError::Invalid(message));
@@ -98,7 +124,7 @@ pub(super) fn refuse_leading_zeros(content: &str, value: &Value) -> Result<()> {
 			}
 		}
 	}
-	Ok(())
+	within_budget()
 }
 
 /// The field paths, relative to a service or a job, and how each is read.
@@ -246,6 +272,23 @@ fn untag(value: &Value) -> &Value {
 /// mapping in order, the first one that holds a key winning.
 struct Raw<'a> {
 	doc: &'a Document,
+	/// The merged entries already built, by mapping node and by the depth it
+	/// was reached at, since the depth limit can cut a result short.
+	cache: RefCell<Cache>,
+	/// How many entries may still be built.
+	left: Cell<usize>,
+	/// Set once an entry did not fit in the budget.
+	over: Cell<bool>,
+}
+
+/// Merged entries by mapping node and depth; `None` for a node that cannot be read.
+type Cache = HashMap<(usize, usize), Option<Rc<Entries>>>;
+
+/// The entries of a merged mapping, in order and by key.
+#[derive(Default)]
+struct Entries {
+	order: Vec<(String, usize)>,
+	by_key: HashMap<String, usize>,
 }
 
 impl Raw<'_> {
@@ -328,29 +371,68 @@ impl Raw<'_> {
 	}
 
 	/// The entries of the mapping at `at` as the merged value has them.
-	fn effective(&self, at: usize, depth: usize) -> Option<Vec<(String, usize)>> {
+	fn effective(&self, at: usize, depth: usize) -> Option<Rc<Entries>> {
 		if depth > MAX_DEPTH {
 			return None;
 		}
-		let mut out = Vec::new();
+		if let Some(cached) = self.cache.borrow().get(&(at, depth)) {
+			return cached.clone();
+		}
+		if self.over.get() {
+			return None;
+		}
+		let built = self.build(at, depth).map(Rc::new);
+		if !self.over.get() {
+			self.cache.borrow_mut().insert((at, depth), built.clone());
+		}
+		built
+	}
+
+	/// Merges the mapping at `at`, giving up when the budget runs out.
+	fn build(&self, at: usize, depth: usize) -> Option<Entries> {
+		let mut out = Entries::default();
 		let mut merged = Vec::new();
 		for (key, value) in self.local(at)? {
 			if key == "<<" {
 				merged.push(value);
 			} else {
-				out.push((key, value));
+				self.push(&mut out, key, value)?;
 			}
 		}
+		// A source named again adds no key, so it is read only once.
+		let mut seen = HashSet::new();
 		for value in merged {
 			for base in self.merge_sources(value) {
-				for (key, value) in self.effective(base, depth + 1).unwrap_or_default() {
-					if !out.iter().any(|(existing, _)| *existing == key) {
-						out.push((key, value));
+				if !seen.insert(base) {
+					continue;
+				}
+				let Some(entries) = self.effective(base, depth + 1) else {
+					if self.over.get() {
+						return None;
+					}
+					continue;
+				};
+				for (key, value) in &entries.order {
+					if !out.by_key.contains_key(key) {
+						self.push(&mut out, key.clone(), *value)?;
 					}
 				}
 			}
 		}
 		Some(out)
+	}
+
+	/// Adds one entry at the cost of one from the budget. The first value of a
+	/// key is the one looked up.
+	fn push(&self, out: &mut Entries, key: String, value: usize) -> Option<()> {
+		let Some(left) = self.left.get().checked_sub(1) else {
+			self.over.set(true);
+			return None;
+		};
+		self.left.set(left);
+		out.by_key.entry(key.clone()).or_insert(value);
+		out.order.push((key, value));
+		Some(())
 	}
 
 	/// The index of the value under `key` in the mapping at `at`.
@@ -359,10 +441,7 @@ impl Raw<'_> {
 		if !matches!(self.node(at)?, Node::MappingStart { .. }) {
 			return None;
 		}
-		self.effective(at, 0)?
-			.into_iter()
-			.find(|(existing, _)| existing == key)
-			.map(|(_, value)| value)
+		self.effective(at, 0)?.by_key.get(key).copied()
 	}
 
 	/// Records every plain scalar that the pattern reaches under `at`.
@@ -407,9 +486,12 @@ impl Raw<'_> {
 		}
 		match node {
 			Node::MappingStart { .. } => {
-				for (key, value) in self.effective(at, 0).unwrap_or_default() {
-					path.push(Seg::Key(key));
-					self.collect(value, rest, path, found, check);
+				let Some(entries) = self.effective(at, 0) else {
+					return;
+				};
+				for (key, value) in &entries.order {
+					path.push(Seg::Key(key.clone()));
+					self.collect(*value, rest, path, found, check);
 					path.pop();
 				}
 			}
@@ -442,3 +524,7 @@ mod tests;
 #[cfg(test)]
 #[path = "leading_zero_more_tests.rs"]
 mod more_tests;
+
+#[cfg(test)]
+#[path = "leading_zero_cost_tests.rs"]
+mod cost_tests;
