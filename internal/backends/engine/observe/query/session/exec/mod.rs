@@ -8,6 +8,7 @@ mod relay;
 mod streamed;
 
 pub(crate) use input::InputSource;
+pub(in crate::backends::engine) use piped::pump_piped;
 
 use crate::compose::types::ComposeFile;
 use crate::error::{ComposeError, Result};

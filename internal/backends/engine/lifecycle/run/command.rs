@@ -368,6 +368,29 @@ impl Engine {
 			"{API_PREFIX}/containers/{}/start",
 			crate::libpod::urlencoded(&run_name),
 		);
+		self.note_ignored_stdin(interactive);
+		// `-i` without a terminal: the caller's input goes to the command, so the
+		// attach must open before the start. Signals are forwarded while the output
+		// is pumped; the `--rm` cleanup runs after that, as on the logs path.
+		if interactive && !want_tty && !detach {
+			let outcome = match self.attach_and_start(&run_name).await {
+				Ok(hijacked) => {
+					self.forward_signals(
+						&run_name,
+						&mut signals,
+						self.pump_run(hijacked, &run_name),
+					)
+					.await
+				}
+				Err(e) => Err(e),
+			};
+			let cleanup = if rm {
+				self.client.delete_ok(&rm_path).await
+			} else {
+				Ok(())
+			};
+			return finish_run(&run_name, outcome, cleanup);
+		}
 		if !want_tty {
 			if let Err(e) = self.client.post_empty_ok(&start_path).await {
 				if rm && self.client.delete_ok(&rm_path).await.is_err() {
@@ -458,7 +481,7 @@ impl Engine {
 				// terminator went missing, so fall through to `wait`, which
 				// reports the exit code the run actually produced.
 				if crate::engine::query::stream_broke_mid_output(
-					self.container_still_running(&run_name).await,
+					self.still_running_after_break(&run_name).await,
 				) {
 					return Err(ComposeError::Podman(e));
 				}

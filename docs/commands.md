@@ -318,7 +318,7 @@ Run a one-off command in a new container for the service, or for a job of the sa
 | `--entrypoint <CMD>` | Override the image entrypoint. The value is split into words the way Compose splits a string `entrypoint:` (`sh -c` is two words, quotes group; see [Migrating](docker-migration.md)); an empty value clears the entrypoint. Given with no command, it also drops the `command:` of the service. | service configuration, then image default |
 | `-v, --volume <SPEC>` | Bind-mount an extra volume. Repeatable. | none |
 | `-p, --publish <SPEC>` | Publish an extra port. Repeatable. | none |
-| `-i, --interactive` | Keep the container's STDIN open (`stdin_open`). Whether a live terminal is attached is decided by stdin/stdout being terminals and by `-T`, not by this flag. | off |
+| `-i, --interactive` | Keep STDIN open and attach it to the command. With a terminal on both stdin and stdout the command gets a live terminal. Otherwise the standard input is forwarded to the command and closed when it ends, as `podman run -i` does. Without this flag the standard input is not sent to the command, and a pipe or file there is ignored (a debug line says so). With `-d` the input stays open and nothing is attached. | off |
 | `-T, --no-TTY` (alias `--no-tty`) | Disable pseudo-TTY allocation. | off |
 | `--no-deps` | Do not start the `depends_on` services before running. | off |
 | `--remove-orphans` | Remove containers for services no longer in the file before running. A service name the file does not declare is refused before anything is removed. | off |
