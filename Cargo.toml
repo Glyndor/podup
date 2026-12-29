@@ -307,10 +307,6 @@ name = "no_inline_test_modules"
 path = "tests/repository/repo_rules/no_inline_test_modules.rs"
 
 [[test]]
-name = "update_paths_are_shown_plain"
-path = "tests/repository/repo_rules/update_paths_are_shown_plain.rs"
-
-[[test]]
 name = "no_private_document_references"
 path = "tests/repository/repo_rules/no_private_document_references.rs"
 

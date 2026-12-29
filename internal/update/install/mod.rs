@@ -53,7 +53,6 @@ pub fn install_binary(
 		.map_err(|e| ComposeError::Update(format!("cannot locate current executable: {e}")))?;
 	// Resolve symlinks so we replace the real file, not a symlink pointing at it.
 	// Fail closed: replacing the symlink itself would orphan the real target.
-	// long form: used to replace the file, never shown
 	let target = std::fs::canonicalize(&exe).map_err(|e| {
 		ComposeError::Update(format!(
 			"cannot resolve the real path of {}: {e}",
