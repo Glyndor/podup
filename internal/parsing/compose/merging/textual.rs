@@ -52,7 +52,8 @@ pub(super) fn is_resource_string_key(key: &str) -> bool {
 
 /// Service keys whose schema type is "string or number": a bare number is valid
 /// compose there and loads as its text.
-const TEXT_SCALARS: &[&str] = &["mem_limit", "memswap_limit", "mem_reservation", "shm_size"];
+pub(super) const TEXT_SCALARS: &[&str] =
+	&["mem_limit", "memswap_limit", "mem_reservation", "shm_size"];
 
 /// Service keys that hold a list of "string or number" items, or a map whose
 /// values are string, number or boolean.

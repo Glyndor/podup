@@ -17,7 +17,7 @@ use serde_yaml::{Number, Value};
 
 /// The type a quoted scalar is read as.
 #[derive(Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
 	Bool,
 	Int,
 	Float,
@@ -27,7 +27,7 @@ use Kind::{Bool, Float, Int};
 
 /// Typed fields of a service or job, as a path from the entry. `*` stands for
 /// every value of a mapping or every item of a list.
-const SERVICE_FIELDS: &[(&[&str], Kind)] = &[
+pub(super) const SERVICE_FIELDS: &[(&[&str], Kind)] = &[
 	(&["read_only"], Bool),
 	(&["privileged"], Bool),
 	(&["init"], Bool),
