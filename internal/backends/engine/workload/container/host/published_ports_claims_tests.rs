@@ -1,37 +1,51 @@
-use super::tests::{
-	binding, held_port, is_bound, no_claims, on_free_port, parsed, refused_pick, Attempt,
-};
+use super::tests::{binding, is_bound, no_claims, on_free_port, parsed, refused_pick, Attempt};
 use super::*;
 
 /// A container that was created and never started keeps its claim: nothing binds
 /// its port yet, so the next create of the run must not take it.
 #[tokio::test]
 async fn a_container_that_was_not_started_keeps_its_claim() {
-	let (_held, first) = held_port().await;
-	let claims = no_claims();
-	let web = parsed(&format!("127.0.0.1:{first}-{}:80", first + 2));
-	let web = choose_range_ports(
-		&claims,
-		"proj-web-1",
-		web,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	// No release: the container was created, not started.
-	let api = parsed(&format!("127.0.0.1:{first}-{}:3000", first + 2));
-	let api = choose_range_ports(
-		&claims,
-		"proj-api-1",
-		api,
-		&[],
-		&std::collections::HashSet::new(),
-	)
-	.await
-	.unwrap();
-	assert_ne!(api[0].host_port, web[0].host_port, "{api:?}");
-	assert!((first + 1..=first + 2).contains(&api[0].host_port.expect("a host port")));
+	on_free_port(|first| async move {
+		let Ok(_held) = tokio::net::TcpListener::bind(("127.0.0.1", first)).await else {
+			return Attempt::TakenMeanwhile;
+		};
+		let claims = no_claims();
+		let web = parsed(&format!("127.0.0.1:{first}-{}:80", first + 2));
+		let web = match choose_range_ports(
+			&claims,
+			"proj-web-1",
+			web,
+			&[],
+			&std::collections::HashSet::new(),
+		)
+		.await
+		{
+			Ok(web) => web,
+			Err(error) => {
+				return refused_pick(error, first..=first + 2, &[first + 1, first + 2], 1).await;
+			}
+		};
+		// No release: the container was created, not started.
+		let api = parsed(&format!("127.0.0.1:{first}-{}:3000", first + 2));
+		let api = match choose_range_ports(
+			&claims,
+			"proj-api-1",
+			api,
+			&[],
+			&std::collections::HashSet::new(),
+		)
+		.await
+		{
+			Ok(api) => api,
+			Err(error) => {
+				return refused_pick(error, first..=first + 2, &[first + 1, first + 2], 1).await;
+			}
+		};
+		assert_ne!(api[0].host_port, web[0].host_port, "{api:?}");
+		assert!((first + 1..=first + 2).contains(&api[0].host_port.expect("a host port")));
+		Attempt::Held
+	})
+	.await;
 }
 
 /// The range of one service is picked before another service names a port of
