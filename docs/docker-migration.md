@@ -79,6 +79,17 @@ A variable that `environment:` lists without a value (`- KEY`, or `KEY:` in a ma
 
 `command:` and `entrypoint:` given as a string are split into words the way Docker Compose splits them, and run without a shell: `entrypoint: echo got` with `command: [x, y]` runs `echo got x y`. Whitespace separates words, single and double quotes group, and a backslash keeps the next character (`\n` and `\t` are a newline and a tab). Shell syntax is not interpreted. An unquoted `;`, `&`, `|`, `<` or `>` ends the string and the rest is dropped, as Compose does (`command: make && make install` runs `make`; podup names the dropped part in a warning), and an unquoted parenthesis or a quote that never closes fails the load. For a shell, write the list form (`["sh", "-c", "make && make install"]`) or `sh -c '...'` with the script in quotes. The same rules apply to `run --entrypoint`. A healthcheck `test:` string still runs through `sh -c`.
 
+### Leading zeros and unquoted numbers that are not whole
+
+An unquoted number with a leading zero in a numeric field (`deploy.replicas`, `scale`, `pids_limit`, `cpu_shares`, `ulimits`, `healthcheck.retries`, `ports`, `cpus` and the others that take a number) is refused. Docker Compose reads `0644` as octal, so podup refuses it rather than guessing. An unquoted number that is not written as a whole number in an amount of bytes (`mem_limit: 1.5`, `1.0`, `1e3`) is refused as well. Both errors name the service and the key and say how to write the value. Quoted text stays as written, and so do `environment`, `labels`, `annotations`, `build.args` and `sysctls`, whose text is kept character by character. The same rule applies after interpolation, so `${N}` with `0644` in `.env` is refused, and to every file the project merges (`extends`, `include` and several `-f`). Keys under an `x-` extension are not checked.
+
+| Written | podup | Docker Compose |
+|---|---|---|
+| `deploy.replicas: 0644` | refused: write `644`, or `420` if you meant octal | reads octal, 420 |
+| `mem_limit: 1.5` | refused: write whole bytes, or `"1.5g"` | not an accepted amount of bytes |
+| `mem_limit: "1.5g"` | accepted | accepted |
+| `environment: {N: 0644}` | kept as `0644` | kept as text |
+
 ### Pod mode (`x-podman-pod: true`)
 
 Pod mode writes one `.pod` unit for the project. Fields that every service declares with the same value move from each `.container` unit to that shared pod unit:

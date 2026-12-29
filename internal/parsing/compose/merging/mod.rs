@@ -6,6 +6,7 @@ pub(super) mod alias_budget;
 pub(super) mod anchor;
 pub(super) mod extends;
 pub(super) mod include;
+pub(super) mod leading_zero;
 pub(super) mod merge;
 pub(super) mod mode_text;
 pub(super) mod nested_resets;

@@ -139,6 +139,7 @@ pub(in super::super) fn deserialize_with_merge_interp(
 	vars: Option<&HashMap<String, String>>,
 ) -> Result<ComposeFile> {
 	let mut value = interpolated_value(content, vars)?;
+	super::leading_zero::refuse_leading_zeros(content, &value)?;
 	let refresh_clears = super::super::tags::refresh_clears(&value);
 	let command_clears = super::super::tags::key_clears(&value, "command");
 	let entrypoint_clears = super::super::tags::key_clears(&value, "entrypoint");

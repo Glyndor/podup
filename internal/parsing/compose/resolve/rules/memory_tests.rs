@@ -92,7 +92,7 @@ fn deploy_memory_keys_are_checked() {
 
 #[test]
 fn a_job_is_checked_in_its_own_words() {
-	let yaml = "jobs:\n  nightly:\n    image: alpine\n    mem_limit: 1e100\n    triggers: {manual: true}\n";
+	let yaml = "jobs:\n  nightly:\n    image: alpine\n    mem_limit: \"1e100\"\n    triggers: {manual: true}\n";
 	let text = match validate_str(yaml).unwrap_err() {
 		ComposeError::Invalid(text) => text,
 		other => panic!("expected Invalid, got {other:?}"),
