@@ -260,11 +260,11 @@ Django, Laravel and WordPress have no pack. Their optional rules, and what the f
 
 ## Image and provenance
 
-The filter runs the image `ghcr.io/glyndor/podup-ingress@sha256:56e8a203b24bf7ccf2800f8d4e67731746ec04e9699d2164b99cd43207c51c73`. That digest is the constant `IMAGE` in `internal/parsing/compose/ingress/image.rs`. The image holds the filter binary alone, built on `scratch`, and it runs as user `65534`. The image workflow publishes it under tags of the form `ingress-v*` and attests its provenance. To check the image that podup starts:
+The filter runs the image `ghcr.io/glyndor/podup-ingress@sha256:c126f0c8d538688720e666eaa3836913073cc1db56e59e6e875cf84b9156cfb3`. That digest is the constant `IMAGE` in `internal/parsing/compose/ingress/image.rs`. The image holds the filter binary alone, built on `scratch`, and it runs as user `65534`. The image workflow publishes it under tags of the form `ingress-v*` and attests its provenance. To check the image that podup starts:
 
 ```sh
 gh attestation verify \
-  oci://ghcr.io/glyndor/podup-ingress@sha256:56e8a203b24bf7ccf2800f8d4e67731746ec04e9699d2164b99cd43207c51c73 \
+  oci://ghcr.io/glyndor/podup-ingress@sha256:c126f0c8d538688720e666eaa3836913073cc1db56e59e6e875cf84b9156cfb3 \
   --repo Glyndor/podup \
   --signer-workflow Glyndor/podup/.github/workflows/ingress-image.yml
 ```
