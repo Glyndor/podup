@@ -371,3 +371,18 @@ fn an_absent_target_leaves_a_directory_at_the_backup_name_alone() {
 	assert!(backup.is_dir(), "the directory must be left where it was");
 	assert_eq!(std::fs::read(backup.join("keep")).unwrap(), b"kept");
 }
+
+#[test]
+fn a_failed_rollback_names_the_backup_by_its_plain_path() {
+	let dir = tempfile::tempdir().unwrap();
+	let target = dir.path().join("podup");
+	let backup = Path::new(r"\\?\C:\podup-no-such.podup-update-old");
+	let text = restore_from_backup(&target, backup)
+		.expect_err("a backup that does not exist cannot be restored")
+		.to_string();
+	assert!(
+		text.contains(r"C:\podup-no-such.podup-update-old"),
+		"{text}"
+	);
+	assert!(!text.contains(r"\\?\"), "{text}");
+}

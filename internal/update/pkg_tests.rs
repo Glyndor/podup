@@ -251,3 +251,71 @@ fn a_machine_without_dpkg_does_not_block_the_update() {
 	let missing = Err(std::io::Error::from(std::io::ErrorKind::NotFound));
 	assert!(!dpkg_query_result(missing, false).unwrap());
 }
+
+#[test]
+fn a_verbatim_and_a_plain_path_name_the_same_install() {
+	let plain = Path::new(r"C:\Users\me\scoop\apps\podup\5.4.0\podup.exe");
+	let verbatim = Path::new(r"\\?\C:\Users\me\scoop\apps\podup\5.4.0\podup.exe");
+	assert_eq!(owner_form(verbatim), owner_form(plain));
+	assert_eq!(owner_form(plain), plain);
+	let unc = Path::new(r"\\?\UNC\server\share\Cellar\podup\podup");
+	assert_eq!(
+		owner_form(unc),
+		Path::new(r"\\server\share\Cellar\podup\podup")
+	);
+}
+
+#[cfg(windows)]
+#[test]
+fn scoop_recognises_a_verbatim_path_as_it_does_a_plain_one() {
+	let root = Path::new(r"C:\Users\me\scoop");
+	let plain = Path::new(r"C:\Users\me\scoop\apps\podup\5.4.0\podup.exe");
+	let verbatim = Path::new(r"\\?\C:\Users\me\scoop\apps\podup\5.4.0\podup.exe");
+	assert!(scoop_owns_under(plain, Some(root)));
+	assert_eq!(
+		scoop_owns_under(verbatim, Some(root)),
+		scoop_owns_under(plain, Some(root))
+	);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_scoop_root_is_recognised_as_it_is_written() {
+	use std::ffi::OsStr;
+	use std::os::unix::ffi::OsStrExt;
+	let root = Path::new(OsStr::from_bytes(b"/opt/caf\xe9/tools"));
+	let exe = Path::new(OsStr::from_bytes(
+		b"/opt/caf\xe9/tools/apps/podup/5.4.0/podup",
+	));
+	assert_eq!(owner_form(exe), exe);
+	assert!(scoop_owns_under(exe, Some(root)));
+}
+
+#[test]
+fn a_verbatim_scoop_root_matches_a_plain_path_and_the_reverse() {
+	let verbatim_root = Path::new(r"\\?\C:/Users/me/scoop");
+	let plain_root = Path::new("C:/Users/me/scoop");
+	let plain = Path::new("C:/Users/me/scoop/apps/podup/5.4.0/podup.exe");
+	let verbatim = Path::new(r"\\?\C:/Users/me/scoop/apps/podup/5.4.0/podup.exe");
+	assert!(scoop_owns_under(plain, Some(verbatim_root)));
+	assert!(scoop_owns_under(verbatim, Some(plain_root)));
+	let elsewhere = Path::new("C:/Users/me/other/apps/podup/5.4.0/podup.exe");
+	assert!(!scoop_owns_under(elsewhere, Some(verbatim_root)));
+	assert!(!scoop_owns_under(elsewhere, Some(plain_root)));
+}
+
+#[test]
+fn a_path_of_260_units_or_more_and_a_reserved_name_keep_the_verbatim_prefix() {
+	let long = format!(r"\\?\C:\{}\podup.exe", "x".repeat(260));
+	assert_eq!(owner_form(Path::new(&long)), Path::new(&long));
+	let reserved = Path::new(r"\\?\C:\tools\CON\podup.exe");
+	assert_eq!(owner_form(reserved), reserved);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_scoop_root_matches_ignoring_case_as_the_fallback_does() {
+	let root = Path::new(r"C:\Users\me\Scoop");
+	let plain = Path::new(r"c:\users\ME\scoop\apps\podup\5.4.0\podup.exe");
+	assert!(scoop_owns_under(plain, Some(root)));
+}

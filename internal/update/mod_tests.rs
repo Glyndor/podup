@@ -222,3 +222,38 @@ fn check_only_tolerates_an_unknown_package_owner() {
 	.unwrap();
 	assert!(src.fetched.borrow().is_empty());
 }
+
+#[test]
+fn the_success_line_shows_a_disk_path_in_plain_form() {
+	let path = std::path::Path::new(r"\\?\C:\tools\podup\podup.exe");
+	assert_eq!(
+		updated_message("v8.2.0", path),
+		r"updated to v8.2.0: C:\tools\podup\podup.exe"
+	);
+}
+
+#[test]
+fn the_success_line_shows_a_unc_path_in_plain_form() {
+	let path = std::path::Path::new(r"\\?\UNC\server\share\podup.exe");
+	assert_eq!(
+		updated_message("v8.2.0", path),
+		r"updated to v8.2.0: \\server\share\podup.exe"
+	);
+}
+
+#[test]
+fn a_path_without_the_prefix_is_shown_unchanged() {
+	let path = std::path::Path::new(r"C:\tools\podup\podup.exe");
+	assert_eq!(shown_text(path), r"C:\tools\podup\podup.exe");
+	let posix = std::path::Path::new("/usr/local/bin/podup");
+	assert_eq!(shown_text(posix), "/usr/local/bin/podup");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_failed_open_names_the_plain_path() {
+	let path = std::path::Path::new(r"\\?\C:\podup-no-such-dir\update.lock");
+	let e = std::fs::File::open(path).expect_err("the directory does not exist");
+	let text = format!("cannot open update lock {}: {e}", shown_text(path));
+	assert!(text.starts_with(r"cannot open update lock C:\podup-no-such-dir\update.lock:"));
+}

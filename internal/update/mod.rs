@@ -128,8 +128,24 @@ fn run_with_verifier(
 	// The self-test inside `install_binary` pins the installed binary's reported
 	// version to the resolved tag, closing the signed-release rollback window.
 	let path = install::install_binary(&binary, latest_tag.trim_start_matches('v'), opts.force)?;
-	crate::ui::outln!("updated to {latest_tag}: {}", path.display())?;
+	crate::ui::outln!("{}", updated_message(&latest_tag, &path))?;
 	Ok(())
+}
+
+/// The text every message of `podup update` shows for a path: the plain form
+/// of a path that `std::fs::canonicalize` returned, so `\\?\C:\tools\podup`
+/// reads `C:\tools\podup`. It works on the text alone and never touches the
+/// disk, so it is safe to call on a path that does not exist.
+pub(crate) fn shown_text(path: &std::path::Path) -> String {
+	crate::host_path::plain_form(
+		&path.to_string_lossy(),
+		crate::host_path::PathStyle::Windows,
+	)
+}
+
+/// The line `podup update` prints after a successful install.
+pub(crate) fn updated_message(tag: &str, path: &std::path::Path) -> String {
+	format!("updated to {tag}: {}", shown_text(path))
 }
 
 /// Stable process exit code for an update failure. Distinct from clap's

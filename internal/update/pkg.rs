@@ -4,7 +4,7 @@
 //! manager's record of the installed file. When the running binary is tracked by
 //! such a manager the caller refuses and redirects the user to it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::ComposeError;
 
@@ -31,10 +31,10 @@ use crate::ComposeError;
 pub fn managing_package_manager() -> crate::Result<Option<&'static str>> {
 	let exe = std::env::current_exe()
 		.map_err(|e| ComposeError::Update(format!("cannot determine package ownership: {e}")))?;
-	let path = std::fs::canonicalize(&exe).map_err(|e| {
+	let path = crate::shown_canonical(&exe).map_err(|e| {
 		ComposeError::Update(format!(
 			"cannot determine package ownership of {}: {e}",
-			exe.display()
+			crate::update::shown_text(&exe)
 		))
 	})?;
 
@@ -61,8 +61,36 @@ pub fn managing_package_manager() -> crate::Result<Option<&'static str>> {
 /// but the `Cellar` component does not, which is what makes it the thing to
 /// match rather than any of the prefixes.
 fn homebrew_owns(path: &Path) -> bool {
-	path.components()
+	let owned = owner_form(path);
+	owned
+		.components()
 		.any(|c| c.as_os_str().eq_ignore_ascii_case("Cellar"))
+}
+
+/// The path the ownership checks compare: the plain form, so that a verbatim
+/// `\\?\C:\...` path and `C:\...` name the same install. Only text is changed;
+/// the disk is not read.
+fn owner_form(path: &Path) -> PathBuf {
+	// A path that is not valid UTF-8 cannot be rewritten as text without losing
+	// bytes, so it is compared as it is written.
+	match path.to_str() {
+		Some(text) => PathBuf::from(crate::host_path::plain_form(
+			text,
+			crate::host_path::PathStyle::Windows,
+		)),
+		None => path.to_path_buf(),
+	}
+}
+
+/// Whether the leading components of `path` equal those of `prefix`, with
+/// each component compared without regard to ASCII case.
+fn starts_with_ignore_case(path: &Path, prefix: &Path) -> bool {
+	let mut parts = path.components();
+	prefix.components().all(|want| {
+		parts
+			.next()
+			.is_some_and(|have| have.as_os_str().eq_ignore_ascii_case(want.as_os_str()))
+	})
 }
 
 /// Whether `path` sits inside a Scoop installation.
@@ -83,8 +111,13 @@ fn scoop_owns(path: &Path) -> bool {
 /// `SCOOP`, which in a parallel test binary is a race against every other test
 /// in the process rather than a fixture.
 fn scoop_owns_under(path: &Path, root: Option<&Path>) -> bool {
+	let owned = owner_form(path);
+	let path = owned.as_path();
 	if let Some(root) = root {
-		if path.starts_with(root.join("apps")) || path.starts_with(root.join("shims")) {
+		let root = owner_form(root);
+		if starts_with_ignore_case(path, &root.join("apps"))
+			|| starts_with_ignore_case(path, &root.join("shims"))
+		{
 			return true;
 		}
 	}
