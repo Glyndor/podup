@@ -1,3 +1,18 @@
+podup (8.4.0) unstable; urgency=medium
+
+  * Compose: Breaking: a number with a leading zero, such as deploy.replicas: 0644, and an unquoted fraction of bytes, such as mem_limit: 1.5, are refused; write the number without the zero, or quote the amount with its unit (#2881)
+  * Compose: a merge of more than a million << entries is refused (#2881)
+  * Audit: telemetry_enabled reports a service whose image or build reports usage to its maker with nothing that turns it off; framework_without_ingress_filter reports Django, Laravel, WordPress or PHP served on a published port with no ingress filter (#2883)
+  * run -i: standard input is sent to the command when there is no terminal (#2880)
+  * exec -T on Windows: no longer hangs when the input takes more than one write (#2877)
+  * update: paths are shown plainly on Windows; a byte order mark in the middle of an included compose file is reported with its line and column (#2876)
+  * Ingress filter 0.4.0: X-Powered-By, Server and the other headers that name the software behind it are removed from every answer (#2874)
+  * Compose: a leading zero without quotes is refused in user and group_add too (#2881)
+  * Docs: the migration guide has a table of leading zeros and unquoted fractions (#2881)
+  * Docs: new guide for Django, Laravel and WordPress behind the ingress filter (#2883)
+
+ -- Glyndor <packages@glyndor.net>  Tue, 29 Dec 2026 11:40:20 -0500
+
 podup (8.3.0) unstable; urgency=medium
 
   * YAML: compose files are read by podup's own reader instead of yaml_serde, which is now a test dependency only (#2856)
