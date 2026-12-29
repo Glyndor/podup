@@ -414,6 +414,11 @@ services:
   naked:
     image: alpine
     security_opt: [apparmor=my-profile, label=type:my_t]
+  grafana:
+    image: grafana/grafana:11
+  wordpress:
+    image: wordpress:6
+    ports: [\"127.0.0.1:8085:80\"]
 secrets:
   shadow:
     file: /etc/shadow
