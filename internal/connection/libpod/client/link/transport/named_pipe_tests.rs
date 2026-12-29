@@ -109,6 +109,47 @@ pub(super) async fn read_end(
 	assert_eq!(n, 0, "{step}: expected the empty message, got data");
 }
 
+/// The bytes that `leave_unread` writes: three messages of 8 KiB.
+#[cfg(windows)]
+pub(super) const UNREAD: usize = 3 * 8192;
+
+/// Writes three messages of 8 KiB that the other end has not read. The read-ahead
+/// that mio starts when the pipe is registered holds 4 KiB, so it takes at most
+/// part of the first message and the rest stays in the pipe: a flush or a
+/// shutdown then waits for the other end. A message of a few bytes would be read
+/// ahead whole, leave the pipe empty, and let a flush return at once.
+#[cfg(windows)]
+pub(super) async fn leave_unread<W: tokio::io::AsyncWrite + Unpin>(writer: &mut W) {
+	use tokio::io::AsyncWriteExt;
+
+	for _ in 0..3 {
+		writer
+			.write_all(&[7u8; 8192])
+			.await
+			.expect("an unread message is written");
+	}
+}
+
+/// Reads until the other end fails. An empty message before that fails the test:
+/// after a drop the bytes already in the pipe may still arrive, but the empty
+/// message never does.
+#[cfg(windows)]
+pub(super) async fn read_until_broken_pipe(
+	server: &mut tokio::net::windows::named_pipe::NamedPipeServer,
+	step: &str,
+) -> std::io::Result<()> {
+	use tokio::io::AsyncReadExt;
+
+	let mut buf = vec![0u8; 4 << 20];
+	loop {
+		match within(step, server.read(&mut buf)).await {
+			Ok(0) => panic!("{step}: the empty message arrived after a drop"),
+			Ok(_) => {}
+			Err(e) => return Err(e),
+		}
+	}
+}
+
 /// Writes each block through a `PipeStream`, then checks that the shutdown is
 /// still pending while the server has not read. The server reads only after
 /// that check, then sees every byte, and the shutdown completes after the read.
@@ -194,11 +235,10 @@ async fn a_drain_dropped_as_it_starts_always_ends() {
 	use std::io::ErrorKind;
 	use std::sync::atomic::Ordering;
 	use std::time::{Duration, Instant};
-	use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 	for round in 0..200 {
 		let (mut server, mut client) = message_pair().await;
-		client.write_all(b"x").await.expect("one byte is written");
+		leave_unread(&mut client).await;
 		let drain = Drain::start(&client).expect("the drain starts");
 		let ended = drain.ended();
 		let helper_ended = drain.helper_ended();
@@ -214,13 +254,14 @@ async fn a_drain_dropped_as_it_starts_always_ends() {
 			);
 			tokio::time::sleep(Duration::from_millis(10)).await;
 		}
-		let mut byte = [0u8; 1];
-		within("reading the byte", server.read_exact(&mut byte))
-			.await
-			.expect("the byte arrives");
-		assert_eq!(byte, *b"x", "round {round}");
-		let mut rest = [0u8; 16];
-		let next = within("reading after the client is gone", server.read(&mut rest)).await;
+		assert_eq!(
+			read_bytes(&mut server, UNREAD, "reading the data")
+				.await
+				.len(),
+			UNREAD,
+			"round {round}"
+		);
+		let next = read_until_broken_pipe(&mut server, "reading after the client is gone").await;
 		assert!(
 			matches!(&next, Err(e) if e.kind() == ErrorKind::BrokenPipe),
 			"round {round}: expected a broken pipe, got {next:?}"
@@ -241,7 +282,7 @@ async fn a_shutdown_after_an_abandoned_one_sends_the_end_once() {
 	let (release_tx, release_rx) = oneshot::channel::<()>();
 	let writer = tokio::spawn(async move {
 		let mut stream = super::PipeStream::new(client);
-		stream.write_all(b"abc").await.expect("data is written");
+		leave_unread(&mut stream).await;
 		{
 			let mut first = Box::pin(stream.shutdown());
 			still_pending("the first shutdown while draining", &mut first).await;
@@ -257,7 +298,12 @@ async fn a_shutdown_after_an_abandoned_one_sends_the_end_once() {
 	within("the server's go", go_rx)
 		.await
 		.expect("the writer sends the go");
-	assert_eq!(read_bytes(&mut server, 3, "reading the data").await, b"abc");
+	assert_eq!(
+		read_bytes(&mut server, UNREAD, "reading the data")
+			.await
+			.len(),
+		UNREAD
+	);
 	read_end(&mut server, "reading the end of input").await;
 	let again = tokio::time::timeout(HOLD, server.read(&mut [0u8; 1])).await;
 	assert!(again.is_err(), "a second empty message was sent");
@@ -280,7 +326,7 @@ async fn a_write_after_an_abandoned_shutdown_is_refused_and_the_data_arrives() {
 	let (release_tx, release_rx) = oneshot::channel::<()>();
 	let writer = tokio::spawn(async move {
 		let mut stream = super::PipeStream::new(client);
-		stream.write_all(b"abc").await.expect("data is written");
+		leave_unread(&mut stream).await;
 		{
 			let mut first = Box::pin(stream.shutdown());
 			still_pending("the abandoned shutdown", &mut first).await;
@@ -304,7 +350,12 @@ async fn a_write_after_an_abandoned_shutdown_is_refused_and_the_data_arrives() {
 	within("the server's go", go_rx)
 		.await
 		.expect("the writer sends the go");
-	assert_eq!(read_bytes(&mut server, 3, "reading the data").await, b"abc");
+	assert_eq!(
+		read_bytes(&mut server, UNREAD, "reading the data")
+			.await
+			.len(),
+		UNREAD
+	);
 	read_end(&mut server, "reading the end of input").await;
 	let _ = release_tx.send(());
 	within("the writer task", writer)
@@ -317,12 +368,12 @@ async fn a_write_after_an_abandoned_shutdown_is_refused_and_the_data_arrives() {
 #[cfg(windows)]
 #[tokio::test]
 async fn a_drop_while_draining_sends_no_end_of_input() {
-	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+	use tokio::io::AsyncWriteExt;
 
 	let (mut server, client) = message_pair().await;
 	let writer = tokio::spawn(async move {
 		let mut stream = super::PipeStream::new(client);
-		stream.write_all(b"abc").await.expect("data is written");
+		leave_unread(&mut stream).await;
 		{
 			let mut first = Box::pin(stream.shutdown());
 			still_pending("the shutdown while draining", &mut first).await;
@@ -330,8 +381,13 @@ async fn a_drop_while_draining_sends_no_end_of_input() {
 		drop(stream);
 	});
 
-	assert_eq!(read_bytes(&mut server, 3, "reading the data").await, b"abc");
-	let next = within("reading after the drop", server.read(&mut [0u8; 1])).await;
+	assert_eq!(
+		read_bytes(&mut server, UNREAD, "reading the data")
+			.await
+			.len(),
+		UNREAD
+	);
+	let next = read_until_broken_pipe(&mut server, "reading after the drop").await;
 	assert!(
 		matches!(&next, Err(e) if e.kind() == ErrorKind::BrokenPipe),
 		"after a drop the other end must see a broken pipe, not {next:?}"
@@ -404,7 +460,7 @@ async fn a_server_that_never_reads_keeps_reads_working_and_the_drop_fast() {
 
 	let (mut server, client) = message_pair().await;
 	let mut stream = super::PipeStream::new(client);
-	stream.write_all(b"abc").await.expect("data is written");
+	leave_unread(&mut stream).await;
 	let waiting = tokio::time::timeout(HOLD, stream.shutdown()).await;
 	assert!(
 		waiting.is_err(),

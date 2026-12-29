@@ -184,3 +184,23 @@ async fn a_flush_alone_sends_no_end_of_input() {
 		.await
 		.expect("writer task");
 }
+
+/// A message of three bytes is taken whole by the read-ahead that starts when the
+/// pipe is registered, so the pipe is empty before the server reads anything. The
+/// shutdown then completes at once, and the data and the end arrive afterwards.
+#[tokio::test]
+async fn a_three_byte_message_is_read_ahead_and_the_shutdown_completes() {
+	use tokio::io::AsyncWriteExt;
+
+	let (mut server, client) = message_pair().await;
+	let mut stream = super::PipeStream::new(client);
+	stream.write_all(b"abc").await.expect("data is written");
+	within(
+		"the shutdown with the server not reading",
+		stream.shutdown(),
+	)
+	.await
+	.expect("the shutdown completes without a server read");
+	assert_eq!(read_bytes(&mut server, 3, "reading the data").await, b"abc");
+	read_end(&mut server, "reading the end of input").await;
+}
