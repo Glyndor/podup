@@ -207,7 +207,7 @@ jobs:
         if: steps.inputs.outputs.build == 'true'
         env:
           # Keep in step with the build job of reusable-release-build.yml.
-          RUST_TOOLCHAIN: "1.100"
+          RUST_TOOLCHAIN: "1.101"
         shell: bash
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal

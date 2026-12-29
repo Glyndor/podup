@@ -256,11 +256,11 @@ A pack for a framework extends the baseline. Each pack has its own page, which s
 
 ## Image and provenance
 
-The filter runs the image `ghcr.io/glyndor/podup-ingress@sha256:9fc4125ae1f4b510fe974b9ec496df945eff88e9ff1d416ca8d6a122312f0aff`. That digest is the constant `IMAGE` in `internal/parsing/compose/ingress/image.rs`. The image holds the filter binary alone, built on `scratch`, and it runs as user `65534`. The image workflow publishes it under tags of the form `ingress-v*` and attests its provenance. To check the image that podup starts:
+The filter runs the image `ghcr.io/glyndor/podup-ingress@sha256:56e8a203b24bf7ccf2800f8d4e67731746ec04e9699d2164b99cd43207c51c73`. That digest is the constant `IMAGE` in `internal/parsing/compose/ingress/image.rs`. The image holds the filter binary alone, built on `scratch`, and it runs as user `65534`. The image workflow publishes it under tags of the form `ingress-v*` and attests its provenance. To check the image that podup starts:
 
 ```sh
 gh attestation verify \
-  oci://ghcr.io/glyndor/podup-ingress@sha256:9fc4125ae1f4b510fe974b9ec496df945eff88e9ff1d416ca8d6a122312f0aff \
+  oci://ghcr.io/glyndor/podup-ingress@sha256:56e8a203b24bf7ccf2800f8d4e67731746ec04e9699d2164b99cd43207c51c73 \
   --repo Glyndor/podup \
   --signer-workflow Glyndor/podup/.github/workflows/ingress-image.yml
 ```

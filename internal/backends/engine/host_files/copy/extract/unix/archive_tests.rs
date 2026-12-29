@@ -62,26 +62,33 @@ fn host_resolution_preserves_execute_only_ancestor_access() {
 	assert_eq!(std::fs::read(dst.join("copied")).unwrap(), b"content");
 }
 
-/// Open descriptors of this process, counted from /proc.
-fn open_descriptors() -> usize {
+/// Open descriptors of this process whose target is inside `dir`, read from
+/// /proc. A descriptor that closes between the listing and its link is skipped.
+fn open_descriptors_in(dir: &std::path::Path) -> usize {
 	std::fs::read_dir("/proc/self/fd")
-		.map(|d| d.count())
+		.map(|entries| {
+			entries
+				.filter_map(Result::ok)
+				.filter_map(|entry| std::fs::read_link(entry.path()).ok())
+				.filter(|target| target.starts_with(dir))
+				.count()
+		})
 		.unwrap_or(0)
 }
 
-/// A reader that notes how many descriptors were open at its first and its last
-/// read, which bracket the extraction.
+/// A reader that notes the largest number of descriptors inside `dir` seen over
+/// its reads, which span the extraction.
 struct WatchDescriptors<R> {
 	inner: R,
-	first: Option<usize>,
-	last: usize,
+	dir: std::path::PathBuf,
+	max: usize,
+	reads: usize,
 }
 
 impl<R: std::io::Read> std::io::Read for WatchDescriptors<R> {
 	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-		let open = open_descriptors();
-		self.first.get_or_insert(open);
-		self.last = open;
+		self.reads += 1;
+		self.max = self.max.max(open_descriptors_in(&self.dir));
 		self.inner.read(buf)
 	}
 }
@@ -93,6 +100,7 @@ impl<R: std::io::Read> std::io::Read for WatchDescriptors<R> {
 #[test]
 fn extracting_many_files_does_not_keep_a_descriptor_for_each() {
 	let tmp = tempfile::tempdir().unwrap();
+	let inside = tmp.path().canonicalize().unwrap();
 	let root = Directory::open_host(tmp.path()).unwrap();
 	let mut parts = vec![dir("tree/", 0o755)];
 	for i in 0..1500 {
@@ -101,16 +109,19 @@ fn extracting_many_files_does_not_keep_a_descriptor_for_each() {
 	let bytes = archive(&parts);
 	let mut watched = WatchDescriptors {
 		inner: &bytes[..],
-		first: None,
-		last: 0,
+		dir: inside,
+		max: 0,
+		reads: 0,
 	};
 	extract(&mut watched, &root).unwrap();
-	let first = watched.first.expect("the archive was read");
-	// Other tests open and close descriptors while this one runs, so the bound
-	// is far below the 1500 a descriptor per file would add.
+	assert!(watched.reads > 0, "the archive was read");
+	// Only descriptors inside this test's own directory are counted, so other
+	// tests running in parallel do not move the count. The directories in use
+	// (the root and `tree/`) and one file are the most extraction may hold; a
+	// descriptor kept per file would reach 1500 inside the directory.
 	assert!(
-		watched.last < first + 300,
-		"descriptors grew from {first} to {} while extracting",
-		watched.last
+		watched.max <= 16,
+		"up to {} descriptors inside the extraction directory while extracting",
+		watched.max
 	);
 }

@@ -23,12 +23,6 @@ fn read_marker() -> Vec<String> {
 	vec!["cat".into(), "/marker".into()]
 }
 
-fn rmi(project: &str) {
-	let _ = std::process::Command::new("podman")
-		.args(["rmi", "-f", &format!("{project}-web:latest")])
-		.output();
-}
-
 /// The case #1620 measured: an unchanged `build:` service is left alone. Before
 /// the fix it was stopped, removed, created and started on every `up`, bound
 /// to exactly the image it already had, and its writable layer went with it.
@@ -56,7 +50,7 @@ async fn an_unchanged_build_service_is_left_in_place() {
 		.await
 		.unwrap_or_default();
 	engine.down(&file).await.unwrap();
-	rmi(&proj);
+	remove_image(&format!("{proj}-web:latest"));
 
 	assert_eq!(
 		after.trim(),
@@ -100,7 +94,7 @@ async fn a_rebuilt_image_recreates_the_container() {
 		.await
 		.unwrap_or_default();
 	engine.down(&file).await.unwrap();
-	rmi(&proj);
+	remove_image(&format!("{proj}-web:latest"));
 
 	assert_eq!(
 		version.trim(),

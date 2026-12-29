@@ -16,7 +16,7 @@ on:
       toolchain:
         description: Rust toolchain to pin the audit and deny jobs to
         type: string
-        default: "1.100"
+        default: "1.101"
       # Each tool is the official release binary, downloaded on every run and
       # checked against the sha256 below before it is run. The version and the sum
       # travel together: overriding one without the other fails the check. A

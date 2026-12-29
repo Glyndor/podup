@@ -1,3 +1,21 @@
+podup (8.3.0) unstable; urgency=medium
+
+  * YAML: compose files are read by podup's own reader instead of yaml_serde, which is now a test dependency only (#2856)
+  * YAML: Breaking: a byte order mark anywhere except the first bytes of a compose file is refused; delete it from the file (#2856)
+  * Ingress filter: a client over its own client-rate or client-connections limit is refused under that rule, and the shared rate is not charged (#2856)
+  * Compose errors: a key of the wrong shape is reported with its path, line and column; the value is never printed (#2856)
+  * Ingress filter: refusals name the service and the key (#2856)
+  * Ingress filter: the rate limit is charged after the request head is read, so an idle connection spends no rate; rate refusals are logged with the method, host and path (#2856)
+  * Compose files saved with a byte order mark at the start (UTF-8 with BOM) load whatever their first key is (#2856)
+  * podup update: says when to try again when GitHub limits the release question, and takes the latest version from the releases page (#2856)
+  * Ingress policy: the clause segment-contains= refuses a path with a segment that holds one of the given texts (#2856)
+  * PHP pack 1.1.0 is available; version 1.0.0 is unchanged (#2856)
+  * PHP pack 1.1.0: refuses upload names with a PHP suffix in the middle, such as name.php.jpg (#2856)
+  * Ingress port: accepts a quoted hexadecimal number, such as "0x1F90" (#2856)
+  * Docs: the filter guide states what each limit counts and the refusal log fields (#2856)
+  * Docs: the PHP deployment guide names pack 1.1.0 (#2856)
+ -- Glyndor <packages@glyndor.net>  Mon, 28 Dec 2026 14:06:23 -0500
+
 podup (8.2.0) unstable; urgency=medium
 
   * Ingress filter: x-podup-ingress puts a filter container named <service>-ingress in front of a service. It publishes the address in publish and forwards only the requests its policy allows. policy, port and publish are required; pack, mem_limit (default 128m) and cpus (default 1.0) are optional; any other key is refused.

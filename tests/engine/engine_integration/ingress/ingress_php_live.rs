@@ -80,11 +80,13 @@ http {
 /// The project with the filter in front of the server. The server and PHP-FPM
 /// share a network with no route out, and only the filter publishes.
 fn filtered(publish: u16) -> String {
+	// On a host where SELinux enforces, a container cannot read a bind mount without
+	// the `z` relabel; where SELinux is off the option does nothing.
 	format!(
 		"services:\n  web:\n    image: {NGINX}\n    init: true\n    user: \"82:82\"\n    \
 		 cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    networks: \
-		 [backend]\n    volumes:\n      - ./nginx.conf:/etc/nginx/nginx.conf:ro\n      - \
-		 ./public:/var/www/html:ro\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777\n    \
+		 [backend]\n    volumes:\n      - ./nginx.conf:/etc/nginx/nginx.conf:ro,z\n      - \
+		 ./public:/var/www/html:ro,z\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777\n    \
 		 x-podup-ingress:\n      policy: ./ingress.policy\n      port: 8080\n      publish: \
 		 \"127.0.0.1:{publish}\"\n      pack:\n        name: php\n        version: \"1.0.0\"\n        \
 		 digest: \"{PHP_DIGEST}\"\n{fpm}networks:\n  backend:\n    internal: true\n",
@@ -98,7 +100,7 @@ fn direct(publish: u16) -> String {
 		"services:\n  web:\n    image: {NGINX}\n    init: true\n    user: \"82:82\"\n    \
 		 cap_drop: [ALL]\n    security_opt: [\"no-new-privileges:true\"]\n    networks: \
 		 [edge, backend]\n    ports:\n      - \"127.0.0.1:{publish}:8080\"\n    volumes:\n      - \
-		 ./nginx.conf:/etc/nginx/nginx.conf:ro\n      - ./public:/var/www/html:ro\n    tmpfs:\n      \
+		 ./nginx.conf:/etc/nginx/nginx.conf:ro,z\n      - ./public:/var/www/html:ro,z\n    tmpfs:\n      \
 		 - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777\n{fpm}networks:\n  edge: {{}}\n  \
 		 backend:\n    internal: true\n",
 		fpm = fpm_service(),
@@ -110,7 +112,7 @@ fn fpm_service() -> String {
 	format!(
 		"  fpm:\n    image: {FPM}\n    init: true\n    user: \"82:82\"\n    cap_drop: [ALL]\n    \
 		 security_opt: [\"no-new-privileges:true\"]\n    networks: [backend]\n    volumes:\n      - \
-		 ./public:/var/www/html:ro\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777,uid=82,gid=82\n"
+		 ./public:/var/www/html:ro,z\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777,uid=82,gid=82\n"
 	)
 }
 
