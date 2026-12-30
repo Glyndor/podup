@@ -141,6 +141,49 @@ fn a_busy_pipe_says_the_machine_is_not_answering() {
 	assert!(msg.contains("podman machine stop"), "{msg}");
 }
 
+/// A busy pipe that stays busy after stop and start names the WSL step, and the
+/// warning that `wsl --shutdown` stops every distribution.
+#[test]
+fn a_busy_pipe_names_the_wsl_step_and_the_other_distributions() {
+	let msg = machine_error(
+		"//./pipe/podman-dev",
+		Error::from_raw_os_error(ERROR_PIPE_BUSY),
+		None,
+		Endpoint::NamedPipe,
+	)
+	.to_string();
+	assert!(msg.contains("runs on WSL"), "{msg}");
+	assert!(msg.contains("`wsl --shutdown`"), "{msg}");
+	assert!(
+		msg.contains("`wsl --shutdown` stops every WSL distribution, not only this machine"),
+		"{msg}"
+	);
+}
+
+/// The steps come in the order that recovers the connection: stop, start, and
+/// only then the WSL shutdown between the stop and the final start.
+#[test]
+fn a_busy_pipe_gives_the_steps_in_order() {
+	let msg = machine_error(
+		"//./pipe/podman-dev",
+		Error::from_raw_os_error(ERROR_PIPE_BUSY),
+		None,
+		Endpoint::NamedPipe,
+	)
+	.to_string();
+	let at = |needle: &str| {
+		msg.find(needle)
+			.unwrap_or_else(|| panic!("{needle} in {msg}"))
+	};
+	let first_stop = at("try `podman machine stop` and then `podman machine start`");
+	let second_stop = at("`podman machine stop`, `wsl --shutdown`");
+	let wsl = at("`wsl --shutdown`, `podman machine start`");
+	let warning = at("stops every WSL distribution");
+	assert!(first_stop < second_stop, "{msg}");
+	assert!(second_stop < wsl, "{msg}");
+	assert!(wsl < warning, "{msg}");
+}
+
 /// Raw 231 is ERROR_PIPE_BUSY only for a pipe. On macOS the same number is
 /// some other error, so a socket never gets the busy advice.
 #[test]

@@ -84,7 +84,9 @@ fn machine_error(
 ) -> super::PodmanError {
 	let busy = endpoint == Endpoint::NamedPipe && e.raw_os_error() == Some(ERROR_PIPE_BUSY);
 	let hint: std::borrow::Cow<'static, str> = if busy {
-		": the machine is not answering; try `podman machine stop` and then `podman machine start`"
+		": the machine is not answering; try `podman machine stop` and then `podman machine start`. \
+		 If it still fails and the machine runs on WSL: `podman machine stop`, `wsl --shutdown`, \
+		 `podman machine start`. `wsl --shutdown` stops every WSL distribution, not only this machine"
 			.into()
 	} else {
 		match e.kind() {
