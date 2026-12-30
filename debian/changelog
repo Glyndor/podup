@@ -1,3 +1,12 @@
+podup (8.5.0) unstable; urgency=medium
+
+  * Audit: secret_in_environment also reports a password written inside a URL, such as postgres://user:password@host, under any variable name and without printing it; with --strict such a file now exits 1 (#2892)
+  * Compose: x-podman-on-failure at service level gets a warning that says it belongs under healthcheck: (#2892)
+  * Windows: the advice for a busy pipe names the WSL steps that recover the connection (#2890)
+  * Docs: the migration guide says which large transfers stall on Windows and how to avoid them (#2890)
+
+ -- Glyndor <packages@glyndor.net>  Wed, 30 Dec 2026 11:45:00 -0500
+
 podup (8.4.0) unstable; urgency=medium
 
   * Compose: Breaking: a number with a leading zero, such as deploy.replicas: 0644, and an unquoted fraction of bytes, such as mem_limit: 1.5, are refused; write the number without the zero, or quote the amount with its unit (#2881)
