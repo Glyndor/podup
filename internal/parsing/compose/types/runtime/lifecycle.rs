@@ -152,6 +152,30 @@ pub struct HealthCheck {
 /// `on_failure`, which would make the file podup-only.
 pub const X_PODMAN_ON_FAILURE: &str = "x-podman-on-failure";
 
+/// Keys podup reads only from inside a `healthcheck:` block. Found at service
+/// level they are not read, and the `x-` prefix keeps the unknown-key pass
+/// silent about them, so [`misplaced_healthcheck_warnings`] names them.
+pub const HEALTHCHECK_ONLY_KEYS: &[&str] = &[X_PODMAN_ON_FAILURE];
+
+/// One warning per [`HEALTHCHECK_ONLY_KEYS`] entry present in a service's
+/// `unknown` map, naming the service and the block the key belongs in. Pure;
+/// the caller emits the messages.
+pub fn misplaced_healthcheck_warnings(
+	service: &str,
+	unknown: &IndexMap<String, serde_yaml::Value>,
+) -> Vec<String> {
+	HEALTHCHECK_ONLY_KEYS
+		.iter()
+		.filter(|key| unknown.contains_key(**key))
+		.map(|key| {
+			format!(
+				"service '{service}': {key} is set at service level and has no effect there; \
+				 it belongs under healthcheck:, and is ignored here"
+			)
+		})
+		.collect()
+}
+
 /// What Podman does when a container's healthcheck flips to unhealthy.
 ///
 /// The Compose Spec has no equivalent: a compose healthcheck detects a sick
