@@ -286,3 +286,10 @@ fn a_start_on_a_held_port_moves_to_another() {
 fn a_start_the_program_refuses_says_what_the_program_said() {
 	Filter::start(free_port(), "bogus line\n");
 }
+
+#[test]
+fn two_hundred_free_ports_are_different_and_in_the_range() {
+	let ports: std::collections::HashSet<u16> = (0..200).map(|_| free_port()).collect();
+	let inside = ports.iter().all(|port| (20000..30000).contains(port));
+	assert!(ports.len() == 200 && inside, "{ports:?}");
+}
