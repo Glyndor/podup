@@ -3,6 +3,7 @@
 //! to verify: the verdict (flag/passthrough) and the segment split helper.
 
 use super::super::tests::report_for;
+use crate::audit::Finding;
 
 // ---------------------------------------------------------------------------
 // secret_in_environment
@@ -376,4 +377,275 @@ fn audit_secret_in_environment_flags_when_file_is_not_the_last_segment() {
 			"{key}=value must fire secret_in_environment; got {findings:#?}"
 		);
 	}
+}
+
+// ---------------------------------------------------------------------------
+// secret_in_environment: a password inside a URL, under any variable name
+// (issue 2888). The value is test data; no assertion below may find it in
+// an output.
+// ---------------------------------------------------------------------------
+
+const URL_REASON: &str =
+	"environment: DATABASE_URL holds a password in its URL; move it to secrets:";
+
+/// The `secret_in_environment` findings of a compose document, parsed with
+/// the process environment interpolated, as `audit` sees a real file.
+fn url_findings(yaml: &str) -> Vec<Finding> {
+	super::super::tests::report_for(yaml)
+		.into_iter()
+		.filter(|f| f.check == "secret_in_environment")
+		.collect()
+}
+
+#[test]
+fn audit_secret_in_environment_flags_a_password_in_a_url_mapping_value() {
+	let yaml = "services:\n  web:\n    image: alpine:3.20\n    environment:\n      DATABASE_URL: postgres://u:p4ss@db/x\n";
+	let findings = url_findings(yaml);
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert_eq!(findings[0].reason, URL_REASON);
+	assert!(!findings[0].reason.contains("p4ss"), "{findings:#?}");
+}
+
+#[test]
+fn audit_secret_in_environment_flags_a_password_in_a_url_list_entry() {
+	let yaml = "services:\n  web:\n    image: alpine:3.20\n    environment:\n      - DATABASE_URL=postgres://u:p4ss@db/x\n";
+	let findings = url_findings(yaml);
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert_eq!(findings[0].reason, URL_REASON);
+}
+
+#[test]
+fn audit_secret_in_environment_flags_a_url_password_whatever_the_variable_is_called() {
+	let yaml = "services:\n  web:\n    image: alpine:3.20\n    environment:\n      CONNECTION: postgres://u:p4ss@db/x\n";
+	let findings = url_findings(yaml);
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert!(
+		findings[0].reason.contains("CONNECTION"),
+		"the finding names the variable: {findings:#?}"
+	);
+}
+
+/// Several URLs in one value, separated by a comma or a space: each one is
+/// looked at, so a password in the second one is found.
+#[test]
+fn audit_secret_in_environment_looks_at_each_url_in_a_comma_or_space_separated_value() {
+	for value in [
+		"redis://cache:6379/0,postgres://u:p4ss@db/x",
+		"redis://cache:6379/0 postgres://u:p4ss@db/x",
+	] {
+		let yaml = format!(
+			"services:\n  web:\n    image: alpine:3.20\n    environment:\n      DATABASE_URL: \"{value}\"\n"
+		);
+		let findings = url_findings(&yaml);
+		assert_eq!(findings.len(), 1, "{value}: {findings:#?}");
+	}
+}
+
+/// The shapes that carry no password: no userinfo, and userinfo with no `:`.
+/// A public URL with an `@` after its authority is no userinfo either.
+#[test]
+fn audit_secret_in_environment_silent_for_urls_without_a_password() {
+	for value in [
+		"postgres://db:5432/app",
+		"postgres://user@db/app",
+		"https://example.com/a@b",
+		"https://example.com/?next=x:y@z",
+	] {
+		let yaml = format!(
+			"services:\n  web:\n    image: alpine:3.20\n    environment:\n      DATABASE_URL: \"{value}\"\n"
+		);
+		let findings = url_findings(&yaml);
+		assert!(
+			findings.is_empty(),
+			"{value} must stay silent: {findings:#?}"
+		);
+	}
+}
+
+/// An unset `${VAR}` password resolves to nothing, so `u:@db` remains: the
+/// verdict is the same whether the variable is set in the caller's shell or not.
+#[test]
+fn audit_secret_in_environment_flags_a_url_password_whose_variable_is_not_set() {
+	for value in [
+		"postgres://u:${PODUP_TEST_UNSET_URL_PASSWORD}@db/x",
+		"postgres://u:@db/x",
+	] {
+		let findings = url_value_findings(value);
+		assert_eq!(findings.len(), 1, "{value}: {findings:#?}");
+		assert_eq!(findings[0].reason, URL_REASON);
+	}
+}
+
+/// `${VAR}` as the password is a literal for this rule: the resolved value
+/// ends up in the container, as it does for `POSTGRES_PASSWORD: ${VAR}`. The
+/// raw document is parsed so the placeholder text reaches the check.
+#[test]
+fn audit_secret_in_environment_flags_a_placeholder_password_in_a_url() {
+	for value in [
+		"postgres://u:${PW}@db/x",
+		"postgres://u:${PW:-fallback}@db/x",
+	] {
+		let yaml = format!(
+			"services:\n  web:\n    image: alpine:3.20\n    environment:\n      DATABASE_URL: \"{value}\"\n"
+		);
+		let file = podup::parse_str_raw(&yaml).expect("compose parses");
+		let findings: Vec<Finding> = crate::audit::audit_file(&file, &[])
+			.findings
+			.into_iter()
+			.filter(|f| f.check == "secret_in_environment")
+			.collect();
+		assert_eq!(findings.len(), 1, "{value}: {findings:#?}");
+	}
+}
+
+/// The password is absent from the human text, the `--json` output and the
+/// table of the audit: the finding carries the variable name only.
+#[test]
+fn audit_secret_in_environment_url_password_never_reaches_any_output() {
+	let yaml = "services:\n  web:\n    image: alpine:3.20\n    environment:\n      DATABASE_URL: postgres://u:p4ss@db/x\n";
+	let file = podup::parse_str(yaml).expect("compose parses");
+	let report = crate::audit::audit_file(&file, &[]);
+	assert!(
+		report
+			.findings
+			.iter()
+			.any(|f| f.check == "secret_in_environment"),
+		"{:#?}",
+		report.findings
+	);
+
+	let mut text = String::new();
+	for f in &report.findings {
+		text.push_str(&format!("{} {} {}\n", f.service, f.check, f.reason));
+	}
+	assert!(!text.contains("p4ss"), "{text}");
+
+	let mut json: Vec<u8> = Vec::new();
+	crate::audit::render_json_to(&mut json, &report).expect("json renders");
+	let json = String::from_utf8_lossy(&json);
+	assert!(json.contains("secret_in_environment"), "{json}");
+	assert!(!json.contains("p4ss"), "{json}");
+
+	let mut table: Vec<u8> = Vec::new();
+	crate::audit::render_table_to(
+		&mut table,
+		&crate::audit::audited_containers(&file),
+		&report,
+	)
+	.expect("table renders");
+	let table = String::from_utf8_lossy(&table);
+	assert!(table.contains("web"), "{table}");
+	assert!(!table.contains("p4ss"), "{table}");
+}
+
+/// The scheme is matched without regard to case: an upper-case scheme with a
+/// password in its URL is flagged the same way.
+#[test]
+fn audit_secret_in_environment_flags_an_upper_case_scheme_with_a_password() {
+	let yaml = "services:\n  web:\n    image: alpine:3.20\n    environment:\n      DATABASE_URL: POSTGRES://u:p4ss@db/x\n";
+	let findings = url_findings(yaml);
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert_eq!(findings[0].reason, URL_REASON);
+}
+
+/// The findings of one `DATABASE_URL` value written as a plain mapping value.
+fn url_value_findings(value: &str) -> Vec<Finding> {
+	url_findings(&format!(
+		"services:\n  web:\n    image: alpine:3.20\n    environment:\n      DATABASE_URL: {value}\n"
+	))
+}
+
+#[test]
+fn audit_secret_in_environment_flags_an_unencoded_hash_in_a_password() {
+	let findings = url_value_findings("postgres://u:p#ss@db/x");
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert_eq!(findings[0].reason, URL_REASON);
+}
+
+#[test]
+fn audit_secret_in_environment_flags_an_unencoded_question_mark_in_a_password() {
+	let findings = url_value_findings("postgres://u:p?ss@db/x");
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert_eq!(findings[0].reason, URL_REASON);
+}
+
+#[test]
+fn audit_secret_in_environment_flags_an_unencoded_slash_in_a_password() {
+	let findings = url_value_findings("postgres://u:p/ss@db/x");
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert_eq!(findings[0].reason, URL_REASON);
+}
+
+#[test]
+fn audit_secret_in_environment_flags_an_unencoded_comma_in_a_password() {
+	let findings = url_value_findings("postgres://u:p,ss@db/x");
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert_eq!(findings[0].reason, URL_REASON);
+}
+
+#[test]
+fn audit_secret_in_environment_flags_an_unencoded_space_in_a_password() {
+	let findings = url_value_findings("postgres://u:p ss@db/x");
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert_eq!(findings[0].reason, URL_REASON);
+}
+
+#[test]
+fn audit_secret_in_environment_silent_for_url_shapes_that_carry_no_password() {
+	for value in [
+		"http://host:8080/path@x",
+		"https://example.com/@user",
+		"https://example.com:443/?q=a@b",
+		"https://host/a:b@c",
+		"redis://h1:6379,h2:6379",
+		"amqp://h:5672",
+		"http://[::1]:8080/a@b",
+		"http://[::1]/a@b",
+		"postgres://user@db:5432/app",
+		"https://host:8080#f/a@b",
+		"123://u:p@h",
+	] {
+		let findings = url_value_findings(value);
+		assert!(findings.is_empty(), "{value}: {findings:#?}");
+	}
+}
+
+/// Userinfo with a password in every shape the authority can take, so a
+/// password in a URL is found whatever the host looks like: a bracketed IPv6
+/// host with a port, a scheme with `+`, an `@` inside the password, and a
+/// no-break space inside the password.
+#[test]
+fn audit_secret_in_environment_flags_other_url_shapes_that_carry_a_password() {
+	for value in [
+		"postgres://u:p@[::1]:5432/db",
+		"git+ssh://u:p@h",
+		"postgres://u:p@ss@db/x",
+		"postgres://u:p\u{00A0}ss@db/x",
+		"redis://:p4ss@cache:6379/0",
+		"postgres://u:5432@db/x",
+		"postgres://u:p:ss@db/x",
+	] {
+		let findings = url_value_findings(value);
+		assert_eq!(findings.len(), 1, "{value}: {findings:#?}");
+		assert_eq!(findings[0].reason, URL_REASON);
+	}
+}
+
+/// Two services, each with a password in its `DATABASE_URL`: each service
+/// gets its own finding, named by the service it belongs to.
+#[test]
+fn audit_secret_in_environment_names_each_service_that_holds_a_url_password() {
+	let findings = url_findings(
+		"services:\n  web:\n    image: alpine:3.20\n    environment:\n      DATABASE_URL: postgres://u:p@h\n  api:\n    image: alpine:3.20\n    environment:\n      DATABASE_URL: postgres://u:p@h\n",
+	);
+	assert_eq!(findings.len(), 2, "{findings:#?}");
+	assert!(findings.iter().any(|f| f.service == "web"), "{findings:#?}");
+	assert!(findings.iter().any(|f| f.service == "api"), "{findings:#?}");
+}
+
+#[test]
+fn audit_secret_in_environment_flags_only_the_second_comma_separated_url_with_a_password() {
+	let findings = url_value_findings("redis://h1:6379,postgres://u:p@db/x");
+	assert_eq!(findings.len(), 1, "{findings:#?}");
+	assert_eq!(findings[0].reason, URL_REASON);
 }

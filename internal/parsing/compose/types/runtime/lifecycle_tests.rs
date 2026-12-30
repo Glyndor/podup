@@ -232,3 +232,36 @@ fn podman_on_failure_survives_a_round_trip() {
 	assert!(out.contains(X_PODMAN_ON_FAILURE), "{out}");
 	assert!(out.contains("kill"), "{out}");
 }
+
+#[test]
+fn misplaced_on_failure_at_service_level_warns_with_the_right_block() {
+	let mut unknown = IndexMap::new();
+	unknown.insert(
+		X_PODMAN_ON_FAILURE.to_string(),
+		serde_yaml::Value::String("restart".into()),
+	);
+	let warnings = misplaced_healthcheck_warnings("web", &unknown);
+	assert_eq!(warnings.len(), 1, "{warnings:#?}");
+	assert!(warnings[0].contains("service 'web'"), "{warnings:#?}");
+	assert!(warnings[0].contains(X_PODMAN_ON_FAILURE), "{warnings:#?}");
+	assert!(warnings[0].contains("healthcheck:"), "{warnings:#?}");
+}
+
+#[test]
+fn misplaced_warning_is_silent_without_the_key_or_with_other_extensions() {
+	let mut unknown = IndexMap::new();
+	unknown.insert(
+		"x-podman-autoupdate".to_string(),
+		serde_yaml::Value::String("registry".into()),
+	);
+	assert!(misplaced_healthcheck_warnings("web", &unknown).is_empty());
+	assert!(misplaced_healthcheck_warnings("web", &IndexMap::new()).is_empty());
+}
+
+#[test]
+fn a_misplaced_key_with_a_non_string_value_still_warns() {
+	let mut unknown = IndexMap::new();
+	unknown.insert(X_PODMAN_ON_FAILURE.to_string(), serde_yaml::Value::from(5));
+	let warnings = misplaced_healthcheck_warnings("web", &unknown);
+	assert_eq!(warnings.len(), 1, "{warnings:#?}");
+}
