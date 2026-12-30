@@ -179,6 +179,7 @@ pub(super) fn collect(file: &ComposeFile) -> Vec<String> {
 	let units = container_units(file);
 	unknown_top_level_keys(file, &mut out);
 	unknown_service_keys(&units, &mut out);
+	misplaced_healthcheck_keys(&units, &mut out);
 	nested_unknown_keys(file, &units, &mut out);
 	ignored_service_fields(&units, &mut out);
 	untranslatable_durations(&units, &mut out);
@@ -305,6 +306,17 @@ fn unknown_service_keys(units: &ContainerUnits<'_>, out: &mut Vec<String>) {
 				 (check for a typo or an unsupported compose feature)"
 			));
 		}
+	}
+}
+
+/// `healthcheck`-only keys found at service level: podup reads them only
+/// under `healthcheck:`, so the service-level copy has no effect.
+fn misplaced_healthcheck_keys(units: &ContainerUnits<'_>, out: &mut Vec<String>) {
+	for (service, def) in units {
+		out.extend(super::types::lifecycle::misplaced_healthcheck_warnings(
+			service,
+			&def.unknown,
+		));
 	}
 }
 

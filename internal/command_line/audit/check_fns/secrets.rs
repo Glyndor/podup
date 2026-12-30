@@ -114,6 +114,16 @@ pub fn check_secret_in_environment(
 			.iter()
 			.any(|s| SECRET_NAME_SEGMENTS.contains(&s.as_str()))
 		{
+			// Any name: a URL that carries a password is a secret whatever
+			// the variable is called. The name-based path below does not
+			// need to see it again; it is flagged once, here.
+			if value.as_deref().is_some_and(url_carries_password) {
+				out.push(finding(
+					name,
+					"secret_in_environment",
+					&format!("environment: {key} holds a password in its URL; move it to secrets:"),
+				));
+			}
 			continue;
 		}
 		if value.is_none() {
@@ -156,4 +166,98 @@ pub fn check_secret_in_environment(
 		));
 	}
 	out
+}
+
+/// Whether a value holds a URL whose authority carries a password. A URL
+/// starts at a separator-delimited token that holds `scheme://`; a comma or
+/// whitespace splits the value only where the next token opens a URL, so an
+/// unencoded `,`, `#`, `?`, `/` or space inside a password stays in its URL.
+/// The value is never returned or echoed; the caller learns yes or no only.
+fn url_carries_password(value: &str) -> bool {
+	let mut starts = vec![0];
+	for (i, ch) in value.char_indices() {
+		if is_url_separator(ch) {
+			let token_start = i + ch.len_utf8();
+			let token = value[token_start..]
+				.split(is_url_separator)
+				.next()
+				.unwrap_or("");
+			if opens_url(token) {
+				starts.push(token_start);
+			}
+		}
+	}
+	starts.iter().enumerate().any(|(n, &start)| {
+		let end = starts.get(n + 1).copied().unwrap_or(value.len());
+		url_has_password(value[start..end].trim_end_matches(is_url_separator))
+	})
+}
+
+fn is_url_separator(ch: char) -> bool {
+	ch == ',' || ch.is_whitespace()
+}
+
+/// A token opens a URL when its first `://` follows a scheme.
+fn opens_url(token: &str) -> bool {
+	token
+		.find("://")
+		.is_some_and(|p| scheme_before(&token[..p]))
+}
+
+/// One URL, from its scheme on. The authority runs to the first `/`; an
+/// unencoded `?`, `#` or `,` may still sit inside a password.
+///
+/// With an `@` in the authority, the userinfo is everything before the last
+/// `@`, and a `:` in it opens the password, empty or not. Without one, the
+/// text after the authority's first `:` decides: a leading port (digits then
+/// the end, `/`, `?` or `#`) is no password; otherwise an `@` later in the
+/// URL ends a password that starts after the `:`.
+fn url_has_password(url: &str) -> bool {
+	let Some(pos) = url.find("://") else {
+		return false;
+	};
+	if !scheme_before(&url[..pos]) {
+		return false;
+	}
+	let rest = &url[pos + 3..];
+	let authority_end = rest.find('/').unwrap_or(rest.len());
+	let authority = &rest[..authority_end];
+	if let Some(at) = authority.rfind('@') {
+		// `user:@host` counts: an unset `${VAR}` password resolves to nothing,
+		// and the verdict must not depend on the caller's shell.
+		return authority[..at].contains(':');
+	}
+	// An IPv6 host is written in brackets and holds colons of its own.
+	let host_end = if authority.starts_with('[') {
+		authority.find(']').map_or(0, |at| at + 1)
+	} else {
+		0
+	};
+	let Some(colon) = authority[host_end..].find(':').map(|at| host_end + at) else {
+		return false;
+	};
+	let tail = &rest[colon + 1..];
+	if starts_with_port(tail) {
+		return false;
+	}
+	tail.rfind('@').is_some_and(|at| at > 0)
+}
+
+/// Digits, then the end of the text or `/`, `?` or `#`.
+fn starts_with_port(text: &str) -> bool {
+	let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+	digits > 0 && matches!(text.as_bytes().get(digits), None | Some(b'/' | b'?' | b'#'))
+}
+
+/// True when the text ends in a scheme: a `[a-zA-Z0-9+.-]` run that holds a
+/// letter (the case is not significant), with any characters before the run
+/// discarded.
+fn scheme_before(prefix: &str) -> bool {
+	let run_start = prefix
+		.bytes()
+		.rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-')))
+		.map_or(0, |i| i + 1);
+	prefix.as_bytes()[run_start..]
+		.iter()
+		.any(|b| b.is_ascii_alphabetic())
 }

@@ -101,3 +101,52 @@ fn warns_on_typo_inside_provider_and_models() {
 		"got: {msgs:?}"
 	);
 }
+
+#[test]
+fn warns_on_x_podman_on_failure_at_service_level_and_names_healthcheck() {
+	let msgs =
+		diagnostics_for("services:\n  web:\n    image: nginx\n    x-podman-on-failure: restart\n");
+	let hits: Vec<&String> = msgs
+		.iter()
+		.filter(|m| m.contains("x-podman-on-failure"))
+		.collect();
+	assert_eq!(hits.len(), 1, "got: {msgs:?}");
+	assert!(hits[0].contains("service 'web'"), "got: {hits:?}");
+	assert!(hits[0].contains("healthcheck:"), "got: {hits:?}");
+}
+
+#[test]
+fn no_misplaced_warning_when_x_podman_on_failure_sits_under_healthcheck() {
+	let msgs = diagnostics_for(
+		"services:\n  web:\n    image: nginx\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      x-podman-on-failure: restart\n",
+	);
+	assert!(
+		!msgs.iter().any(|m| m.contains("belongs under healthcheck")),
+		"got: {msgs:?}"
+	);
+}
+
+#[test]
+fn the_misplaced_warning_names_only_the_service_that_has_the_key() {
+	let msgs = diagnostics_for(
+		"services:\n  web:\n    image: nginx\n  api:\n    image: nginx\n    x-podman-on-failure: restart\n",
+	);
+	let hits: Vec<&String> = msgs
+		.iter()
+		.filter(|m| m.contains("x-podman-on-failure"))
+		.collect();
+	assert_eq!(hits.len(), 1, "got: {msgs:?}");
+	assert!(hits[0].contains("service 'api'"), "got: {hits:?}");
+}
+
+#[test]
+fn a_correct_copy_under_healthcheck_does_not_silence_the_misplaced_one() {
+	let msgs = diagnostics_for(
+		"services:\n  web:\n    image: nginx\n    x-podman-on-failure: restart\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n      x-podman-on-failure: restart\n",
+	);
+	let hits: Vec<&String> = msgs
+		.iter()
+		.filter(|m| m.contains("belongs under"))
+		.collect();
+	assert_eq!(hits.len(), 1, "got: {msgs:?}");
+}
