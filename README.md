@@ -23,9 +23,9 @@ and older are not supported: podup refuses to work with an older engine. It runs
 on Linux, macOS and Windows (x86_64 and arm64).
 
 Current Debian and Ubuntu releases ship an older Podman of their own. The apt
-repository below carries Podman 6.2.0 for Debian 13 and Ubuntu 24.04 and 26.04,
-and installing podup from it installs that Podman too; see
-[Platforms](docs/docker-migration.md#platforms). To install only Podman 6.2.0
+repository below carries a Podman that meets this minimum for Debian 13 and
+Ubuntu 24.04 and 26.04, and installing podup from it installs that Podman too;
+see [Platforms](docs/docker-migration.md#platforms). To install only Podman
 there, use the same installer with the package name `podman`:
 
 ```sh
