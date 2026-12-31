@@ -17,6 +17,12 @@ mod harness;
 #[path = "config_contract/ingress_reload.rs"]
 mod ingress_reload;
 
+#[path = "config_contract/egress_private.rs"]
+mod egress_private;
+
+#[path = "config_contract/config_secrets.rs"]
+mod config_secrets;
+
 use harness::{bin, podman_up};
 use std::process::Command;
 use tempfile::tempdir;

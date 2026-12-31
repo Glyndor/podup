@@ -168,6 +168,7 @@ fn a_forward_is_read() {
 			listen: 587,
 			host: name("smtp.example.net"),
 			port: 587,
+			private: false,
 		}]
 	);
 }
@@ -185,7 +186,7 @@ fn an_empty_file_has_no_header() {
 /// The header must say version 1, and it must come first.
 #[test]
 fn a_wrong_header_is_refused() {
-	assert_eq!(refuse("podup-egress 3\n"), refusal(1, HEADER_REASON));
+	assert_eq!(refuse("podup-egress 4\n"), refusal(1, HEADER_REASON));
 	assert_eq!(refuse("listen 3128\n"), refusal(1, HEADER_REASON));
 }
 

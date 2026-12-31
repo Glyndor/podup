@@ -254,7 +254,7 @@ Django, Laravel and WordPress have no pack. Their optional rules, and what the f
 
 ## Commands
 
-- `podup config` prints the policy text the filter reads: the header, the pack in force with its version and digest, the identity, the listener, the upstream, the rules of the pack and the rules of the operator.
+- `podup config` prints the policy text the filter reads: the header, the pack in force with its version and digest, the identity, the listener, the upstream, the rules of the pack and the rules of the operator. `podup config` prints the policy with its comments, so do not write a secret in it.
 - `podup run SERVICE` starts the service's dependencies first, the filter among them, unless `--no-deps` is given. With `--no-deps` the filter is not started, so nothing listens on the published address unless the filter is already running. Unlike `x-podup-egress`, this key adds no refusal to `--no-deps`.
 - `podup generate quadlet` refuses a project that has the declaration, with this message: `service 'web' declares x-podup-ingress, and the policy of its filter is inline content that the Quadlet export does not write yet; run the project with podup up, or remove x-podup-ingress`. Run the project with `podup up` instead.
 

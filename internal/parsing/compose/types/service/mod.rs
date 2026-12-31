@@ -649,6 +649,11 @@ pub struct EgressRule {
 	/// `{host, ports}`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub tcp: Option<String>,
+	/// `private:` allows private and shared (carrier-grade NAT) addresses for this
+	/// entry; loopback, link-local, multicast, reserved and cloud metadata addresses
+	/// stay refused.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub private: bool,
 }
 
 /// `credential_spec:` is the source of a Windows managed-service-account credential
