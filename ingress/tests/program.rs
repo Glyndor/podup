@@ -293,3 +293,19 @@ fn two_hundred_free_ports_are_different_and_in_the_range() {
 	let inside = ports.iter().all(|port| (20000..30000).contains(port));
 	assert!(ports.len() == 200 && inside, "{ports:?}");
 }
+
+#[test]
+fn a_port_passed_over_does_not_repeat_the_next_one() {
+	let first = free_port();
+	let held: Vec<_> = (1..=3)
+		.filter_map(|step| std::net::TcpListener::bind(("127.0.0.1", first + step)).ok())
+		.collect();
+	let ports: Vec<u16> = (0..6).map(|_| free_port()).collect();
+	let different: std::collections::HashSet<u16> = ports.iter().copied().collect();
+	assert_eq!(
+		different.len(),
+		ports.len(),
+		"{ports:?} with {} held",
+		held.len()
+	);
+}

@@ -142,12 +142,13 @@ fn answer(mut stream: TcpStream, reply: &[u8], echo: bool, trickle: bool, got: &
 const PORTS: std::ops::Range<usize> = 20000..30000;
 
 /// A port that was free a moment ago on the wildcard and on the loopback address, so the filter can bind it beside any
-/// other listener of the test. The walk starts at an offset of the process id and moves on by one with each call.
+/// other listener of the test. The walk starts at an offset of the process id, and each port tried moves it on, so a busy
+/// port that is passed over does not make the next call give the same one again.
 pub fn free_port() -> u16 {
 	static NEXT: AtomicUsize = AtomicUsize::new(0);
-	let first = (std::process::id() as usize + NEXT.fetch_add(1, Ordering::SeqCst)) % PORTS.len();
+	let first = std::process::id() as usize;
 	(0..PORTS.len())
-		.map(|step| PORTS.start + (first + step) % PORTS.len())
+		.map(|_| PORTS.start + (first + NEXT.fetch_add(1, Ordering::SeqCst)) % PORTS.len())
 		.find(|&port| both_addresses_free(port))
 		.expect("a free port from 20000 to 29999") as u16
 }
