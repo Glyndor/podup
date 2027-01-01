@@ -385,7 +385,8 @@ fn warn_if_key_looks_interpolated(key: &serde_yaml::Value, warned: &mut HashSet<
 		return;
 	}
 	tracing::warn!(
-		"The key '{s}' is not interpolated. Docker Compose does not interpolate mapping keys, so it is used as written."
+		"The key '{}' is not interpolated. Docker Compose does not interpolate mapping keys, so it is used as written.",
+		crate::error::sanitize_name(s)
 	);
 }
 

@@ -50,7 +50,7 @@ fn message_for(name: &str, job: &Job) -> Option<String> {
 /// Emit the warnings for `jobs`, one `warn` event each.
 pub(crate) fn warn_unscheduled<'a>(jobs: impl IntoIterator<Item = (&'a String, &'a Job)>) {
 	for message in unscheduled_messages(jobs) {
-		tracing::warn!("{message}");
+		tracing::warn!("{}", crate::error::sanitize_name(&message));
 	}
 }
 

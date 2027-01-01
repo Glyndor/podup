@@ -11,6 +11,7 @@ fn diagnostics_for(yaml: &str) -> Vec<String> {
 mod build_fields;
 mod durations;
 mod network_ports;
+mod one_line;
 mod pre_start;
 mod secrets_configs;
 mod service_fields;

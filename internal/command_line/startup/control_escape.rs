@@ -13,8 +13,10 @@ fn unsafe_here(c: char) -> bool {
 /// Escape every control character except line feed and tab, so a name inside a
 /// log message cannot start a terminal sequence (ESC, C1 such as U+009B), move
 /// the cursor to overwrite the text before it (CR, backspace) or hide text
-/// (NUL, BEL). A line feed stays because the message layout uses it; a name
-/// that carries one is still bounded by the `podup:` prefix of the next line.
+/// (NUL, BEL). A line feed stays because podup's own messages span several
+/// lines. This function does not stop a name from adding a line: names are
+/// cleaned where the message is made (`sanitize_name`), so a line break from a
+/// compose file is escaped before it reaches a log line.
 ///
 /// Bidirectional and zero-width characters are escaped too, since they reorder
 /// or hide the text around them.

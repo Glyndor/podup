@@ -246,7 +246,10 @@ fn warn_unset(var: &str, warned: &mut HashSet<String>) {
 	if !warned.insert(var.to_string()) {
 		return;
 	}
-	tracing::warn!("The {var} variable is not set. Defaulting to a blank string.");
+	tracing::warn!(
+		"The {} variable is not set. Defaulting to a blank string.",
+		crate::error::sanitize_name(var)
+	);
 }
 
 /// Attach the text of the offending reference to an error that does not carry

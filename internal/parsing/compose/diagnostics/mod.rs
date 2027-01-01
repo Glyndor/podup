@@ -162,6 +162,11 @@ fn is_client_address_warning(msg: &str) -> bool {
 /// Emit one diagnostic warning, honouring the parse-time gate for the
 /// port-exposure message. All other warnings are emitted unconditionally
 /// to keep the existing behaviour for every other category.
+///
+/// A diagnostic is one line. Names from the file are escaped here, once for
+/// all: a key or a service name that holds a line break, a control character
+/// or a bidi mark is written out as an escape, so it cannot split the warning
+/// or drive the terminal.
 pub(super) fn emit_diagnostic(msg: &str) {
 	if is_port_exposure_warning(msg) && port_exposure_suppressed() {
 		return;
@@ -169,7 +174,7 @@ pub(super) fn emit_diagnostic(msg: &str) {
 	if is_client_address_warning(msg) && !SHOW_CLIENT_ADDRESS_WARNING.with(|c| c.get()) {
 		return;
 	}
-	tracing::warn!("{msg}");
+	tracing::warn!("{}", crate::error::sanitize_name(msg));
 }
 
 /// Collect a warning for every parsed-but-unsupported key or field in `file`.

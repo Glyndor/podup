@@ -36,8 +36,11 @@ pub(super) fn check_drive_entry(service: &str, file: &ComposeFile, spec: &str) -
 	}
 	if let Some(letter) = spec.get(..1).filter(|l| file.volumes.contains_key(*l)) {
 		tracing::warn!(
-			"service '{service}' volume '{spec}': '{letter}' is read as a drive letter, not as \
-			 the volume of that name; write the long form (type: bind) to be sure"
+			"service '{}' volume '{}': '{}' is read as a drive letter, not as \
+			 the volume of that name; write the long form (type: bind) to be sure",
+			crate::error::sanitize_name(service),
+			crate::error::sanitize_name(spec),
+			crate::error::sanitize_name(letter)
 		);
 	}
 	Ok(())

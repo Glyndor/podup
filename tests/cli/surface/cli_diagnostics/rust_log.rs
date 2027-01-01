@@ -166,10 +166,10 @@ fn a_directive_for_a_field_selects_the_events_that_carry_it() {
 #[test]
 fn control_characters_are_escaped_in_the_line() {
 	let compose =
-		"services:\n  web:\n    image: alpine\n    \"bogus\\u001b[2J\\u0007\\u009b\\r\": oops\n";
+		"services:\n  web:\n    image: alpine\n    \"bogus\\u001b[2J\\u0007\\u009b\\r\\n\": oops\n";
 	assert_eq!(
 		stderr_with(compose, None),
-		"podup: warning: service 'web': unknown key 'bogus\\x1b[2J\\x07\\u{9b}\\r' is ignored (check for a typo or an unsupported compose feature)\n",
+		"podup: warning: service 'web': unknown key 'bogus\\u{1b}[2J\\u{7}\\u{9b}\\r\\n' is ignored (check for a typo or an unsupported compose feature)\n",
 		"RUST_LOG=None"
 	);
 }

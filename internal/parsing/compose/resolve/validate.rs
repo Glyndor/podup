@@ -113,7 +113,11 @@ fn validate_container(
 			.as_deref()
 			.filter(|p| crate::engine::build::is_time_based_pull_policy(p))
 		{
-			tracing::warn!(service = %name, "{}", crate::engine::build::pull_policy_warning(policy));
+			tracing::warn!(
+				service = %crate::error::sanitize_name(name),
+				"{}",
+				crate::error::sanitize_name(&crate::engine::build::pull_policy_warning(policy))
+			);
 		}
 		validate_service_name(name)?;
 		if svc.image.is_none() && svc.build.is_none() {
@@ -227,8 +231,10 @@ fn validate_volume_refs(
 		if let Some(name) = named.filter(|name| !uninterpolated || !holds_placeholder(name)) {
 			if !file.volumes.contains_key(name) {
 				return Err(ComposeError::Unsupported(format!(
-					"service '{service}' refers to undefined volume '{name}'; declare it under the \
-					 top-level 'volumes:' key"
+					"service '{}' refers to undefined volume '{}'; declare it under the \
+					 top-level 'volumes:' key",
+					crate::error::sanitize_name(service),
+					crate::error::sanitize_name(name)
 				)));
 			}
 		}
@@ -531,3 +537,7 @@ mod targets_tests;
 #[cfg(test)]
 #[path = "validate_egress_tests.rs"]
 mod egress_tests;
+
+#[cfg(test)]
+#[path = "validate_service_name_tests.rs"]
+mod service_name_tests;

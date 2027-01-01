@@ -101,8 +101,9 @@ fn load_env_file_entries_with(
 			// compose-go logs a warning and falls back to dotenv parsing
 			// rather than failing the file; match that lenient behaviour.
 			tracing::warn!(
-				"env_file format '{format}' is not supported; parsing '{}' as dotenv",
-				entry.path()
+				"env_file format '{}' is not supported; parsing '{}' as dotenv",
+				crate::error::sanitize_name(format),
+				crate::error::sanitize_name(&entry.path())
 			);
 		}
 
@@ -126,7 +127,7 @@ fn load_env_file_entries_with(
 			Err(e) => {
 				return Err(ComposeError::EnvFile(format!(
 					"cannot read env file {}: {e}",
-					abs.display()
+					crate::error::sanitize_name(&abs.display().to_string())
 				)))
 			}
 		};
