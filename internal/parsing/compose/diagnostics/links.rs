@@ -38,10 +38,9 @@ pub(super) fn link_fields(file: &ComposeFile, units: &ContainerUnits<'_>, out: &
 			if alias == target {
 				continue;
 			}
+			// A target that is no service of the file is said once, by
+			// `outside_names`, for the bare and the aliased form alike.
 			let Some(linked) = file.services.get(target) else {
-				out.push(format!(
-					"service '{name}': link '{link}' names no service of this file and is ignored"
-				));
 				continue;
 			};
 			let mine = joined_networks(def);

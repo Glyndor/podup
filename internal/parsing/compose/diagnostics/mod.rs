@@ -18,6 +18,7 @@ mod ignored_fields;
 mod ingress_values;
 mod links;
 mod nested_raw;
+mod outside_names;
 mod port_exposure;
 use durations::untranslatable_durations;
 use ignored_fields::{
@@ -196,6 +197,7 @@ pub(super) fn collect(file: &ComposeFile) -> Vec<String> {
 	ignored_network_fields(file, &mut out);
 	ignored_service_network_fields(&units, &mut out);
 	link_fields(file, &units, &mut out);
+	outside_names::outside_names(file, &units, &mut out);
 	ignored_secret_config_drivers(file, &mut out);
 	ignored_models(file, &mut out);
 	ignored_restart_policy_fields(&units, &mut out);

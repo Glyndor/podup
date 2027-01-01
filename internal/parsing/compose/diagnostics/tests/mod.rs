@@ -13,6 +13,7 @@ mod durations;
 mod error_line;
 mod network_ports;
 mod one_line;
+mod outside_names;
 mod pre_start;
 mod secrets_configs;
 mod service_fields;
