@@ -390,6 +390,7 @@ fn insert(file: &mut ComposeFile, plan: Plan) {
 		config_name(owner),
 		ConfigConfig {
 			content: Some(plan.text),
+			generated: true,
 			..Default::default()
 		},
 	);

@@ -1,4 +1,4 @@
-use super::ComposeFile;
+use super::{ComposeFile, REDACTED_PLACEHOLDER};
 use crate::parse_str;
 
 #[test]
@@ -62,13 +62,97 @@ configs:
 }
 
 #[test]
-fn redaction_keeps_the_content_of_the_config_of_a_declared_filter() {
+fn redaction_keeps_the_policy_podup_generated_for_a_declared_filter() {
+	let dir = tempfile::tempdir().expect("a temporary directory");
+	std::fs::write(
+		dir.path().join("ingress.policy"),
+		"podup-ingress 1\npublic-host www.example.com\n",
+	)
+	.expect("the policy is written");
+	let mut file = parse_str(
+		r#"
+services:
+  app:
+    image: x
+    x-podup-ingress:
+      policy: ./ingress.policy
+      port: 3000
+      publish: "127.0.0.1:8080"
+"#,
+	)
+	.unwrap();
+	crate::compose::normalize_default_network(&mut file);
+	crate::compose::ingress::add_ingress(&mut file, dir.path()).unwrap();
+	file.redact_inline_content();
+	let kept = file.configs["ingress-app"]
+		.content
+		.as_deref()
+		.unwrap_or_default();
+	assert!(kept.starts_with("podup-ingress 1\n"), "{kept}");
+	assert_ne!(kept, REDACTED_PLACEHOLDER);
+}
+
+#[test]
+fn redaction_blanks_a_user_config_named_like_a_declared_filter() {
 	let mut file = filter_config_file("app", "ingress-app");
 	file.redact_inline_content();
 	assert_eq!(
 		file.configs["ingress-app"].content.as_deref(),
-		Some("effective-policy-body"),
-		"the effective policy of a declared filter stays readable"
+		Some(REDACTED_PLACEHOLDER),
+		"a config the user wrote under the generated name is not podup's"
+	);
+}
+
+#[test]
+fn redaction_keeps_the_rules_podup_generated_for_a_declared_egress_proxy() {
+	let mut file = parse_str(
+		r#"
+services:
+  app:
+    image: x
+    x-podup-egress: [{host: api.example.com}]
+"#,
+	)
+	.unwrap();
+	crate::compose::normalize_default_network(&mut file);
+	crate::compose::egress::add_proxies(&mut file).unwrap();
+	file.redact_inline_content();
+	let kept = file.configs["egress-app"]
+		.content
+		.as_deref()
+		.unwrap_or_default();
+	assert!(kept.starts_with("podup-egress "), "{kept}");
+	assert_ne!(kept, REDACTED_PLACEHOLDER);
+}
+
+#[test]
+fn redaction_blanks_a_user_config_named_like_a_declared_egress_proxy() {
+	let mut file = parse_str(
+		r#"
+services:
+  app:
+    image: x
+    x-podup-egress: [{host: api.example.com}]
+  web:
+    image: x
+configs:
+  egress-app:
+    content: token=s3cret
+  egress-web:
+    content: written-by-the-user
+"#,
+	)
+	.unwrap();
+	file.redact_inline_content();
+	assert_eq!(
+		file.configs["egress-app"].content.as_deref(),
+		Some(REDACTED_PLACEHOLDER),
+		"a config the user wrote under the generated name is not podup's"
+	);
+	assert_eq!(
+		file.configs["egress-web"].content.as_deref(),
+		Some(REDACTED_PLACEHOLDER),
+		"a config a service does not generate for stays blanked"
 	);
 }
 

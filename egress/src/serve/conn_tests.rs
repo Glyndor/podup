@@ -442,6 +442,7 @@ fn fixed_rule(addresses: &[&str], port: u16) -> FixedForward {
 			.iter()
 			.map(|text| text.parse().expect("the test address parses"))
 			.collect(),
+		private: false,
 	}
 }
 

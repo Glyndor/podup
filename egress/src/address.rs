@@ -224,7 +224,7 @@ fn unmap(address: IpAddr) -> IpAddr {
 /// Private means a private network and nothing wider: the machine itself, the link (where a
 /// cloud keeps its metadata address), the other metadata addresses, the reserved and the translated
 /// ranges stay refused.
-fn lifted_for_private(reason: Refused) -> bool {
+pub fn lifted_for_private(reason: Refused) -> bool {
 	matches!(reason, Refused::Private | Refused::Shared)
 }
 

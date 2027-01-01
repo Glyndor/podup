@@ -23,14 +23,14 @@ networks:
     internal: true
 ";
 
-fn loaded(yaml: &str) -> ComposeFile {
+pub(super) fn loaded(yaml: &str) -> ComposeFile {
 	let mut file = parse_str(yaml).unwrap();
 	crate::compose::normalize_default_network(&mut file);
 	add_proxies(&mut file).unwrap();
 	file
 }
 
-fn rules_text(file: &ComposeFile) -> String {
+pub(super) fn rules_text(file: &ComposeFile) -> String {
 	file.configs["egress-app"]
 		.content
 		.clone()
@@ -38,7 +38,7 @@ fn rules_text(file: &ComposeFile) -> String {
 }
 
 /// A lookup that answers `addresses` and counts its calls.
-fn answering(
+pub(super) fn answering(
 	addresses: Vec<IpAddr>,
 	calls: Arc<AtomicUsize>,
 ) -> impl Fn(String, u16) -> std::future::Ready<io::Result<Vec<IpAddr>>> {
@@ -48,7 +48,7 @@ fn answering(
 	}
 }
 
-fn ip(text: &str) -> IpAddr {
+pub(super) fn ip(text: &str) -> IpAddr {
 	text.parse().unwrap()
 }
 
@@ -259,9 +259,15 @@ async fn only_the_enabled_services_are_looked_up() {
 			"no such host",
 		)))
 	};
-	super::resolve_targets_inner(&mut file, Some(&enabled), Duration::from_secs(5), lookup)
-		.await
-		.expect("the disabled declaration is not looked up");
+	super::resolve_targets_inner(
+		&mut file,
+		Some(&enabled),
+		Duration::from_secs(5),
+		lookup,
+		crate::compose::egress::PROXY_RULES_VERSION,
+	)
+	.await
+	.expect("the disabled declaration is not looked up");
 	assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
@@ -453,5 +459,26 @@ networks:
 		rules_text(&file),
 		before,
 		"no config is updated on a failed run"
+	);
+}
+
+#[tokio::test]
+async fn a_private_address_without_the_mark_says_how_to_allow_it() {
+	let mut file = loaded(NAMED);
+	let calls = Arc::new(AtomicUsize::new(0));
+	let err = resolve_targets_with(
+		&mut file,
+		Duration::from_secs(5),
+		answering(vec![ip("10.0.0.5")], calls),
+	)
+	.await
+	.expect_err("a private address without the mark is refused");
+	let msg = err.to_string();
+	assert!(msg.contains("refuses (private)"), "{msg}");
+	assert!(
+		msg.ends_with(
+			"; set private: true on this entry to allow it; the rule is not written, so up stops"
+		),
+		"{msg}"
 	);
 }

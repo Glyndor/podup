@@ -95,6 +95,11 @@ pub struct ConfigConfig {
 	/// Driver used to render the config as a template before delivery.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub template_driver: Option<String>,
+	/// True only for a config podup generated in this load (the rules of an
+	/// egress proxy, the policy of an ingress filter). Serde never reads or
+	/// writes it, so a user-written config of the same name is not exempt.
+	#[serde(skip)]
+	pub(crate) generated: bool,
 }
 
 /// Top-level `models:` entry (Compose v2.38) declares an AI model the
@@ -191,33 +196,23 @@ impl ComposeFile {
 	/// to a `file:` or `environment:` source are left untouched: they name a
 	/// source, they do not embed the value.
 	///
-	/// The config of a generated ingress filter is left alone: it holds the
-	/// effective policy of the filter, which names the hosts the service
-	/// answers to and the rules it refuses with, and the operator reads it
-	/// with `podup config` to know which pack is in force. The name of that
-	/// config is reserved for podup, so no other config is exempted.
+	/// A config podup generated in this load keeps its content: the policy of
+	/// an ingress filter (which names the hosts the service answers to, and the
+	/// rules it refuses with) and the rules of an egress proxy. They hold no
+	/// secret, and the operator reads them with `podup config`. The exemption
+	/// is the `generated` flag, set only where podup writes the config, so a
+	/// user-written config under the same name is redacted like any other.
 	pub fn redact_inline_content(&mut self) {
 		for secret in self.secrets.values_mut() {
 			if secret.content.is_some() {
 				secret.content = Some(REDACTED_PLACEHOLDER.to_string());
 			}
 		}
-		let generated = self.generated_config_names();
-		for (name, config) in self.configs.iter_mut() {
-			if config.content.is_some() && !generated.iter().any(|kept| kept == name) {
+		for config in self.configs.values_mut() {
+			if config.content.is_some() && !config.generated {
 				config.content = Some(REDACTED_PLACEHOLDER.to_string());
 			}
 		}
-	}
-
-	/// The names of the configs podup generated for an ingress filter: the
-	/// config of every service that declares the filter.
-	fn generated_config_names(&self) -> Vec<String> {
-		self.services
-			.iter()
-			.filter(|(_, service)| service.ingress.is_some())
-			.map(|(name, _)| crate::compose::ingress::config_name(name))
-			.collect()
 	}
 
 	/// Drop every captured unknown key that the diagnostics pass reports as

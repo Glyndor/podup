@@ -13,6 +13,7 @@ fn host(host: &str, ports: &[u16]) -> EgressRule {
 		host: Some(host.into()),
 		ports: ports.into(),
 		tcp: None,
+		private: false,
 	}
 }
 
@@ -21,6 +22,21 @@ fn tcp(tcp: &str) -> EgressRule {
 		host: None,
 		ports: vec![],
 		tcp: Some(tcp.into()),
+		private: false,
+	}
+}
+
+fn private_tcp(name: &str) -> EgressRule {
+	EgressRule {
+		private: true,
+		..tcp(name)
+	}
+}
+
+fn private_host(host: &str, ports: &[u16]) -> EgressRule {
+	EgressRule {
+		private: true,
+		..self::host(host, ports)
 	}
 }
 
@@ -142,10 +158,78 @@ fn tcp_names_are_normalised_deduplicated_and_addresses_are_left_out() {
 	assert_eq!(
 		names,
 		vec![
-			("db.example".to_string(), 443),
-			("db.example".to_string(), 8443)
+			("db.example".to_string(), 443, false),
+			("db.example".to_string(), 8443, false)
 		]
 	);
+}
+
+#[test]
+fn a_private_tcp_address_is_a_version_three_forward_line_with_the_word() {
+	let text = rules_file("web", &[private_tcp("10.0.0.5:5432")]).unwrap();
+	assert_eq!(
+		text,
+		"podup-egress 3\nlisten 3128\nforward 5432 10.0.0.5 5432 private\n"
+	);
+}
+
+#[test]
+fn a_private_host_stays_version_two_with_the_allow_word() {
+	let text = rules_file("web", &[private_host("10.0.0.5", &[8443])]).unwrap();
+	assert_eq!(
+		text,
+		"podup-egress 2\nlisten 3128\nallow 10.0.0.5 8443 private\n"
+	);
+}
+
+#[test]
+fn a_private_tcp_name_is_a_version_three_fixed_line_with_the_word() {
+	let mut targets = HashMap::new();
+	targets.insert(
+		("db.example".to_string(), 5432),
+		vec!["10.0.0.5".parse::<IpAddr>().unwrap()],
+	);
+	let text =
+		super::rules_file::rules_file_with("web", &[private_tcp("db.example:5432")], &targets)
+			.unwrap();
+	assert_eq!(
+		text,
+		"podup-egress 3\nlisten 3128\nfixed 5432 db.example 5432 10.0.0.5 private\n"
+	);
+}
+
+#[test]
+fn a_literal_refused_without_the_mark_says_how_to_allow_it() {
+	let err = rules_file("web", &[tcp("10.0.0.5:5432")]).unwrap_err();
+	let ComposeError::Unsupported(message) = err else {
+		panic!("expected Unsupported")
+	};
+	assert!(message.contains("address 10.0.0.5 is refused by the proxy (private)"));
+	assert!(message.ends_with("; set private: true on this entry to allow it"));
+}
+
+#[test]
+fn a_loopback_literal_stays_refused_with_the_mark_and_names_no_way_out() {
+	let err = rules_file("web", &[private_tcp("127.0.0.1:5432")]).unwrap_err();
+	let ComposeError::Unsupported(message) = err else {
+		panic!("expected Unsupported")
+	};
+	assert!(message.contains("address 127.0.0.1 is refused by the proxy (loopback)"));
+	assert!(!message.contains("set private: true"));
+}
+
+#[test]
+fn the_same_destination_marked_on_one_entry_only_is_refused() {
+	let err = rules_file(
+		"web",
+		&[tcp("db.example:5432"), private_tcp("DB.example:5432")],
+	)
+	.unwrap_err();
+	let ComposeError::Unsupported(message) = err else {
+		panic!("expected Unsupported")
+	};
+	assert!(message
+		.contains("tcp entries 1 and 2 name the same destination, one of them private; keep one"));
 }
 
 #[test]
@@ -273,4 +357,40 @@ fn a_public_literal_address_is_written_as_a_forward_or_an_allow() {
 	.unwrap();
 	assert!(text.contains("forward 5432 203.0.113.7 5432\n"), "{text}");
 	assert!(text.contains("allow 203.0.113.8 22\n"), "{text}");
+}
+
+#[test]
+fn a_private_wildcard_covers_a_name_listed_without_the_mark() {
+	let text = rules_file(
+		"web",
+		&[
+			private_host("*.corp.example", &[443]),
+			host("db.corp.example", &[443, 5432]),
+		],
+	)
+	.unwrap();
+	let lines: Vec<&str> = text.lines().collect();
+	assert!(
+		lines.contains(&"allow *.corp.example 443 private"),
+		"{text}"
+	);
+	assert!(lines.contains(&"allow db.corp.example 443"), "{text}");
+	assert!(lines.contains(&"allow db.corp.example 5432"), "{text}");
+	let parsed = Rules::parse(&text).unwrap();
+	let name = |s| normalise_host(s).unwrap();
+	let on_443 = parsed.permits(&name("db.corp.example"), 443).unwrap();
+	assert!(on_443.private, "the wildcard mark must cover db on 443");
+	let on_5432 = parsed.permits(&name("db.corp.example"), 5432).unwrap();
+	assert!(!on_5432.private, "5432 is listed only without the mark");
+}
+
+#[test]
+fn the_pinned_proxy_refuses_version_three_and_reads_version_two() {
+	let v3 = "podup-egress 3\nlisten 0.0.0.0:1\nforward 5432 10.0.0.5 5432 private\n";
+	let err = super::rules_file::proxy_reads("web", v3, 2)
+		.unwrap_err()
+		.to_string();
+	assert!(err.contains("needs a newer egress proxy"), "{err}");
+	assert!(super::rules_file::proxy_reads("web", v3, 3).is_ok());
+	assert!(super::rules_file::proxy_reads("web", "podup-egress 2\nlisten 0.0.0.0:1\n", 2).is_ok());
 }
