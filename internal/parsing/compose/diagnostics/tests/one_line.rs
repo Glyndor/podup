@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 /// The text the log writes for `msgs`, one warning after another, through the
 /// same subscriber the CLI installs.
-fn logged(msgs: &[String]) -> String {
+pub(super) fn logged(msgs: &[String]) -> String {
 	let bytes = Arc::new(Mutex::new(Vec::new()));
 	let subscriber = crate::ui::log::capture(bytes.clone());
 	tracing::subscriber::with_default(subscriber, || {

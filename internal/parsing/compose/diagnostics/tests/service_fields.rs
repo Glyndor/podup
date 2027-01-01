@@ -214,7 +214,7 @@ fn an_alias_link_that_cannot_work_is_reported_as_ignored() {
 	);
 	assert!(
 		msgs.iter()
-			.any(|m| m.contains("ghost:g") && m.contains("names no service")),
+			.any(|m| m.contains("links names 'ghost'") && m.contains("the link is ignored")),
 		"got: {msgs:?}"
 	);
 }
