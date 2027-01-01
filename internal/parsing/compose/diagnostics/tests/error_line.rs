@@ -71,6 +71,8 @@ services:
 		extra_file: None,
 		expected: r"ba\nse\u{1b}",
 	},
+	// Windows refuses a file name with a line break, so this row runs on Unix only.
+	#[cfg(unix)]
 	Case {
 		group: "extends cycle through a file whose name has a line break",
 		compose: r#"services:
