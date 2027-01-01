@@ -1,7 +1,7 @@
 //! `podup config` prints the rules of an egress proxy. A `host:` entry marked
 //! `private: true` writes version 2 with the word on its `allow` line, and a
-//! `tcp:` entry marked so needs a newer proxy than this podup starts, so
-//! `config` refuses it. A file without the key prints the same bytes as a file
+//! `tcp:` entry marked so writes version 3 with the word on its `forward` line.
+//! A file without the key prints the same bytes as a file
 //! that sets `private: false`. `config` needs no engine, so these run everywhere.
 
 use crate::harness::bin;
@@ -59,16 +59,23 @@ fn a_private_host_entry_writes_version_two_with_the_allow_word() {
 }
 
 #[test]
-fn a_private_tcp_entry_is_refused_by_config_with_the_way_out() {
-	let out = config_with(
+fn a_private_tcp_entry_prints_version_three_with_the_word_on_its_forward_line() {
+	let printed = printed_for(
 		"{tcp: \"10.0.0.5:5432\", private: true}",
 		&format!("t{}-egressprivtcp", std::process::id()),
 	);
-	assert!(!out.status.success(), "a private tcp entry must be refused");
-	let stderr = String::from_utf8_lossy(&out.stderr);
 	assert!(
-		stderr.contains("tcp with private: true needs a newer egress proxy than the one this podup starts; use host: with private: true"),
-		"the refusal must name the way out: {stderr}"
+		printed.lines().any(|l| l.trim() == "podup-egress 3"),
+		"a private tcp entry writes version 3: {printed}"
+	);
+	let line = printed
+		.lines()
+		.map(str::trim)
+		.find(|l| l.starts_with("forward ") && l.contains("10.0.0.5"))
+		.unwrap_or_else(|| panic!("the rules must forward to the target: {printed}"));
+	assert!(
+		line.ends_with(" private"),
+		"the forward line must carry the private word at its end: {line}"
 	);
 }
 
