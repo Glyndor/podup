@@ -207,8 +207,10 @@ fn refuse_empty_volume_source(
 	});
 	match unset {
 		Some(name) => Err(crate::error::ComposeError::Invalid(format!(
-			"{path}: the source of '{}' is empty because {name} is not set",
-			crate::error::sanitize_name(entry)
+			"{}: the source of '{}' is empty because {} is not set",
+			crate::error::sanitize_name(path),
+			crate::error::sanitize_name(entry),
+			crate::error::sanitize_name(name)
 		))),
 		None => Ok(()),
 	}

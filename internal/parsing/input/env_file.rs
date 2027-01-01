@@ -103,7 +103,7 @@ fn load_env_file_entries_with(
 			tracing::warn!(
 				"env_file format '{}' is not supported; parsing '{}' as dotenv",
 				crate::error::sanitize_name(format),
-				crate::error::sanitize_name(&entry.path())
+				crate::error::sanitize_name(entry.path())
 			);
 		}
 

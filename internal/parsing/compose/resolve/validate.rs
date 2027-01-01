@@ -174,7 +174,8 @@ fn validate_ports(service: &str, ports: &[PortMapping], uninterpolated: bool) ->
 	for parsed in parse_ports(&checked)? {
 		if parsed.container_port == 0 || parsed.host_port == Some(0) {
 			return Err(ComposeError::InvalidPort(format!(
-				"service '{service}' has a port of 0; ports must be in 1-65535"
+				"service '{}' has a port of 0; ports must be in 1-65535",
+				crate::error::sanitize_name(service)
 			)));
 		}
 	}
@@ -370,7 +371,8 @@ fn check_port_text(service: &str, text: &str) -> Result<()> {
 		let in_range = matches!(number.parse::<u16>(), Ok(n) if n != 0);
 		if written_out && !in_range {
 			return Err(ComposeError::InvalidPort(format!(
-				"service '{service}' has a port of {number}; ports must be in 1-65535"
+				"service '{}' has a port of {number}; ports must be in 1-65535",
+				crate::error::sanitize_name(service)
 			)));
 		}
 	}
@@ -502,8 +504,9 @@ fn validate_networks(file: &ComposeFile) -> Result<()> {
 		}
 		if !conflicts.is_empty() {
 			return Err(ComposeError::Unsupported(format!(
-				"network '{name}' is external but also sets {}; an external network is \
+				"network '{}' is external but also sets {}; an external network is \
 				 used as-is and these attributes cannot be applied to it",
+				crate::error::sanitize_name(name),
 				conflicts.join(", ")
 			)));
 		}

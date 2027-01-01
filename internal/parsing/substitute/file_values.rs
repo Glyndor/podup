@@ -189,9 +189,10 @@ pub fn dotenv_layer(dir: &Path, extra: &[String]) -> Result<HashMap<String, Stri
 			// error at a meaningless post-substitution offset.
 			if let Some(bad) = super::first_disallowed_control_char(value) {
 				return Err(ComposeError::EnvFile(format!(
-					"env file {}: value of '{key}' contains a disallowed control \
+					"env file {}: value of '{}' contains a disallowed control \
 					 character ({}); remove it before use",
-					abs.display(),
+					crate::error::sanitize_name(&abs.display().to_string()),
+					crate::error::sanitize_name(key),
 					bad.escape_default(),
 				)));
 			}

@@ -29,9 +29,10 @@ pub(super) fn check_drive_entry(service: &str, file: &ComposeFile, spec: &str) -
 	if !spec[drive..].contains(':') {
 		return Err(ComposeError::Unsupported(format!(
 			"service '{}' volume '{}' has no destination; write the source, a colon and the \
-			 path inside the container, such as '{spec}:/data'",
+			 path inside the container, such as '{}:/data'",
 			crate::error::sanitize_name(service),
-			spec,
+			crate::error::sanitize_name(spec),
+			crate::error::sanitize_name(spec),
 		)));
 	}
 	if let Some(letter) = spec.get(..1).filter(|l| file.volumes.contains_key(*l)) {
