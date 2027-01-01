@@ -31,36 +31,34 @@ fn timed_merge(base: &str, over: &str) -> (Duration, crate::compose::types::Serv
 	(started.elapsed(), out)
 }
 
-/// `inputs(n)` gives the base and override YAML with `n` entries each. The
-/// small merge counts the fastest of its three runs. The full-size merge is
-/// timed up to three times, each run parsing its own inputs, and the fastest
-/// run counts. The search stops at the first run whose growth is under
-/// `MAX_GROWTH`, so a quiet runner merges once. Returns the full-size result
-/// of the run that counted, for the caller to check.
+/// `inputs(n)` gives the base and override YAML with `n` entries each. Up to
+/// five rounds run, and each round times one small merge and one full-size
+/// merge, both parsing their own inputs. The fastest run of each size counts.
+/// The search stops at the first round whose growth (fastest full-size over
+/// fastest small, the small one floored at `FLOOR`) is under `MAX_GROWTH`, so
+/// a quiet runner needs one round. A pause only fails the test if it hits the
+/// full-size merge in all five rounds. Returns the full-size result of the
+/// fastest run, for the caller to check.
 fn merged_in_linear_time(
 	inputs: impl Fn(usize) -> (String, String),
 ) -> crate::compose::types::Service {
 	let small_n = ENTRIES / 10;
-	let small = (0..3)
-		.map(|_| {
-			let (base, over) = inputs(small_n);
-			timed_merge(&base, &over).0
-		})
-		.min()
-		.unwrap()
-		.max(FLOOR);
+	let mut small = Duration::MAX;
 	let mut best: Option<(Duration, crate::compose::types::Service)> = None;
-	for _ in 0..3 {
+	for _ in 0..5 {
+		let (base, over) = inputs(small_n);
+		small = small.min(timed_merge(&base, &over).0);
 		let (base, over) = inputs(ENTRIES);
 		let run = timed_merge(&base, &over);
-		let under = run.0.as_secs_f64() / small.as_secs_f64() < MAX_GROWTH;
 		if best.as_ref().is_none_or(|kept| run.0 < kept.0) {
 			best = Some(run);
 		}
-		if under {
+		let fastest_large = best.as_ref().expect("set in this round").0;
+		if fastest_large.as_secs_f64() / small.max(FLOOR).as_secs_f64() < MAX_GROWTH {
 			break;
 		}
 	}
+	let small = small.max(FLOOR);
 	let (large, out) = best.expect("the full-size merge runs at least once");
 	let growth = large.as_secs_f64() / small.as_secs_f64();
 	assert!(
