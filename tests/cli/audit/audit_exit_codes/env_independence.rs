@@ -118,3 +118,86 @@ fn audit_strict_verdict_is_independent_of_every_candidate_var() {
 		);
 	}
 }
+
+/// Compose body whose three variables sit under names the exemptions of
+/// `secret_in_environment` cover: a duration, a public key and an identifier.
+const EXEMPT_BODY: &str = "services:\n  web:\n    image: alpine:3.20\n    environment:\n      - ACCESS_TOKEN_TTL=${A}\n      - NEXT_PUBLIC_API_KEY=${B}\n      - ACCESS_KEY_ID=${C}\n";
+const EXEMPT_VARS: &[&str] = &["A", "B", "C"];
+
+/// `audit --strict` on `body` with exactly `exports` set in the environment.
+/// Every name in `candidates` and the shared configuration variables are
+/// removed first, so the run sees nothing but what the test exports.
+fn audit_strict_with(body: &str, candidates: &[&str], exports: &[(&str, &str)]) -> Output {
+	let path = write_compose(body);
+	let mut cmd = Command::new(bin());
+	cmd.args(["-f", path.to_str().unwrap(), "audit", "--strict"]);
+	for remove in [
+		"PODUP_LIBPOD_POOL",
+		"PODUP_LIBCOD_POOL",
+		"PODMAN_SOCKET",
+		"DOCKER_HOST",
+		"COMPOSE_PROJECT_NAME",
+		"COMPOSE_PROFILES",
+		"COMPOSE_FILE",
+		"NO_COLOR",
+	]
+	.into_iter()
+	.chain(candidates.iter().copied())
+	{
+		cmd.env_remove(remove);
+	}
+	for (key, value) in exports {
+		cmd.env(key, value);
+	}
+	cmd.output().expect("run podup audit")
+}
+
+/// An exempt name gives the same verdict whether its variable is unset or set
+/// to a harmless value: the exemption is judged on the resolved value, so the
+/// caller's shell does not change the result.
+#[test]
+fn an_exempt_name_gives_the_same_verdict_with_its_variable_unset_or_set() {
+	let unset = audit_strict_with(EXEMPT_BODY, EXEMPT_VARS, &[]);
+	let set = audit_strict_with(
+		EXEMPT_BODY,
+		EXEMPT_VARS,
+		&[("A", "900"), ("B", "pk_live_EXAMPLE"), ("C", "k1")],
+	);
+	for (label, out) in [("unset", &unset), ("set", &set)] {
+		assert!(
+			!String::from_utf8_lossy(&out.stdout).contains("secret_in_environment"),
+			"the {label} run flagged an exempt name:\n{}",
+			String::from_utf8_lossy(&out.stdout)
+		);
+	}
+	assert_eq!(
+		unset.status.code(),
+		set.status.code(),
+		"exit codes must agree; unset stdout:\n{}\nset stdout:\n{}",
+		String::from_utf8_lossy(&unset.stdout),
+		String::from_utf8_lossy(&set.stdout)
+	);
+}
+
+/// The one case where exporting changes the verdict: a credential-shaped value
+/// under an exempt name is really in the environment, so it adds a report. The
+/// output names the variable and never the value.
+#[test]
+fn a_private_value_under_an_exempt_name_is_reported_when_it_is_there() {
+	let unset = audit_strict_with(EXEMPT_BODY, EXEMPT_VARS, &[]);
+	let set = audit_strict_with(EXEMPT_BODY, EXEMPT_VARS, &[("B", "sk_live_EXAMPLE")]);
+	let stdout_unset = String::from_utf8_lossy(&unset.stdout);
+	let stdout_set = String::from_utf8_lossy(&set.stdout);
+	assert!(
+		!stdout_unset.contains("secret_in_environment"),
+		"the unset run flagged an exempt name:\n{stdout_unset}"
+	);
+	assert!(
+		stdout_set.contains("secret_in_environment") && stdout_set.contains("NEXT_PUBLIC_API_KEY"),
+		"the exported credential must be reported under its name:\n{stdout_set}"
+	);
+	assert!(
+		!stdout_set.contains("sk_live_EXAMPLE"),
+		"the report must not echo the credential:\n{stdout_set}"
+	);
+}
