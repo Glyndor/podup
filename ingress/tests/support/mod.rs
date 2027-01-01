@@ -137,10 +137,27 @@ fn answer(mut stream: TcpStream, reply: &[u8], echo: bool, trickle: bool, got: &
 	}
 }
 
-/// A port that was free a moment ago.
+/// The ports `free_port` hands out, 20000 to 29999. Linux gives a bind of port 0 from 32768 up and macOS from 49152 up,
+/// so none of these is picked by the system for a listener of its own.
+const PORTS: std::ops::Range<usize> = 20000..30000;
+
+/// A port that was free a moment ago on the wildcard and on the loopback address, so the filter can bind it beside any
+/// other listener of the test. The walk starts at an offset of the process id, and each port tried moves it on, so a busy
+/// port that is passed over does not make the next call give the same one again.
 pub fn free_port() -> u16 {
-	let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
-	listener.local_addr().expect("its address").port()
+	static NEXT: AtomicUsize = AtomicUsize::new(0);
+	let first = std::process::id() as usize;
+	(0..PORTS.len())
+		.map(|_| PORTS.start + (first + NEXT.fetch_add(1, Ordering::SeqCst)) % PORTS.len())
+		.find(|&port| both_addresses_free(port))
+		.expect("a free port from 20000 to 29999") as u16
+}
+
+/// Whether `port` binds on the wildcard and on the loopback address, one bind after the other; each listener is dropped
+/// at once.
+fn both_addresses_free(port: usize) -> bool {
+	let free = |host: &str| TcpListener::bind((host, port as u16)).is_ok();
+	free("0.0.0.0") && free("127.0.0.1")
 }
 
 /// Writes a policy for `listen` and `upstream` with `extra` lines, and gives its path.
@@ -474,12 +491,22 @@ impl Filter {
 		self.port
 	}
 
-	/// Sends `request` and gives everything the filter answers until it closes.
+	/// Sends `request` and gives everything the filter answers until it closes. An empty answer that ended with an error
+	/// is reported on the standard error, with its kind and how long the wait was, so a test that never got an answer
+	/// says why.
 	pub fn send(&self, request: &[u8]) -> Vec<u8> {
+		let started = Instant::now();
 		let mut stream = self.connect();
 		let _ = stream.write_all(request);
 		let mut got = Vec::new();
-		let _ = stream.read_to_end(&mut got);
+		if let (Err(error), true) = (stream.read_to_end(&mut got), got.is_empty()) {
+			let _ = writeln!(
+				std::io::stderr(),
+				"no answer {:?} after {:?}",
+				error.kind(),
+				started.elapsed()
+			);
+		}
 		got
 	}
 }

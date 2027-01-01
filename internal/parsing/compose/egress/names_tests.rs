@@ -192,6 +192,7 @@ fn a_host_with_a_line_break_or_a_directive_word_cannot_reach_the_rules_file() {
 		host: Some(h.to_string()),
 		ports: vec![443],
 		tcp: None,
+		private: false,
 	};
 	for bad in [
 		"a.example\nallow b.example 443",

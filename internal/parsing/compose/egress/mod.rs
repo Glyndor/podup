@@ -60,10 +60,13 @@ const OUT_PREFIX: &str = "egress-out-";
 
 // The one place the proxy's image reference is written. It names the image by
 // digest: the manifest list for linux/amd64 and linux/arm64 that the egress
-// image workflow built, published and attested at the tag `egress-v0.1.1`.
+// image workflow built, published and attested at the tag `egress-v0.2.0`.
 // The digest is the one that run wrote to its summary. A new image is a new
 // tag, a new run and a new digest here.
-const IMAGE: &str = "ghcr.io/glyndor/podup-egress@sha256:2b43593d6a896a1680fe9b621f7b0fc6838063691602ac1825fe74607f61379b";
+const IMAGE: &str = "ghcr.io/glyndor/podup-egress@sha256:74a8e015c0a2943e8ed086b9d744aaeb5ec9d922bde878900b345539fb583848";
+
+/// The newest rules version the pinned image reads. It goes up with the digest.
+pub(crate) const PROXY_RULES_VERSION: u8 = 3;
 
 /// One proxy to generate: what it is and what it needs from the file.
 struct Plan {
@@ -114,7 +117,7 @@ pub(crate) fn out_net(owner: &str) -> String {
 }
 
 /// The config that carries the rules file.
-fn config_name(owner: &str) -> String {
+pub(crate) fn config_name(owner: &str) -> String {
 	format!("egress-{owner}")
 }
 
@@ -167,7 +170,7 @@ fn plan(owner: &str, svc: &Service) -> Result<Plan> {
 		)));
 	}
 	let rules = svc.egress.clone().unwrap_or_default();
-	let text = rules_file::rules_file(owner, &rules)?;
+	let text = rules_file::checked_for_proxy(owner, rules_file::rules_file(owner, &rules)?)?;
 	let with_env = rules.iter().any(|rule| rule.host.is_some());
 	let proxy = proxy::build(owner, svc, &rules);
 	if proxy_name(owner).starts_with(IN_PREFIX) || proxy_name(owner).starts_with(OUT_PREFIX) {
@@ -397,6 +400,7 @@ fn insert(file: &mut ComposeFile, plan: Plan) {
 		config_name(owner),
 		ConfigConfig {
 			content: Some(plan.text),
+			generated: true,
 			..Default::default()
 		},
 	);

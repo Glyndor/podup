@@ -14,7 +14,8 @@ const DEFAULT_IDLE_SECS: u64 = 300;
 const MAX_IDLE_SECS: u64 = 86_400;
 const MAX_TOKEN_LINES: usize = 1024;
 
-const HEADER_REASON: &str = "the first line must be: podup-egress 1 or podup-egress 2";
+const HEADER_REASON: &str =
+	"the first line must be: podup-egress 1, podup-egress 2 or podup-egress 3";
 const PORT_REASON: &str = "a port must be a number from 1 to 65535";
 const HOST_REASON: &str = "the host is not a valid name or address";
 const WILDCARD_REASON: &str = "a wildcard needs a host name after *.";
@@ -34,6 +35,8 @@ pub struct FixedForward {
 	pub port: u16,
 	/// The addresses, in the order the file gives them.
 	pub addresses: Vec<IpAddr>,
+	/// True when the line is marked private; then private and shared ranges are allowed and nothing else is.
+	pub private: bool,
 }
 
 /// A forward: connections to `listen` on the proxy go to `host` on `port`.
@@ -45,6 +48,8 @@ pub struct Forward {
 	pub host: Host,
 	/// The port the connection goes to on that host.
 	pub port: u16,
+	/// True when the line is marked private; then private and shared ranges are allowed and nothing else is.
+	pub private: bool,
 }
 
 /// What a matching rule grants.
@@ -152,6 +157,7 @@ impl Rules {
 				draft.version = match tokens.as_slice() {
 					["podup-egress", "1"] => 1,
 					["podup-egress", "2"] => 2,
+					["podup-egress", "3"] => 3,
 					_ => return Err(fail(number, HEADER_REASON)),
 				};
 				header_seen = true;
@@ -277,17 +283,26 @@ fn directive(draft: &mut Draft, line: usize, tokens: &[&str]) -> Result<(), Rule
 			if draft.version < 2 {
 				return Err(fail(line, "fixed needs the rules version 2"));
 			}
-			if tokens.len() < 5 {
+			let private = tokens.last() == Some(&"private");
+			if private && draft.version < 3 {
+				return Err(fail(line, "private on a fixed needs the rules version 3"));
+			}
+			let words = if private {
+				&tokens[..tokens.len() - 1]
+			} else {
+				tokens
+			};
+			if words.len() < 5 {
 				return Err(fail(line, "wrong number of words"));
 			}
-			let listen = parse_port(tokens[1]).ok_or_else(|| fail(line, PORT_REASON))?;
-			let name = match normalise_host(tokens[2]) {
+			let listen = parse_port(words[1]).ok_or_else(|| fail(line, PORT_REASON))?;
+			let name = match normalise_host(words[2]) {
 				Ok(Host::Name(name)) => name,
 				_ => return Err(fail(line, "fixed takes a host name, then addresses")),
 			};
-			let port = parse_port(tokens[3]).ok_or_else(|| fail(line, PORT_REASON))?;
-			let mut addresses = Vec::with_capacity(tokens.len() - 4);
-			for token in &tokens[4..] {
+			let port = parse_port(words[3]).ok_or_else(|| fail(line, PORT_REASON))?;
+			let mut addresses = Vec::with_capacity(words.len() - 4);
+			for token in &words[4..] {
 				match normalise_host(token) {
 					Ok(Host::Address(address)) => addresses.push(address),
 					_ => return Err(fail(line, "fixed takes addresses after the port")),
@@ -296,7 +311,7 @@ fn directive(draft: &mut Draft, line: usize, tokens: &[&str]) -> Result<(), Rule
 			if addresses.len() > MAX_ADDRESSES {
 				return Err(fail(line, "fixed takes at most 16 addresses"));
 			}
-			if let Err(Denied::Address(reason)) = admit(&addresses, false) {
+			if let Err(Denied::Address(reason)) = admit(&addresses, private) {
 				return Err(fail(line, reason.as_str()));
 			}
 			draft.fixed.push((
@@ -306,19 +321,45 @@ fn directive(draft: &mut Draft, line: usize, tokens: &[&str]) -> Result<(), Rule
 					name,
 					port,
 					addresses,
+					private,
 				},
 			));
 			Ok(())
 		}
 		"forward" => {
-			expect_words(tokens, 4, line)?;
+			if !(4..=5).contains(&tokens.len()) {
+				return Err(fail(line, "wrong number of words"));
+			}
+			let private = match tokens.get(4) {
+				None => false,
+				Some(word) => {
+					if draft.version < 3 {
+						return Err(fail(line, "private on a forward needs the rules version 3"));
+					}
+					if *word != "private" {
+						return Err(fail(
+							line,
+							"the only word allowed after the port is: private",
+						));
+					}
+					true
+				}
+			};
 			let listen = parse_port(tokens[1]).ok_or_else(|| fail(line, PORT_REASON))?;
 			if tokens[2].starts_with('*') {
 				return Err(fail(line, "forward takes one host, not a wildcard"));
 			}
 			let host = normalise_host(tokens[2]).map_err(|_| fail(line, HOST_REASON))?;
 			let port = parse_port(tokens[3]).ok_or_else(|| fail(line, PORT_REASON))?;
-			draft.forwards.push((line, Forward { listen, host, port }));
+			draft.forwards.push((
+				line,
+				Forward {
+					listen,
+					host,
+					port,
+					private,
+				},
+			));
 			Ok(())
 		}
 		_ => Err(fail(line, "unknown directive")),

@@ -1,3 +1,12 @@
+podup (8.6.0) unstable; urgency=medium
+
+  * Egress: an entry of x-podup-egress can be marked `private: true`, on a `host:` or a `tcp:` entry, so a service reaches a host of your own private network through its proxy, for that entry only, and nothing else there (#2900)
+  * Egress: `podup config` prints the rules generated for each egress proxy (#2900)
+  * Egress proxy 0.2.0: it reads the rules of `tcp:` entries marked private (#2900)
+  * Config: `podup config` prints the content of the configs podup generates, the ingress filter policy and the egress rules; a config written in the file is shown as `<redacted>` whatever its name (#2900)
+
+ -- Glyndor <packages@glyndor.net>  Thu, 31 Dec 2026 21:00:00 -0500
+
 podup (8.5.0) unstable; urgency=medium
 
   * Audit: secret_in_environment also reports a password written inside a URL, such as postgres://user:password@host, under any variable name and without printing it; with --strict such a file now exits 1 (#2892)

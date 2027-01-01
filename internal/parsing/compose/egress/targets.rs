@@ -13,10 +13,11 @@ use std::io;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use podup_egress::address::{admit, Denied};
+use podup_egress::address::{admit, lifted_for_private, Denied};
 
 use super::config_name;
-use super::rules_file::{rules_file_with, tcp_names, Targets};
+use super::rules_file::{proxy_reads, rules_file_with, tcp_names, Targets};
+use super::PROXY_RULES_VERSION;
 use futures_util::{stream, StreamExt};
 
 use crate::compose::types::ComposeFile;
@@ -34,7 +35,14 @@ pub(crate) async fn resolve_targets_for(
 	file: &mut ComposeFile,
 	enabled: &HashSet<String>,
 ) -> Result<()> {
-	resolve_targets_inner(file, Some(enabled), LOOKUP_DEADLINE, system_lookup).await
+	resolve_targets_inner(
+		file,
+		Some(enabled),
+		LOOKUP_DEADLINE,
+		system_lookup,
+		PROXY_RULES_VERSION,
+	)
+	.await
 }
 
 /// The services, deadline and lookup given, for tests: only the services in `enabled` are looked up.
@@ -49,7 +57,7 @@ where
 	L: Fn(String, u16) -> F,
 	F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
-	resolve_targets_inner(file, Some(enabled), deadline, lookup).await
+	resolve_targets_inner(file, Some(enabled), deadline, lookup, PROXY_RULES_VERSION).await
 }
 
 /// The deadline and the lookup given, for tests.
@@ -63,7 +71,23 @@ where
 	L: Fn(String, u16) -> F,
 	F: Future<Output = io::Result<Vec<IpAddr>>>,
 {
-	resolve_targets_inner(file, None, deadline, lookup).await
+	resolve_targets_inner(file, None, deadline, lookup, PROXY_RULES_VERSION).await
+}
+
+/// `resolve_targets_with` for a proxy that reads rules version `proxy_version`,
+/// for tests that stand in for an older pinned proxy.
+#[cfg(test)]
+pub(crate) async fn resolve_targets_for_proxy<L, F>(
+	file: &mut ComposeFile,
+	deadline: Duration,
+	lookup: L,
+	proxy_version: u8,
+) -> Result<()>
+where
+	L: Fn(String, u16) -> F,
+	F: Future<Output = io::Result<Vec<IpAddr>>>,
+{
+	resolve_targets_inner(file, None, deadline, lookup, proxy_version).await
 }
 
 async fn resolve_targets_inner<L, F>(
@@ -71,6 +95,7 @@ async fn resolve_targets_inner<L, F>(
 	enabled: Option<&HashSet<String>>,
 	deadline: Duration,
 	lookup: L,
+	proxy_version: u8,
 ) -> Result<()>
 where
 	L: Fn(String, u16) -> F,
@@ -79,26 +104,26 @@ where
 	// Every lookup of the run, in file order; the bound keeps a large file from
 	// opening hundreds of queries at once. `buffered` keeps the answers in order,
 	// so the first failure reported is the first one in the file.
-	let mut jobs: Vec<(String, String, u16)> = Vec::new();
+	let mut jobs: Vec<(String, String, u16, bool)> = Vec::new();
 	for (owner, svc) in file
 		.services
 		.iter()
 		.filter(|(name, svc)| svc.egress.is_some() && enabled.is_none_or(|set| set.contains(*name)))
 	{
-		for (name, port) in tcp_names(&svc.egress.clone().unwrap_or_default()) {
-			jobs.push((owner.clone(), name, port));
+		for (name, port, private) in tcp_names(&svc.egress.clone().unwrap_or_default()) {
+			jobs.push((owner.clone(), name, port, private));
 		}
 	}
 	let answers: Vec<Result<Vec<IpAddr>>> = stream::iter(jobs.clone())
-		.map(|(owner, name, port)| {
+		.map(|(owner, name, port, private)| {
 			let lookup = &lookup;
-			async move { look_up(&owner, &name, port, deadline, lookup).await }
+			async move { look_up(&owner, &name, port, private, deadline, lookup).await }
 		})
 		.buffered(LOOKUP_CONCURRENCY)
 		.collect()
 		.await;
 	let mut targets: HashMap<String, Targets> = HashMap::new();
-	for ((owner, name, port), answer) in jobs.into_iter().zip(answers) {
+	for ((owner, name, port, _), answer) in jobs.into_iter().zip(answers) {
 		let addresses = answer?;
 		targets
 			.entry(owner)
@@ -116,6 +141,7 @@ where
 		};
 		let rules = svc.egress.clone().unwrap_or_default();
 		let text = rules_file_with(owner, &rules, found)?;
+		proxy_reads(owner, &text, proxy_version)?;
 		updates.push((config_name(owner), text));
 	}
 	for (name, text) in updates {
@@ -132,11 +158,13 @@ where
 
 /// One lookup of `name` as a fully qualified name, with the deadline. The
 /// addresses come back sorted and without repeats, so the same answer gives
-/// the same rules text.
+/// the same rules text. `private` is the mark of the entry: it admits the
+/// private and shared ranges, and nothing else.
 async fn look_up<L, F>(
 	owner: &str,
 	name: &str,
 	port: u16,
+	private: bool,
 	deadline: Duration,
 	lookup: &L,
 ) -> Result<Vec<IpAddr>>
@@ -164,13 +192,20 @@ where
 	let mut addresses = found;
 	addresses.sort();
 	addresses.dedup();
-	match admit(&addresses, false) {
+	match admit(&addresses, private) {
 		Ok(kept) => Ok(kept),
 		Err(Denied::Empty) => Err(fail("the name resolved to no address".to_string())),
-		Err(Denied::Address(refused)) => Err(fail(format!(
-			"it resolves to an address the proxy refuses ({}), and a rule with a refused address is refused as a whole",
-			refused.as_str()
-		))),
+		Err(Denied::Address(refused)) => {
+			let way_out = if !private && lifted_for_private(refused) {
+				"; set private: true on this entry to allow it"
+			} else {
+				""
+			};
+			Err(fail(format!(
+				"it resolves to an address the proxy refuses ({}), and a rule with a refused address is refused as a whole{way_out}",
+				refused.as_str()
+			)))
+		}
 	}
 }
 
@@ -183,6 +218,10 @@ async fn system_lookup(host: String, port: u16) -> io::Result<Vec<IpAddr>> {
 #[cfg(test)]
 #[path = "targets_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "targets_private_tests.rs"]
+mod private_tests;
 
 #[cfg(test)]
 #[path = "targets_scope_tests.rs"]

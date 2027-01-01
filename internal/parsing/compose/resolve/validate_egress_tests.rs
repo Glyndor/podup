@@ -46,6 +46,12 @@ fn egress_entry_with_neither_host_nor_tcp_is_rejected() {
 }
 
 #[test]
+fn egress_entry_with_only_private_is_rejected() {
+	let err = egress_error(&egress_file("      - private: true\n"));
+	assert!(err.contains("set one of host or tcp"), "{err}");
+}
+
+#[test]
 fn egress_ports_with_tcp_is_rejected() {
 	let err = egress_error(&egress_file(
 		"      - tcp: \"a.example.com:443\"\n        ports: [443]\n",

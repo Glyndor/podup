@@ -30,7 +30,7 @@ fn refusal(line: usize, reason: &'static str) -> RulesError {
 fn an_error_without_a_line_prints_only_its_reason() {
 	assert_eq!(
 		Rules::parse("").unwrap_err().to_string(),
-		"the first line must be: podup-egress 1 or podup-egress 2"
+		"the first line must be: podup-egress 1, podup-egress 2 or podup-egress 3"
 	);
 	assert_eq!(
 		refuse("podup-egress 1\nlisten 0\n").to_string(),
@@ -130,7 +130,7 @@ fn a_wrong_word_count_is_refused() {
 	);
 	assert_eq!(
 		refuse("podup-egress 1\nlisten 3128\nforward 587 smtp.example.net 587 extra\n"),
-		refusal(3, "wrong number of words")
+		refusal(3, "private on a forward needs the rules version 3")
 	);
 }
 
@@ -171,11 +171,13 @@ fn forwards_are_kept_in_file_order() {
 				listen: 587,
 				host: name("a.example"),
 				port: 25,
+				private: false,
 			},
 			Forward {
 				listen: 588,
 				host: name("b.example"),
 				port: 26,
+				private: false,
 			},
 		]
 	);
@@ -395,6 +397,7 @@ fn order_and_port_bounds_are_accepted() {
 			listen: 65535,
 			host: v4("203.0.113.7"),
 			port: 65535,
+			private: false,
 		}
 	);
 	assert_eq!(

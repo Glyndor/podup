@@ -48,7 +48,9 @@ podup runs on, as a fully qualified name, with a deadline of 5 seconds. Every
 address returned is checked with the rule the proxy applies to its
 destinations. That rule refuses: the unspecified address, loopback, private
 ranges, carrier-grade NAT, link-local, multicast, reserved ranges, addresses
-that carry another address inside them, and the cloud metadata addresses.
+that carry another address inside them, and the cloud metadata addresses. A
+`tcp:` entry marked `private: true` lifts private and shared ranges only; see
+[Private destinations](#private-destinations).
 
 If any address returned is refused, the rule is refused as a whole. If the name
 resolves to nothing, the lookup fails, or it does not answer within 5 seconds,
@@ -59,11 +61,11 @@ The proxy never resolves a `tcp:` name itself. Its rules file carries the name
 and the addresses on a `fixed` line, and the proxy connects to those addresses
 in order. A literal address (`tcp: "203.0.113.7:9000"`) is written as a
 `forward` line and needs no lookup. A literal address that the proxy refuses,
-such as a private one (`tcp: "10.0.0.5:5432"`), is refused when the file is
-read, with the reason, because a rule for it could never pass. The file is read
-by every command, so `down`, `ps` and `logs` also stop with this message until
-such an entry is removed or changed. A stack that already declares a private
-literal address must be edited before podup can stop or inspect it.
+such as a private one written without `private: true` (`tcp: "10.0.0.5:5432"`),
+is refused when the file is read, with the reason. The file is read by every
+command, so `down`, `ps` and `logs` also stop with this message until such an
+entry is marked or removed. A stack that already declares a private literal
+address without the mark must be edited before podup can stop or inspect it.
 
 - `config` and `config --hash` do not look names up. They show the name; the
   addresses are a fact of a run.
@@ -76,6 +78,28 @@ Repeat `up` when a destination moves. A run that starts only the proxy, such as
 
 `podup up` waits up to 10 seconds for the proxy to be ready; if it exits or does not become ready, `up` ends with an error that shows its last log lines.
 
+## Private destinations
+
+A `host:` or `tcp:` entry with `private: true` lets the proxy reach private and
+shared addresses (the private ranges and carrier-grade NAT, and their IPv6
+forms) for that entry only, such as a database on the owner's own network. Nothing
+else is lifted: loopback, link-local, the cloud metadata addresses, multicast,
+the unspecified address and the reserved ranges stay refused, marked or not.
+
+Without the mark a private address is refused, and the message says to set
+`private: true` on the entry. Two `tcp:` entries that name the same destination
+must carry the same mark; one marked and one not is refused. A `host:` entry
+marked private is written in version 2; a `tcp:` entry marked private is written
+in version 3 (see Rules file).
+
+A marked name says nothing about the address: whoever controls the name, or its
+DNS, chooses the private address the proxy reaches. A marked `host:` name is
+resolved at every connection; a marked `tcp:` name once per `up`. Prefer an
+address.
+
+Entries add up: a `*.` wildcard with `private: true` covers every name under it,
+also a name that another entry lists without the mark.
+
 ## Rules file
 
 The proxy reads its rules from the `egress-<service>` config, which podup
@@ -83,6 +107,13 @@ writes in version 2 (`podup-egress 2`). Version 2 adds
 `fixed LISTEN NAME PORT ADDRESS...`: the listener, the name it stands for, the
 port, and the addresses it connects to. The proxy reads version 1 files too,
 without `fixed`. A file with any other version is refused.
+
+Version 3 (`podup-egress 3`) adds the optional last word `private` to `forward`
+and to `fixed`, which lets that line reach private and shared addresses, as an
+`allow` line marked `private` does; loopback, link-local, metadata, multicast
+and unspecified addresses stay refused. podup writes version 3 only when a
+`tcp:` entry is private, and the pinned proxy reads versions 1, 2 and 3.
+`podup config` prints the effective rules of each proxy.
 
 A rendered file that is loaded again keeps its generated values only where they still match what the declaration produces now: when a peer joins or leaves the owner's network, the owner's `NO_PROXY` keeps the old peer list until it is removed from the file.
 
@@ -243,16 +274,16 @@ the same cause and the same fix.
 The proxy image reference is the constant `IMAGE` in
 `internal/parsing/compose/egress/mod.rs`. It names the image by digest:
 
-    ghcr.io/glyndor/podup-egress@sha256:2b43593d6a896a1680fe9b621f7b0fc6838063691602ac1825fe74607f61379b
+    ghcr.io/glyndor/podup-egress@sha256:74a8e015c0a2943e8ed086b9d744aaeb5ec9d922bde878900b345539fb583848
 
 That is the manifest list for linux/amd64 and linux/arm64 that the egress image
-workflow built, published and attested at the tag `egress-v0.1.1` (image tag
-`v0.1.1`). The run writes the digest to its summary. A new image is a new tag,
+workflow built, published and attested at the tag `egress-v0.2.0` (image tag
+`v0.2.0`). The run writes the digest to its summary. A new image is a new tag,
 a new run and a new digest in the constant.
 
 To check the provenance of the image podup starts:
 
     gh attestation verify \
-      oci://ghcr.io/glyndor/podup-egress@sha256:2b43593d6a896a1680fe9b621f7b0fc6838063691602ac1825fe74607f61379b \
+      oci://ghcr.io/glyndor/podup-egress@sha256:74a8e015c0a2943e8ed086b9d744aaeb5ec9d922bde878900b345539fb583848 \
       --repo Glyndor/podup \
       --signer-workflow Glyndor/podup/.github/workflows/egress-image.yml

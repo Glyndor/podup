@@ -207,16 +207,19 @@ fn x_podup_egress_parses_host_ports_and_tcp_entries() {
 				host: Some("api.example.com".to_string()),
 				ports: vec![],
 				tcp: None,
+				private: false,
 			},
 			EgressRule {
 				host: Some("db.example.com".to_string()),
 				ports: vec![5432, 6432],
 				tcp: None,
+				private: false,
 			},
 			EgressRule {
 				host: None,
 				ports: vec![],
 				tcp: Some("cache.example.com:6379".to_string()),
+				private: false,
 			},
 		])
 	);

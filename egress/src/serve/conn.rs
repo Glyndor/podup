@@ -235,7 +235,7 @@ pub(crate) async fn proxy<O: Outside>(shared: &Shared<O>, client: &mut TcpStream
 
 /// Serves a connection that arrived on the port of a fixed forward. The
 /// addresses come from the rules; nothing is resolved here, and a private
-/// address is refused as it is for any forward.
+/// address is refused unless the line is marked private.
 pub(crate) async fn fixed<O: Outside>(
 	shared: &Shared<O>,
 	client: &mut TcpStream,
@@ -248,7 +248,7 @@ pub(crate) async fn fixed<O: Outside>(
 		&shared.limits,
 		&rule.addresses,
 		rule.port,
-		false,
+		rule.private,
 	)
 	.await
 	{
@@ -268,7 +268,8 @@ pub(crate) async fn fixed<O: Outside>(
 	}
 }
 
-/// Serves a connection that arrived on the port of a forward. A forward never reaches a private address.
+/// Serves a connection that arrived on the port of a forward. A private address is refused unless the line is marked
+/// private.
 pub(crate) async fn forward<O: Outside>(
 	shared: &Shared<O>,
 	client: &mut TcpStream,
@@ -280,7 +281,7 @@ pub(crate) async fn forward<O: Outside>(
 		&shared.limits,
 		&rule.host,
 		rule.port,
-		false,
+		rule.private,
 	)
 	.await
 	{
@@ -332,3 +333,7 @@ mod tests;
 #[cfg(test)]
 #[path = "conn_refusal_tests.rs"]
 mod refusal_tests;
+
+#[cfg(test)]
+#[path = "conn_private_tests.rs"]
+mod private_tests;
