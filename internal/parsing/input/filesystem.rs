@@ -28,7 +28,11 @@ fn read_to_string_capped_with(path: &Path, max: u64) -> io::Result<String> {
 	// descriptor that was opened and the open cannot block on a pipe: a FIFO
 	// planted between the check above and the open is refused, not waited on.
 	let file = open_regular_refusing_links(path)?;
-	read_capped_from(file, max, &path.display().to_string())
+	read_capped_from(
+		file,
+		max,
+		&crate::error::sanitize_name(&path.display().to_string()),
+	)
 }
 
 /// Read at most the first `max` bytes of a regular file, however long it is.
@@ -52,7 +56,10 @@ pub(crate) fn read_head_capped(path: impl AsRef<Path>, max: usize) -> io::Result
 pub(crate) fn read_document_capped(path: impl AsRef<Path>) -> io::Result<String> {
 	let path = path.as_ref();
 	let bytes = read_capped(path)?;
-	document_text(bytes, &path.display().to_string())
+	document_text(
+		bytes,
+		&crate::error::sanitize_name(&path.display().to_string()),
+	)
 }
 
 /// Read the compose document from standard input, refusing input larger than
@@ -136,7 +143,10 @@ pub(crate) fn read_capped_with_mode(
 	if read as u64 > max {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidData,
-			format!("{} is larger than the {max} byte limit", path.display()),
+			format!(
+				"{} is larger than the {max} byte limit",
+				crate::error::sanitize_name(&path.display().to_string())
+			),
 		));
 	}
 	Ok((buf, mode))
@@ -210,7 +220,10 @@ fn confirm_regular(file: std::fs::File, path: &Path) -> io::Result<std::fs::File
 	if !file.metadata()?.is_file() {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidInput,
-			format!("{} is not a regular file", path.display()),
+			format!(
+				"{} is not a regular file",
+				crate::error::sanitize_name(&path.display().to_string())
+			),
 		));
 	}
 	Ok(file)
@@ -227,7 +240,10 @@ fn read_capped_with(path: &Path, max: u64) -> io::Result<Vec<u8>> {
 	if read as u64 > max {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidData,
-			format!("{} is larger than the {max} byte limit", path.display()),
+			format!(
+				"{} is larger than the {max} byte limit",
+				crate::error::sanitize_name(&path.display().to_string())
+			),
 		));
 	}
 	Ok(buf)
@@ -280,7 +296,10 @@ fn reject_non_regular(path: &Path) -> io::Result<()> {
 	let reason = if blocks { ": would block forever" } else { "" };
 	Err(io::Error::new(
 		io::ErrorKind::InvalidInput,
-		format!("refusing to read {kind_label} {}{reason}", path.display()),
+		format!(
+			"refusing to read {kind_label} {}{reason}",
+			crate::error::sanitize_name(&path.display().to_string())
+		),
 	))
 }
 

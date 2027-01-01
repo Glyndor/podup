@@ -156,5 +156,5 @@ pub fn resolve_levels(file: &ComposeFile) -> Result<Vec<Vec<String>>> {
 }
 
 #[cfg(test)]
-#[path = "order_tests.rs"]
+#[path = "order_tests/graph.rs"]
 mod tests;

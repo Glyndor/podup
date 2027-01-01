@@ -114,7 +114,7 @@ impl ExtendsCache {
 		if !self.in_progress.insert(abs.to_path_buf()) {
 			return Err(ComposeError::Extends(format!(
 				"circular extends.file: {} is already being resolved",
-				abs.display()
+				sanitize_name(&abs.display().to_string())
 			)));
 		}
 		#[cfg(test)]
@@ -127,10 +127,14 @@ impl ExtendsCache {
 			.map_err(|error| match error {
 				// The inner error already names the file; repeating the path in
 				// front of it printed it twice.
-				ComposeError::FileNotFound(_) => {
-					ComposeError::Extends(format!("compose file not found: {}", abs.display()))
-				}
-				other => ComposeError::Extends(format!("{}: {other}", abs.display())),
+				ComposeError::FileNotFound(_) => ComposeError::Extends(format!(
+					"compose file not found: {}",
+					sanitize_name(&abs.display().to_string())
+				)),
+				other => ComposeError::Extends(format!(
+					"{}: {other}",
+					sanitize_name(&abs.display().to_string())
+				)),
 			})?;
 		// Resolve the external file's own `extends:` chains before
 		// caching, so a later `swap_remove` of the requested base
@@ -352,7 +356,7 @@ fn resolve_one_extends(
 		if !cache.chain.insert(link.clone()) {
 			return Err(ComposeError::Extends(format!(
 				"circular extends.file: {} is already being resolved",
-				abs.display()
+				sanitize_name(&abs.display().to_string())
 			)));
 		}
 		resolve_one_extends(
@@ -370,7 +374,7 @@ fn resolve_one_extends(
 			ComposeError::Extends(format!(
 				"{word} '{}' not found in {}",
 				sanitize_name(&base_name),
-				abs.display()
+				sanitize_name(&abs.display().to_string())
 			))
 		})?;
 		// The base service's relative paths are relative to the external file's

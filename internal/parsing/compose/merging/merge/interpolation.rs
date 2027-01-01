@@ -207,8 +207,10 @@ fn refuse_empty_volume_source(
 	});
 	match unset {
 		Some(name) => Err(crate::error::ComposeError::Invalid(format!(
-			"{path}: the source of '{}' is empty because {name} is not set",
-			crate::error::sanitize_name(entry)
+			"{}: the source of '{}' is empty because {} is not set",
+			crate::error::sanitize_name(path),
+			crate::error::sanitize_name(entry),
+			crate::error::sanitize_name(name)
 		))),
 		None => Ok(()),
 	}
@@ -385,7 +387,8 @@ fn warn_if_key_looks_interpolated(key: &serde_yaml::Value, warned: &mut HashSet<
 		return;
 	}
 	tracing::warn!(
-		"The key '{s}' is not interpolated. Docker Compose does not interpolate mapping keys, so it is used as written."
+		"The key '{}' is not interpolated. Docker Compose does not interpolate mapping keys, so it is used as written.",
+		crate::error::sanitize_name(s)
 	);
 }
 

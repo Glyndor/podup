@@ -165,8 +165,9 @@ fn validate_service_targets(name: &str, file: &ComposeFile, service: &Service) -
 fn validate_network_mode_networks(name: &str, service: &Service) -> Result<()> {
 	if service.network_mode.is_some() && !service.networks.names().is_empty() {
 		return Err(ComposeError::Unsupported(format!(
-			"service '{name}' sets both 'network_mode' and 'networks', which are \
-			 mutually exclusive; keep one"
+			"service '{}' sets both 'network_mode' and 'networks', which are \
+			 mutually exclusive; keep one",
+			crate::error::sanitize_name(name)
 		)));
 	}
 	Ok(())
@@ -185,8 +186,10 @@ fn validate_volume_targets(service: &str, svc: &Service) -> Result<()> {
 		};
 		let shown = crate::error::sanitize_name(&entry);
 		return Err(ComposeError::Invalid(format!(
-			"service '{service}' has an empty {side} in services.{service}.volumes[{index}] \
-			 ('{shown}'); check that the variable it uses is set"
+			"service '{}' has an empty {side} in services.{}.volumes[{index}] \
+			 ('{shown}'); check that the variable it uses is set",
+			crate::error::sanitize_name(service),
+			crate::error::sanitize_name(service)
 		)));
 	}
 	Ok(())
@@ -237,9 +240,10 @@ fn refuse_host_range(who: &str, ports: &[PortMapping]) -> Result<()> {
 			PortMapping::Long { .. } => "the long form".to_string(),
 		};
 		return Err(ComposeError::Invalid(format!(
-			"service '{who}' publishes the host range of '{entry}' on one container port, \
+			"service '{}' publishes the host range of '{entry}' on one container port, \
 			 which x-podman-pod cannot honour: a pod publishes every port of the range; \
-			 list one host port, or drop x-podman-pod"
+			 list one host port, or drop x-podman-pod",
+			crate::error::sanitize_name(who)
 		)));
 	}
 	Ok(())

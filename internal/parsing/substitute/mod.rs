@@ -246,7 +246,10 @@ fn warn_unset(var: &str, warned: &mut HashSet<String>) {
 	if !warned.insert(var.to_string()) {
 		return;
 	}
-	tracing::warn!("The {var} variable is not set. Defaulting to a blank string.");
+	tracing::warn!(
+		"The {} variable is not set. Defaulting to a blank string.",
+		crate::error::sanitize_name(var)
+	);
 }
 
 /// Attach the text of the offending reference to an error that does not carry
@@ -278,10 +281,11 @@ fn charge_document_budget(spent: &mut usize, len: usize, var: &str) -> Result<()
 	*spent = spent.saturating_add(len);
 	if *spent > MAX_INTERP_DOCUMENT_BYTES {
 		return Err(ComposeError::InvalidSubstitution(format!(
-			"interpolating '{var}' pushes this document past {MAX_INTERP_DOCUMENT_BYTES} \
+			"interpolating '{}' pushes this document past {MAX_INTERP_DOCUMENT_BYTES} \
 			 bytes of substituted output; at most that much is allowed across the whole \
 			 project, the compose files together with every file they include or extend; \
-			 the value may repeat across many fields"
+			 the value may repeat across many fields",
+			crate::error::sanitize_name(var)
 		)));
 	}
 	Ok(())
@@ -291,9 +295,10 @@ fn check_output_cap(out: &str, value: &str, var: &str) -> Result<()> {
 	let new_len = out.len().saturating_add(value.len());
 	if new_len > MAX_INTERP_OUTPUT_BYTES {
 		return Err(ComposeError::InvalidSubstitution(format!(
-			"variable '{var}' would expand to {new_len} bytes of output; at most \
+			"variable '{}' would expand to {new_len} bytes of output; at most \
 			 {MAX_INTERP_OUTPUT_BYTES} bytes of interpolated output are allowed; the value \
-			 may repeat too many times in the document"
+			 may repeat too many times in the document",
+			crate::error::sanitize_name(var)
 		)));
 	}
 	Ok(())
