@@ -59,6 +59,8 @@ pub use privileges::{
 };
 pub use profile::{check_profile_no_healthcheck, check_profile_no_user};
 pub use root_filesystem::check_writable_root;
+#[cfg(test)]
+pub use secrets::PRIVATE_VALUE_PREFIXES;
 pub use secrets::{check_secret_in_environment, segments};
 pub use telemetry::check_telemetry_enabled;
 

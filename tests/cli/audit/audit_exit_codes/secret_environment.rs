@@ -48,3 +48,24 @@ fn audit_secret_in_environment_does_not_flag_passthrough_or_empty() {
 		"PASSTHROUGH=true and an empty non-secret key must not fire: {stdout}"
 	);
 }
+
+#[test]
+fn audit_secret_in_environment_reads_env_file_values() {
+	// A value loaded through `env_file:` reaches the same rule as a
+	// literal one: the finding names the key and never prints the value.
+	let body = "services:\n  web:\n    image: alpine:3.20\n    env_file: app.env\n";
+	let path = write_compose(body);
+	std::fs::write(path.with_file_name("app.env"), "DB_PASSWORD=hunter2\n").unwrap();
+	let p = path.to_str().unwrap();
+	let out = run(&["-f", p, "audit", "--strict"]);
+	let stdout = String::from_utf8_lossy(&out.stdout);
+	assert!(stdout.contains("secret_in_environment"), "stdout: {stdout}");
+	assert!(
+		!stdout.contains("hunter2"),
+		"the value must not be echoed: {stdout}"
+	);
+	assert!(
+		!String::from_utf8_lossy(&out.stderr).contains("hunter2"),
+		"the value must not reach stderr"
+	);
+}

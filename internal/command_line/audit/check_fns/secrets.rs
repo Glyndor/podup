@@ -59,13 +59,18 @@ pub fn segments(name: &str) -> Vec<String> {
 /// `environment:` key whose name, split into segments on `_`, `-`, `.`,
 /// and camelCase/PascalCase boundaries, has a segment equal to
 /// `PASSWORD|SECRET|TOKEN|KEY` (case-insensitive) AND carries a value in
-/// compose (literal or interpolated from `${VAR}`). Four exemptions
-/// survive and are asserted: a bare key that inherits from the host, a
-/// key whose name merely contains a secret-looking segment while its
-/// value is not one (`PASSTHROUGH: "true"`, segment filter), a key whose
-/// value resolved to the empty literal (`LOG_LEVEL=` for an unrelated
-/// key, segment filter), and a `_FILE` key whose value has the shape of
-/// a path.
+/// compose (literal or interpolated from `${VAR}`). A few keys are
+/// exempt. A bare key that inherits from the host is silent. A `_FILE`
+/// key whose value has the shape of a path is silent. A key whose name
+/// and value show it holds no secret is silent too, as described in
+/// `names_no_secret`: a duration, an identifier such as `ACCESS_KEY_ID`,
+/// a public value such as `NEXT_PUBLIC_API_KEY`, or the name of one of this
+/// service's own `secrets:` entries under a key with no `PASSWORD` segment.
+/// A value with the shape of a private credential is never exempt, under any
+/// name. A value under an exempt name that has no known credential form is
+/// not reported. A key that is not
+/// exempt is reported, and so is a URL with a password in it, whatever
+/// the key is called.
 ///
 /// The `_FILE` suffix is the documented convention for keeping a secret
 /// out of the environment: the value is a path to a file the application
@@ -98,6 +103,11 @@ pub fn segments(name: &str) -> Vec<String> {
 /// `${VAR}` resolves to the empty string, which is not a path and is
 /// flagged too.
 ///
+/// The verdict is judged on the resolved value, so a name that is exempt
+/// stays exempt whether its variable is unset or holds a harmless value.
+/// Only a value that really is a credential adds a report, and it names the
+/// variable without printing the value.
+///
 /// Service-local: the check is a positional grep on the `environment:` map
 /// of this service. These are surfaced so the operator can move them to
 /// `secrets:`; the wider question of whether the project declares
@@ -118,11 +128,7 @@ pub fn check_secret_in_environment(
 			// the variable is called. The name-based path below does not
 			// need to see it again; it is flagged once, here.
 			if value.as_deref().is_some_and(url_carries_password) {
-				out.push(finding(
-					name,
-					"secret_in_environment",
-					&format!("environment: {key} holds a password in its URL; move it to secrets:"),
-				));
+				out.push(url_finding(name, &key));
 			}
 			continue;
 		}
@@ -151,6 +157,17 @@ pub fn check_secret_in_environment(
 		{
 			continue;
 		}
+		// The four name forms in `names_no_secret` hold no secret. A
+		// password in a URL is still a password, so that check runs
+		// first and reports it, and the key is otherwise left alone.
+		if let Some(text) = value.as_deref() {
+			if names_no_secret(&key_segments, text, service) {
+				if url_carries_password(text) {
+					out.push(url_finding(name, &key));
+				}
+				continue;
+			}
+		}
 		// The empty-value branch used to skip here. That branch is what
 		// made the verdict depend on the caller's shell: an unset
 		// `${VAR}` reference resolves to the empty string at parse time,
@@ -166,6 +183,155 @@ pub fn check_secret_in_environment(
 		));
 	}
 	out
+}
+
+/// The finding for a URL that carries a password. It names the variable and
+/// never the value.
+fn url_finding(name: &str, key: &str) -> Finding {
+	finding(
+		name,
+		"secret_in_environment",
+		&format!("environment: {key} holds a password in its URL; move it to secrets:"),
+	)
+}
+
+/// Whether a key whose name has a secret-bearing segment holds no secret, by
+/// one of four forms: (a) a duration name (`TTL`, `EXPIRY`, `LIFETIME` as the
+/// last segment) with a duration value; (b) an identifier (`KEY` then `ID` as
+/// the last two segments) that names no password, secret or token; (c) a
+/// public value (`SITE` `KEY` as the last two segments, or `PUBLIC` or
+/// `PUBLISHABLE` as a segment) that names no password, secret, token or other
+/// word in `NOT_PUBLIC`: a name that says public and one of those contradicts
+/// itself, so it is reported; (d) a value that
+/// is the source or target of one of this service's own `secrets:` entries,
+/// under a key with no
+/// `PASSWORD` segment. A `PASSWORD` key holding the name of a mounted secret is
+/// the application taking that text as the password, so it is reported. A value
+/// with the shape of a private credential is never exempt, under any of the
+/// four forms: a private key under the wrong name is reported.
+///
+/// Doubt goes to the report. A name or value that fits none of these forms is
+/// reported as before, because a wrong exemption would hide a real secret and
+/// a wrong report only costs the operator a look.
+fn names_no_secret(segments: &[String], value: &str, service: &Service) -> bool {
+	// A value with the shape of a private credential is never exempt, whatever
+	// the name says: a private key under the wrong name is the mistake to report.
+	if looks_private(value) {
+		return false;
+	}
+	let has = |word: &str| segments.iter().any(|s| s == word);
+	let n = segments.len();
+	let ends_with = |a: &str, b: &str| n >= 2 && segments[n - 2] == a && segments[n - 1] == b;
+	let duration_name = segments
+		.last()
+		.is_some_and(|s| matches!(s.as_str(), "TTL" | "EXPIRY" | "LIFETIME"));
+	let duration = duration_name && is_duration(value);
+	let identifier = ends_with("KEY", "ID") && !has("PASSWORD") && !has("SECRET") && !has("TOKEN");
+	let public = (ends_with("SITE", "KEY") || has("PUBLIC") || has("PUBLISHABLE"))
+		&& !NOT_PUBLIC.iter().any(|word| has(word));
+	let mounted = !has("PASSWORD")
+		&& service
+			.secrets
+			.iter()
+			.any(|entry| entry.source() == value || entry.target() == Some(value));
+	duration || identifier || public || mounted
+}
+
+/// Words that contradict a public name. A name that says public and also says
+/// one of these (`NEXT_PUBLIC_WALLET_PRIVATE_KEY`, `NON_PUBLIC_API_KEY`) cannot
+/// hold a public value, so it is reported. `PASSWORD`, `SECRET` and `TOKEN` are
+/// here as well, as before.
+const NOT_PUBLIC: &[&str] = &[
+	"PASSWORD", "SECRET", "TOKEN", "PRIVATE", "ADMIN", "ROOT", "MASTER", "SERVICE", "ROLE", "NON",
+	"NOT",
+];
+
+/// Prefixes of the tokens and keys that services issue as credentials, compared
+/// as written and case sensitively. The families: Stripe (`sk_`, `rk_`), webhook
+/// signing (`whsec_`), GitHub (`ghp_`, `github_pat_`, `gho_`, `ghu_`, `ghs_`,
+/// `ghr_`), GitLab (`glpat-`, `glptt-`, `glsoat-`, `gloas-`, `glrt-`), Slack
+/// (`xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xoxs-`, `xoxe-`, `xoxe.`, `xapp-`),
+/// Shopify (`shpat_`, `shpss_`, `shpca_`, `shppa_`), DigitalOcean (`dop_v1_`,
+/// `doo_v1_`, `dor_v1_`), SendGrid (`SG.`), PyPI (`pypi-`), Hugging Face (`hf_`,
+/// `api_org_`), npm (`npm_`) and Google OAuth (`ya29.`). AWS access key ids
+/// (`AKIA`, `ASIA`) are not listed: they are identifiers, form (b). A JWT (`eyJ`)
+/// is not listed either, since it is often the public key of a service. A public
+/// name on a private value is the mistake worth reporting.
+pub const PRIVATE_VALUE_PREFIXES: &[&str] = &[
+	"sk_",
+	"sk-",
+	"rk_",
+	"whsec_",
+	"ghp_",
+	"github_pat_",
+	"gho_",
+	"ghu_",
+	"ghs_",
+	"ghr_",
+	"glpat-",
+	"glptt-",
+	"glsoat-",
+	"gloas-",
+	"glrt-",
+	"xoxb-",
+	"xoxp-",
+	"xoxa-",
+	"xoxr-",
+	"xoxs-",
+	"xoxe-",
+	"xoxe.",
+	"xapp-",
+	"shpat_",
+	"shpss_",
+	"shpca_",
+	"shppa_",
+	"dop_v1_",
+	"doo_v1_",
+	"dor_v1_",
+	"SG.",
+	"pypi-",
+	"hf_",
+	"api_org_",
+	"npm_",
+	"ya29.",
+];
+
+/// Whether a value has the shape of a private credential: one of
+/// `PRIVATE_VALUE_PREFIXES`, or a PEM private key header anywhere in it. Every
+/// prefix of the list begins with a letter, so whatever comes before the first
+/// ASCII letter or digit (quotes, spaces, marks that are not visible) is dropped
+/// first: a value pasted with such marks in front is still the credential. The
+/// PEM header is looked for anywhere in the value. The comparison stays case
+/// sensitive.
+fn looks_private(value: &str) -> bool {
+	let value = value.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+	value.contains("PRIVATE KEY")
+		|| PRIVATE_VALUE_PREFIXES
+			.iter()
+			.any(|prefix| value.starts_with(prefix))
+}
+
+/// A duration value: empty after trimming, or a number with at most one `.`
+/// between digits, then nothing or one unit (`ms`, `s`, `m`, `h`, `d`, `w`, in
+/// either case).
+fn is_duration(value: &str) -> bool {
+	let value = value.trim();
+	if value.is_empty() {
+		return true;
+	}
+	let lower = value.to_ascii_lowercase();
+	let number = ["ms", "s", "m", "h", "d", "w"]
+		.iter()
+		.find_map(|unit| lower.strip_suffix(*unit))
+		.unwrap_or(lower.as_str());
+	match number.split_once('.') {
+		None => is_digits(number),
+		Some((whole, fraction)) => is_digits(whole) && is_digits(fraction),
+	}
+}
+
+fn is_digits(text: &str) -> bool {
+	!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Whether a value holds a URL whose authority carries a password. A URL
