@@ -1,5 +1,4 @@
 use super::secret_names::{app_with_env, flagged_names};
-use super::*;
 use crate::command_line::audit::checks::PRIVATE_VALUE_PREFIXES;
 
 #[test]
