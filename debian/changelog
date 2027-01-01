@@ -1,3 +1,10 @@
+podup (8.6.1) unstable; urgency=medium
+
+  * Audit: `podup audit` no longer reports a duration, a key identifier, a public value or the name of a mounted secret as a secret in the environment; a value with the shape of a private credential is still reported under any of those names (#2903)
+  * Messages: each warning and each error about a compose file is one line, with the control characters of a name, value or path from the file written out (#2904)
+
+ -- Glyndor <packages@glyndor.net>  Fri, 01 Jan 2027 02:00:00 -0500
+
 podup (8.6.0) unstable; urgency=medium
 
   * Egress: an entry of x-podup-egress can be marked `private: true`, on a `host:` or a `tcp:` entry, so a service reaches a host of your own private network through its proxy, for that entry only, and nothing else there (#2900)

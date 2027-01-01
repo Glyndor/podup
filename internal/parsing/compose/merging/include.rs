@@ -207,7 +207,7 @@ fn merge_includes_in(
 			if walk.chain.contains(&key) {
 				return Err(ComposeError::Include(format!(
 					"circular include: {} is already being included",
-					inc_path.display()
+					crate::error::sanitize_name(&inc_path.display().to_string())
 				)));
 			}
 			walk.visits += 1;

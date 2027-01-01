@@ -291,3 +291,39 @@ fn config_resolves_bare_keys_from_the_project_environment() {
 	assert_eq!(env["ABSENT"], None);
 	assert_eq!(env["FIXED"].as_deref(), Some("a"));
 }
+
+#[test]
+fn a_format_with_a_line_break_is_logged_as_one_line() {
+	let dir = tempfile::tempdir().unwrap();
+	std::fs::write(dir.path().join(".env"), "FOO=bar\n").unwrap();
+	let entries = vec![EnvFileEntry::Config {
+		path: ".env".into(),
+		required: Some(false),
+		format: Some("json\nx\u{1b}".into()),
+	}];
+	let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let sub = crate::ui::log::capture(bytes.clone());
+	tracing::subscriber::with_default(sub, || {
+		load_env_file_entries(&entries, dir.path()).unwrap();
+	});
+	let out = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+	assert_eq!(out.matches('\n').count(), 1, "more than one line: {out:?}");
+	assert!(out.contains("format 'json\\nx\\u{1b}'"), "{out:?}");
+}
+
+#[test]
+fn an_env_file_path_with_a_line_break_and_a_nul_is_one_escaped_line() {
+	// A NUL makes the read fail with InvalidInput, which is not NotFound, so the
+	// error names the path: that name must come out escaped on one line.
+	let dir = tempfile::tempdir().unwrap();
+	let entries = vec![EnvFileEntry::Config {
+		path: "x\ny\u{0}z.env".into(),
+		required: Some(true),
+		format: None,
+	}];
+	let error = load_env_file_entries(&entries, dir.path()).expect_err("the path cannot be read");
+	let text = error.to_string();
+	assert!(text.contains("cannot read env file"), "{text}");
+	assert!(!text.contains('\n') && !text.contains('\0'), "{text:?}");
+	assert!(text.contains("x\\ny\\u{0}z.env"), "{text:?}");
+}

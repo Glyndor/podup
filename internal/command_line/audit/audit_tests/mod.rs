@@ -29,4 +29,6 @@ mod hostile;
 mod jobs;
 mod json_output_tests;
 mod report;
+mod secret_lead;
+mod secret_names;
 mod severity;

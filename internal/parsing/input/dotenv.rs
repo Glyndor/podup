@@ -201,7 +201,8 @@ fn parse_value(
 			}
 			if strict {
 				return Err(crate::error::ComposeError::EnvFile(format!(
-					"unterminated quoted value for key '{key}'"
+					"unterminated quoted value for key '{}'",
+					crate::error::sanitize_name(key)
 				)));
 			}
 			Ok(unescape(&buf, quote))

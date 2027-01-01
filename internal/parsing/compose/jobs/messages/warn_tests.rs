@@ -72,3 +72,16 @@ fn one_entry_is_not_called_entries() {
 	assert!(got[0].contains("(1 entry)"), "{}", got[0]);
 	assert!(!got[0].contains("1 entries"), "{}", got[0]);
 }
+
+#[test]
+fn a_job_name_with_a_line_break_is_logged_as_one_line() {
+	let yaml =
+		"jobs:\n  \"a\\nb\\u001bc\":\n    image: x\n    triggers: {schedule: ['* * * * *']}\n";
+	let file = parse_str(yaml).unwrap();
+	let bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+	let sub = crate::ui::log::capture(bytes.clone());
+	tracing::subscriber::with_default(sub, || super::warn_unscheduled(&file.jobs));
+	let out = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+	assert_eq!(out.matches('\n').count(), 1, "more than one line: {out:?}");
+	assert!(out.contains("a\\nb\\u{1b}c"), "{out:?}");
+}

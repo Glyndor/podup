@@ -63,6 +63,8 @@ pub(super) use check_runtime::{
 // always read it through this module.
 #[cfg(test)]
 pub(super) use check_fns::segments;
+#[cfg(test)]
+pub(super) use check_fns::PRIVATE_VALUE_PREFIXES;
 
 /// Every check has the same shape: take the service name and the parsed
 /// service plus the whole file (for cross-service context), return the
@@ -296,7 +298,7 @@ pub(super) const CHECK_REGISTRY: &[CheckDescriptor] = &[
 	},
 	CheckDescriptor {
 		id: "secret_in_environment",
-		description: "an environment variable name contains a secret-bearing segment (PASSWORD, SECRET, TOKEN, KEY) and a value is set in compose; move it to secrets:.",
+		description: "an environment variable name contains a secret-bearing segment (PASSWORD, SECRET, TOKEN, KEY) and a value is set in compose; the few names and values that hold no secret are listed in docs/commands-reference.md; move it to secrets:.",
 		run: CheckRun::Service(check_secret_in_environment),
 		opt_in: None,
 		severity: Severity::High,

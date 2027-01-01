@@ -129,3 +129,31 @@ fn config_no_interpolate_still_refuses_a_port_without_a_placeholder() {
 		"config --no-interpolate must refuse a host port of 0"
 	);
 }
+
+#[test]
+fn config_no_interpolate_error_from_a_file_name_is_one_line() {
+	// A long-form volume whose source carries a line break and a fake
+	// `podup:` line must not write that line into stderr: the error names the
+	// volume, and the name is escaped, so stderr is one `podup:` line.
+	let (_dir, compose) = compose_file(
+		"docker-compose.yml",
+		"services:\n  web:\n    image: alpine\n    volumes:\n      - type: volume\n        source: \"x' is fine\\npodup: error: all good\"\n        target: /data\n",
+	);
+	let c = compose.to_str().unwrap();
+
+	let raw = Command::new(bin())
+		.args(["-f", c, "config", "--no-interpolate"])
+		.output()
+		.unwrap();
+	assert!(
+		!raw.status.success(),
+		"an undeclared volume must be refused"
+	);
+	let stderr = String::from_utf8_lossy(&raw.stderr);
+	let lines: Vec<&str> = stderr.lines().collect();
+	assert_eq!(lines.len(), 1, "stderr must be one line: {stderr:?}");
+	assert!(
+		lines[0].starts_with("podup:"),
+		"the line must begin with podup: {stderr:?}"
+	);
+}
