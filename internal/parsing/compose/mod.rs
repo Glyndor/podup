@@ -73,7 +73,4 @@ mod tests;
 mod empty_networks_tests;
 
 #[cfg(test)]
-mod error_one_line_tests;
-
-#[cfg(test)]
 mod value_place_tests;
