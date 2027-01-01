@@ -43,23 +43,43 @@ async fn a_private_name_admits_a_private_address_and_writes_version_three() {
 }
 
 #[tokio::test]
-async fn a_private_name_on_the_pinned_proxy_is_refused_and_the_config_stays() {
+async fn a_private_name_on_a_version_two_proxy_is_refused_and_the_config_stays() {
 	let mut file = loaded(PRIVATE_NAMED);
 	let before = rules_text(&file);
 	let calls = Arc::new(AtomicUsize::new(0));
-	let err = resolve_targets_with(
+	let err = resolve_targets_for_proxy(
 		&mut file,
 		Duration::from_secs(5),
 		answering(vec![ip("10.0.0.5")], calls),
+		2,
 	)
 	.await
-	.expect_err("the pinned proxy reads version 2 only, so version 3 is refused");
+	.expect_err("a version 2 proxy reads no version 3, so version 3 is refused");
 	assert!(
 		err.to_string()
 			.contains("needs a newer egress proxy than the one this podup starts"),
 		"{err}"
 	);
 	assert_eq!(rules_text(&file), before);
+}
+
+#[tokio::test]
+async fn a_private_name_loads_with_version_three_under_the_constant() {
+	let mut file = loaded(PRIVATE_NAMED);
+	let calls = Arc::new(AtomicUsize::new(0));
+	resolve_targets_with(
+		&mut file,
+		Duration::from_secs(5),
+		answering(vec![ip("10.0.0.5")], calls),
+	)
+	.await
+	.expect("PROXY_RULES_VERSION reads version 3, so a private name loads");
+	let text = rules_text(&file);
+	assert!(text.starts_with("podup-egress 3\n"), "{text}");
+	assert!(
+		text.contains("fixed 443 api.example.com 443 10.0.0.5 private\n"),
+		"{text}"
+	);
 }
 
 #[tokio::test]

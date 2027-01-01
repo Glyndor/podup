@@ -89,9 +89,8 @@ the unspecified address and the reserved ranges stay refused, marked or not.
 Without the mark a private address is refused, and the message says to set
 `private: true` on the entry. Two `tcp:` entries that name the same destination
 must carry the same mark; one marked and one not is refused. A `host:` entry
-marked private is written in version 2; a `tcp:` entry marked private needs
-version 3, which the pinned proxy does not read yet, so `up` refuses it (see
-Rules file).
+marked private is written in version 2; a `tcp:` entry marked private is written
+in version 3 (see Rules file).
 
 A marked name says nothing about the address: whoever controls the name, or its
 DNS, chooses the private address the proxy reaches. A marked `host:` name is
@@ -113,8 +112,7 @@ Version 3 (`podup-egress 3`) adds the optional last word `private` to `forward`
 and to `fixed`, which lets that line reach private and shared addresses, as an
 `allow` line marked `private` does; loopback, link-local, metadata, multicast
 and unspecified addresses stay refused. podup writes version 3 only when a
-`tcp:` entry is private, and the pinned proxy reads only up to version 2, so `up`
-refuses that entry until the image is updated; versions 1 and 2 are still read.
+`tcp:` entry is private, and the pinned proxy reads versions 1, 2 and 3.
 `podup config` prints the effective rules of each proxy.
 
 A rendered file that is loaded again keeps its generated values only where they still match what the declaration produces now: when a peer joins or leaves the owner's network, the owner's `NO_PROXY` keeps the old peer list until it is removed from the file.
@@ -276,16 +274,16 @@ the same cause and the same fix.
 The proxy image reference is the constant `IMAGE` in
 `internal/parsing/compose/egress/mod.rs`. It names the image by digest:
 
-    ghcr.io/glyndor/podup-egress@sha256:2b43593d6a896a1680fe9b621f7b0fc6838063691602ac1825fe74607f61379b
+    ghcr.io/glyndor/podup-egress@sha256:74a8e015c0a2943e8ed086b9d744aaeb5ec9d922bde878900b345539fb583848
 
 That is the manifest list for linux/amd64 and linux/arm64 that the egress image
-workflow built, published and attested at the tag `egress-v0.1.1` (image tag
-`v0.1.1`). The run writes the digest to its summary. A new image is a new tag,
+workflow built, published and attested at the tag `egress-v0.2.0` (image tag
+`v0.2.0`). The run writes the digest to its summary. A new image is a new tag,
 a new run and a new digest in the constant.
 
 To check the provenance of the image podup starts:
 
     gh attestation verify \
-      oci://ghcr.io/glyndor/podup-egress@sha256:2b43593d6a896a1680fe9b621f7b0fc6838063691602ac1825fe74607f61379b \
+      oci://ghcr.io/glyndor/podup-egress@sha256:74a8e015c0a2943e8ed086b9d744aaeb5ec9d922bde878900b345539fb583848 \
       --repo Glyndor/podup \
       --signer-workflow Glyndor/podup/.github/workflows/egress-image.yml
